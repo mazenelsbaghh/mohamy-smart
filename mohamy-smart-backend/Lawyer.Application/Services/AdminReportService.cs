@@ -224,54 +224,32 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<RevenueReportDto>> GetRevenueReportAsync(ReportPeriod period, CancellationToken cancellationToken)
 		{
-			var subscriptions = await _unitOfWork.Repository<LawyerSubscription>()
-				.AsQueryable()
-				.AsNoTracking()
-				.Include(x => x.Subscription)
+			var receipts = await _unitOfWork.Repository<Payment>().AsQueryable().AsNoTracking()
+				.Where(p => p.Status == PaymentStatus.Success)
+				.Select(p => new { p.Created, p.Amount })
 				.ToListAsync(cancellationToken);
-
-			var totalRevenue = subscriptions.Sum(s => s.Subscription.Price);
-
-			var dataPoints = period switch
+			var cairo = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo");
+			string PeriodLabel(DateTime timestamp)
 			{
-				ReportPeriod.Weekly => subscriptions
-					.GroupBy(s => new
-					{
-						s.Created.Year,
-						Week = ISOWeek.GetWeekOfYear(s.Created)
-					})
-					.OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Week)
-					.Select(g => new RevenueDataPointDto
-					{
-						Label = $"{g.Key.Year}-W{g.Key.Week:D2}",
-						Amount = g.Sum(s => s.Subscription.Price)
-					})
-					.ToList(),
+				var local = TimeZoneInfo.ConvertTimeFromUtc(timestamp, cairo);
+				return period switch
+				{
+					ReportPeriod.Weekly => $"{ISOWeek.GetYear(local)}-W{ISOWeek.GetWeekOfYear(local):D2}",
+					ReportPeriod.Yearly => local.ToString("yyyy", CultureInfo.InvariantCulture),
+					_ => local.ToString("yyyy-MM", CultureInfo.InvariantCulture)
+				};
+			}
 
-				ReportPeriod.Yearly => subscriptions
-					.GroupBy(s => s.Created.Year)
-					.OrderBy(g => g.Key)
-					.Select(g => new RevenueDataPointDto
-					{
-						Label = g.Key.ToString(),
-						Amount = g.Sum(s => s.Subscription.Price)
-					})
-					.ToList(),
-
-				_ => subscriptions
-					.GroupBy(s => new { s.Created.Year, s.Created.Month })
-					.OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month)
-					.Select(g => new RevenueDataPointDto
-					{
-						Label = $"{g.Key.Year}-{g.Key.Month:D2}",
-						Amount = g.Sum(s => s.Subscription.Price)
-					})
-					.ToList()
-			};
-
+			var dataPoints = receipts.GroupBy(p => PeriodLabel(p.Created))
+				.OrderBy(g => g.Key)
+				.Select(g => new RevenueDataPointDto { Label = g.Key, Amount = g.Sum(p => p.Amount) })
+				.ToList();
+			var currentPeriod = PeriodLabel(DateTime.UtcNow);
+			var totalRevenue = receipts.Sum(p => p.Amount);
 			var dto = new RevenueReportDto
 			{
 				TotalRevenue = totalRevenue,
+				CurrentPeriodRevenue = dataPoints.FirstOrDefault(p => p.Label == currentPeriod)?.Amount ?? 0,
 				DataPoints = dataPoints
 			};
 

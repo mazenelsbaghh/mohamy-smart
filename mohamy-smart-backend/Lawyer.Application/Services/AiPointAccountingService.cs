@@ -22,12 +22,14 @@ namespace Lawyer.Application.Services
             _logger = logger ?? NullLogger<AiPointAccountingService>.Instance;
         }
 
+        private const int WorkflowPointCost = 1;
+
         public int ResolvePointCost(AiStepType stepType)
         {
             return stepType switch
             {
                 AiStepType.Ocr => 1,
-                _ => 1
+                _ => WorkflowPointCost
             };
         }
 
@@ -395,36 +397,32 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<AiChargeMetadataDto>> RestoreHoldAsync(AiJob job, Guid lawyerId, AiPointReasonCode reasonCode, string messageAr, CancellationToken ct)
         {
-            if (job.ChargeState == AiChargeState.Restored || job.ChargeState == AiChargeState.NoCharge)
-            {
+            if (job.ChargeState != AiChargeState.Held)
                 return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job));
-            }
 
+            var hold = await _db.AiPointTransactions.AsNoTracking()
+                .SingleOrDefaultAsync(t => t.LawyerId == lawyerId && t.AiJobId == job.Id &&
+                    t.TransactionType == AiPointTransactionType.Hold, ct);
+            if (hold == null)
+                return Result<AiChargeMetadataDto>.Error(HttpStatusCode.Conflict, "تعذّر العثور على الحجز الأصلي.");
+
+            var subscription = await _db.LawyerSubscriptions.IgnoreQueryFilters()
+                .SingleAsync(s => s.Id == hold.LawyerSubscriptionId && s.LawyerId == lawyerId, ct);
             job.ChargeState = AiChargeState.Restored;
             job.ChargedPoints = 0;
             job.ChargeReason = messageAr;
-
-            var subscription = await GetActiveSubscriptionAsync(lawyerId, ct);
-            if (subscription != null)
+            var restored = await _db.AiPointTransactions.AnyAsync(t =>
+                t.AiJobId == job.Id && t.TransactionType == AiPointTransactionType.Restore, ct);
+            if (!restored)
             {
-                var hasHold = await _db.AiPointTransactions
-                    .AsNoTracking()
-                    .AnyAsync(t => t.AiJobId == job.Id && t.TransactionType == AiPointTransactionType.Hold, ct);
-                var hasRestore = await _db.AiPointTransactions
-                    .AsNoTracking()
-                    .AnyAsync(t => t.AiJobId == job.Id && t.TransactionType == AiPointTransactionType.Restore, ct);
-
-                if (hasHold && !hasRestore)
-                {
-                    var before = subscription.UsedAiRequests;
-                    subscription.UsedAiRequests = Math.Max(0, subscription.UsedAiRequests - job.PointCost);
-
-                    AddRestoreTransaction(subscription, job, before, reasonCode);
-                }
+                var before = subscription.UsedAiRequests;
+                job.PointCost = hold.Points;
+                subscription.UsedAiRequests = Math.Max(0, before - hold.Points);
+                AddRestoreTransaction(subscription, job, before, reasonCode);
             }
-
             await _db.SaveChangesAsync(ct);
-            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, subscription == null ? null : ToBalance(subscription)));
+            var active = await GetActiveSubscriptionAsync(lawyerId, ct);
+            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, active == null ? null : ToBalance(active)));
         }
 
         public AiChargeMetadataDto BuildChargeMetadata(AiJob job, AiPointBalanceDto? balance = null)
@@ -504,7 +502,9 @@ namespace Lawyer.Application.Services
                 .Where(t => t.LawyerId == scope.LawyerId
                             && t.WorkflowRunId == scope.RunId
                             && (t.TransactionType == AiPointTransactionType.Charge ||
-                                t.TransactionType == AiPointTransactionType.Hold));
+                                (t.TransactionType == AiPointTransactionType.Hold &&
+                                 !_db.AiPointTransactions.Any(reversal => reversal.AiJobId == t.AiJobId &&
+                                     reversal.AiJobId != null && reversal.TransactionType == AiPointTransactionType.Restore))));
 
             if (!string.IsNullOrWhiteSpace(scope.WorkflowType))
             {
@@ -643,7 +643,8 @@ namespace Lawyer.Application.Services
                 0,
                 available,
                 subscription.IsActive && subscription.EndDate >= DateTime.UtcNow,
-                available > 0 ? $"رصيدك الحالي {available} نقطة" : "لا توجد نقاط متاحة"
+                available > 0 ? $"رصيدك الحالي {available} نقطة" : "لا توجد نقاط متاحة",
+                WorkflowPointCost
             );
         }
 

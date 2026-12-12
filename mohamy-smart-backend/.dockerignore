@@ -6,3 +6,9 @@ Logs/
 .vs/
 .claude/
 tmpclaude-*
+
+**/bin/
+**/obj/
+**/Logs/
+**/appsettings.Development.json
+**/.env*

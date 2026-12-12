@@ -1,14 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app_state.dart';
 import '../../core/models/legal_models.dart';
 import '../../core/models/workflow_snapshot_model.dart';
-import '../../core/data/demo_legal_repository.dart';
+import '../../core/data/workflow_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../subscription/subscription_screen.dart';
 
@@ -1223,8 +1222,7 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
       }
     });
 
-    // Fire off backend trigger in the background
-    _triggerBackendJob(targetStep);
+    unawaited(_triggerBackendJob(targetStep));
 
     // 30-second connection timeout timer
     _processingTimer?.cancel();
@@ -1232,6 +1230,7 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
       if (mounted) {
         setState(() {
           _isProcessing = false;
+          _step = targetStep - 1;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1251,6 +1250,12 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
   }
 
   Future<bool> _confirmWorkflowCost() async {
+    if (widget.appState.hasWorkflowRun(
+      widget.legalCase.id,
+      widget.workflowType,
+    )) {
+      return true;
+    }
     final availablePoints = widget.appState.subscription.aiPoints;
     final cost = widget.workflow.pointCost;
     final documents = widget.appState.documentsForCase(widget.legalCase.id);
@@ -1309,7 +1314,8 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'سيتم تشغيل "${widget.workflow.title}" بتكلفة $cost نقطة.',
+              'بدء مسار جديد لتشغيل "${widget.workflow.title}" بتكلفة $cost نقطة للمسار. '
+              'لو فيه نسخة نشطة على الخادم لنفس المسار، قد تُنقل إلى الأرشيف.',
               style: const TextStyle(fontFamily: 'Tajawal', height: 1.4),
             ),
             const SizedBox(height: 12),
@@ -1463,25 +1469,37 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
               },
             )
             .toList(),
-        'pointCost': widget.workflow.pointCost,
+        'facts': widget.legalCase.facts.join('\n'),
       });
 
-      final response = await widget.appState.apiService.triggerAiJob(
+      final accepted = await widget.appState.submitWorkflowStep(
         caseId: widget.legalCase.id,
         stepType: stepType,
         workflowType: widget.workflowType,
-        stepNumber: targetStep,
+        step: targetStep,
         inputJson: inputJson,
       );
-
-      if (kDebugMode) {
-        print('Backend AI job trigger response: $response');
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        print('Failed to trigger backend job: $e');
-      }
+      if (!accepted) _submissionFailed(targetStep);
+    } catch (_) {
+      _submissionFailed(targetStep);
     }
+  }
+
+  void _submissionFailed(int targetStep) {
+    if (!mounted || !_isProcessing || _step != targetStep) return;
+    _processingTimer?.cancel();
+    _phaseTimer?.cancel();
+    setState(() {
+      _isProcessing = false;
+      _step = targetStep - 1;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'تعذّر تشغيل الخطوة. راجع الاتصال والرصيد وحاول مرة أخرى.',
+        ),
+      ),
+    );
   }
 
   String _getFieldLabel(String key) {
@@ -1614,8 +1632,7 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = isDark ? AppColors.darkBg : const Color(0xFFF0EEE7);
 
-    final stepDefs =
-        DemoLegalRepository.workflowSteps[widget.workflowType] ?? [];
+    final stepDefs = WorkflowCatalog.workflowSteps[widget.workflowType] ?? [];
     final totalSteps = 1 + stepDefs.length;
 
     return Scaffold(
@@ -3044,7 +3061,9 @@ class _AiWorkflowRunnerScreenState extends State<AiWorkflowRunnerScreen>
                       );
                       if (draft.outputs[next] == null ||
                           draft.outputs[next]!.isEmpty) {
-                        _runStepAiAnalysis(next);
+                        if (await _confirmWorkflowCost() && mounted) {
+                          _runStepAiAnalysis(next);
+                        }
                       } else {
                         setState(() {
                           _step = next;
@@ -3314,7 +3333,7 @@ class WorkflowHistoryScreen extends StatelessWidget {
                     final dateStr =
                         '${s.createdAt.year}/${s.createdAt.month.toString().padLeft(2, '0')}/${s.createdAt.day.toString().padLeft(2, '0')} - ${s.createdAt.hour.toString().padLeft(2, '0')}:${s.createdAt.minute.toString().padLeft(2, '0')}';
                     final stepDefs =
-                        DemoLegalRepository.workflowSteps[workflowType] ?? [];
+                        WorkflowCatalog.workflowSteps[workflowType] ?? [];
                     final stepTitle = s.currentStep == 0
                         ? 'البيانات الأساسية'
                         : (stepDefs.length >= s.currentStep

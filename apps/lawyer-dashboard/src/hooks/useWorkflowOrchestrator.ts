@@ -342,19 +342,13 @@ export function useWorkflowOrchestrator<
     Array.isArray((workflowState as Record<string, unknown>).stageConflicts) &&
     ((workflowState as Record<string, unknown>).stageConflicts as unknown[]).length > 0;
 
-  const { debouncedSave, flush: flushAutoSave, cancel: cancelAutoSave } = useWorkflowAutoSave({
+  type DraftEdit = { routeId: number | string; stepNumber: number; payload: unknown };
+  const { debouncedSave, flush: flushAutoSave, cancel: cancelAutoSave } = useWorkflowAutoSave<DraftEdit>({
     mode: 'immediate',
-    disabled: hasActiveAiJobs || hasStageConflicts,
-    onSave: async (payload) => {
-      const routeId = isCaseIdBased
-        ? (workflowState.caseId ?? caseId)
-        : workflowState.workflowId;
-      if (!routeId) return;
-
-      const stepNumber = stepNumberMapFn ? stepNumberMapFn(active) : active;
-      if (stepNumber === null) return;
-
-      await dispatch(thunks.saveDraftStep({ routeId, stepNumber, payload })).unwrap();
+    disabled: hasActiveAiJobs || hasStageConflicts || snapshotPending || workflowState.isReadOnly,
+    destination: edit => JSON.stringify([edit.routeId, edit.stepNumber]),
+    onSave: async edit => {
+      await dispatch(thunks.saveDraftStep(edit)).unwrap();
     },
   });
 
@@ -364,38 +358,27 @@ export function useWorkflowOrchestrator<
 
   const editorOwnsSave = active === draftEditorStep || (editorSavesFinalDraft && active === maxSteps);
 
+  const routeId = isCaseIdBased ? (workflowState.caseId ?? caseId) : workflowState.workflowId;
+  const currentEdit = useMemo(() => {
+    if (!routeId || !currentStepNumber || active <= 0 || currentStepOutput == null ||
+        editorOwnsSave || workflowState.isReadOnly || snapshotPending) return null;
+    return { routeId, stepNumber: currentStepNumber, payload: currentStepOutput };
+  }, [active, currentStepNumber, currentStepOutput, editorOwnsSave, routeId, snapshotPending, workflowState.isReadOnly]);
+
   const handleManualSave = useCallback(async () => {
-    if (editorOwnsSave) return;
-    cancelAutoSave();
-    await flushAutoSave(currentStepOutput);
-  }, [cancelAutoSave, flushAutoSave, currentStepOutput, editorOwnsSave]);
+    if (currentEdit) await flushAutoSave(currentEdit);
+  }, [flushAutoSave, currentEdit]);
 
   useEffect(() => {
     if (!hasSnapshot || snapshotPending) restoredOutputs.current = null;
-    if (snapshotPending) {
+    if (snapshotPending || workflowState.isReadOnly) {
       cancelAutoSave();
       return;
     }
-    if (hasSnapshot) {
-      // Opening a saved version must not save its content into the current case draft.
-      restoredOutputs.current ??= workflowState.outputs;
-      if (currentStepNumber !== null && restoredOutputs.current[currentStepNumber] === currentStepOutput) return;
-    }
-    if (workflowState.isReadOnly) return;
-    if (editorOwnsSave) {
-      cancelAutoSave();
-      return;
-    }
-    if (currentStepOutput && active > 0) {
-      const routeId = isCaseIdBased
-        ? (workflowState.caseId ?? caseId)
-        : workflowState.workflowId;
-      if (routeId) {
-        debouncedSave(currentStepOutput);
-      }
-    }
-  }, [cancelAutoSave, currentStepNumber, currentStepOutput, debouncedSave, isCaseIdBased, workflowState.caseId,
-      workflowState.workflowId, workflowState.outputs, caseId, active, workflowState.isReadOnly, editorOwnsSave, hasSnapshot, snapshotPending]);
+    if (hasSnapshot) restoredOutputs.current ??= workflowState.outputs;
+    if (!currentEdit || restoredOutputs.current?.[currentEdit.stepNumber] === currentEdit.payload) return;
+    debouncedSave(currentEdit);
+  }, [cancelAutoSave, currentEdit, debouncedSave, workflowState.outputs, workflowState.isReadOnly, hasSnapshot, snapshotPending]);
 
   useEffect(() => {
     if (caseId && (!singleCase || singleCase.id.toString() !== caseId)) {

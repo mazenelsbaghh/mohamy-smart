@@ -370,6 +370,63 @@ public class AiPointAccountingServiceTests : IDisposable
         transaction.Points.Should().Be(1);
     }
 
+    private async Task<(LawyerSubscription Subscription, AiJob Job)> StartHeldRunAsync()
+    {
+        var subscription = new LawyerSubscription
+        {
+            Id = Guid.NewGuid(), LawyerId = Guid.NewGuid(),
+            Subscription = new Subscription { Id = 204, Name = "شهري", AiRequestsLimit = 10, DurationDays = 30 },
+            StartDate = DateTime.UtcNow.AddDays(-1), EndDate = DateTime.UtcNow.AddDays(10)
+        };
+        var job = new AiJob
+        {
+            Id = Guid.NewGuid(), CaseId = Guid.NewGuid(), RunId = "test-run",
+            StepType = AiStepType.AnalysisDefense, ChargeState = AiChargeState.Pending
+        };
+        _dbContext.AddRange(subscription, job);
+        await _dbContext.SaveChangesAsync();
+        (await _sut.ReserveJobStartAsync(job, subscription.LawyerId, default)).Succeeded.Should().BeTrue();
+        return (subscription, job);
+    }
+
+    [Fact]
+    public async Task FailedJobAfterRenewal_RestoresOnlyTheOriginalSubscription()
+    {
+        var (original, job) = await StartHeldRunAsync();
+        original.IsActive = false;
+        var renewed = new LawyerSubscription
+        {
+            Id = Guid.NewGuid(), LawyerId = original.LawyerId, Subscription = original.Subscription,
+            StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(30), UsedAiRequests = 2
+        };
+        _dbContext.Add(renewed);
+        await _dbContext.SaveChangesAsync();
+        await _sut.MarkNoChargeAsync(job, original.LawyerId, AiPointReasonCode.Failed, "failed", default);
+        original.UsedAiRequests.Should().Be(0);
+        renewed.UsedAiRequests.Should().Be(2);
+        var reversal = await _dbContext.AiPointTransactions.SingleAsync(t => t.TransactionType == AiPointTransactionType.Restore);
+        reversal.LawyerSubscriptionId.Should().Be(original.Id);
+    }
+
+    [Fact]
+    public async Task SuccessfulRetryAfterRestoredHold_ChargesOnce()
+    {
+        var (subscription, job) = await StartHeldRunAsync();
+        var lawyer = subscription.LawyerId;
+        await _sut.MarkNoChargeAsync(job, lawyer, AiPointReasonCode.Failed, "failed", default);
+        var retry = new AiJob
+        {
+            Id = Guid.NewGuid(), CaseId = job.CaseId, StepType = job.StepType,
+            RunId = job.RunId, ChargeState = AiChargeState.Pending
+        };
+        _dbContext.Add(retry);
+        await _dbContext.SaveChangesAsync();
+        (await _sut.ReserveJobStartAsync(retry, lawyer, default)).Succeeded.Should().BeTrue();
+        (await _sut.ChargeSuccessfulJobAsync(retry, lawyer, default)).Succeeded.Should().BeTrue();
+        await _sut.ChargeSuccessfulJobAsync(retry, lawyer, default);
+        (await _sut.GetCurrentBalanceAsync(lawyer, default)).Data!.Used.Should().Be(1);
+    }
+
     [Fact]
     public async Task MarkNoChargeAsync_ShouldRestoreHeldPointOnFailure()
     {

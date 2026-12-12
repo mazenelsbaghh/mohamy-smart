@@ -28,50 +28,10 @@ class FakeApiService extends ApiService {
   }
 
   @override
-  Future<Map<String, dynamic>> signUp({
-    required String fullName,
-    required String phoneNumber,
-    required String email,
-    required String password,
-    String licenseNumber = '',
-    String city = '',
-  }) async {
-    return {
-      'succeeded': true,
-      'data': {'identifier': phoneNumber, 'requiresOtp': true},
-    };
-  }
+  Future<bool> restoreSession() async => false;
 
   @override
-  Future<Map<String, dynamic>> requestPasswordReset(String identifier) async {
-    return {
-      'succeeded': true,
-      'data': {'identifier': identifier},
-    };
-  }
-
-  @override
-  Future<Map<String, dynamic>> verifyOtp({
-    required String identifier,
-    required String code,
-    String purpose = 'phone-verification',
-  }) async {
-    return {
-      'succeeded': code.isNotEmpty,
-      'data': {'identifier': identifier, 'purpose': purpose},
-    };
-  }
-
-  @override
-  Future<Map<String, dynamic>> resendOtp({
-    required String identifier,
-    String purpose = 'phone-verification',
-  }) async {
-    return {
-      'succeeded': true,
-      'data': {'identifier': identifier, 'purpose': purpose},
-    };
-  }
+  Future<Map<int, String>> caseTypes() async => {7: 'تجاري', 12: 'تنفيذ'};
 
   @override
   Future<Map<String, dynamic>> fetchCases({
@@ -116,7 +76,7 @@ class FakeApiService extends ApiService {
     required String number,
     required String court,
     required String clientName,
-    required String caseType,
+    required int caseTypeId,
     String description = '',
     String facts = '',
     String legalClaims = '',
@@ -131,7 +91,7 @@ class FakeApiService extends ApiService {
         'clientId': 'client-1',
         'clientName': clientName,
         'court': court,
-        'caseTypeName': caseType,
+        'caseTypeName': (await caseTypes())[caseTypeId],
         'status': 0,
         'facts': facts,
         'apponentName': adversary,

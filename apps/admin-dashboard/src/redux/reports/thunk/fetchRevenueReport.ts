@@ -9,6 +9,7 @@ export type TRevenueDataPoint = {
 
 export type TRevenueReport = {
  totalRevenue: number;
+ currentPeriodRevenue: number;
  dataPoints: TRevenueDataPoint[];
 };
 

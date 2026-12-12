@@ -23,7 +23,10 @@ class _MohamyMobileAppState extends State<MohamyMobileApp> {
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(seconds: 2), () {
+    Future.wait([
+      Future<void>.delayed(const Duration(seconds: 2)),
+      _appState.restoreSession(),
+    ]).then((_) {
       if (mounted) {
         setState(() {
           _showSplash = false;
@@ -38,6 +41,7 @@ class _MohamyMobileAppState extends State<MohamyMobileApp> {
       animation: _appState,
       builder: (context, _) {
         return MaterialApp(
+          key: ValueKey(_appState.isAuthenticated),
           title: 'محامي سمارت',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),

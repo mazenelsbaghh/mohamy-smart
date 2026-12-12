@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 echo "Starting deployment..."
 
@@ -15,8 +15,13 @@ else
   git checkout --detach origin/main
 fi
 
-# Restart the production stack with the latest changes
-docker compose --env-file .env.docker.prod -f docker-compose.prod.yml up -d --build
+compose=(docker compose --env-file .env.docker.prod -f docker-compose.prod.yml)
+"${compose[@]}" config --quiet
+"${compose[@]}" build
+"${compose[@]}" up -d --wait --wait-timeout 360 sqlserver clamav
+"${compose[@]}" run --rm --no-deps backend --migrate-only
+"${compose[@]}" up -d --no-build --wait --wait-timeout 360
+"${compose[@]}" exec -T backend curl -fsS --max-time 10 http://localhost:8080/health/ready
 
 # Clean up stale Docker data without discarding fresh build cache on every deploy.
 echo "🧹 Cleaning stale docker images and build cache..."

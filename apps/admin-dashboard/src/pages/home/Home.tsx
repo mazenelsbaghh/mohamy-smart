@@ -92,7 +92,7 @@ const Home = () => {
  icon: <RiExchangeDollarLine />,
  iconColor:"#06B6D4",
  text:"إيرادات هذا الأسبوع",
- number: !errorRevenue && revenuePeriod === "Weekly" && revenueReport?.totalRevenue != null ? revenueReport.totalRevenue.toFixed(2) :"—",
+ number: !errorRevenue && revenuePeriod === "Weekly" && revenueReport?.currentPeriodRevenue != null ? revenueReport.currentPeriodRevenue.toFixed(2) :"—",
  }}
  />
 

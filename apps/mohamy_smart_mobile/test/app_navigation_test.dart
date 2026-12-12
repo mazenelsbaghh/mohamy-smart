@@ -22,6 +22,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('تسجيل الدخول'), findsOneWidget);
 
+    await tester.enterText(
+      find.byKey(const Key('login_identifier')),
+      '01000000000',
+    );
+    await tester.enterText(
+      find.byKey(const Key('login_password')),
+      'test-password',
+    );
     await tester.tap(find.byKey(const Key('login_button')));
     await tester.pumpAndSettle();
     expect(find.textContaining('سيادة المستشار'), findsOneWidget);

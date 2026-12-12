@@ -22,7 +22,9 @@ class SettingsScreen extends StatelessWidget {
               children: <Widget>[
                 CircleAvatar(
                   backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-                  child: Text(profile.displayName.substring(0, 1)),
+                  child: Text(
+                    profile.displayName.characters.firstOrNull ?? '—',
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -34,11 +36,11 @@ class SettingsScreen extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w900),
                       ),
-                      Text('رقم الترخيص: ${profile.licenseNumber}'),
+                      if (profile.licenseNumber.isNotEmpty)
+                        Text('رقم الترخيص: ${profile.licenseNumber}'),
                     ],
                   ),
                 ),
-                TextButton(onPressed: () {}, child: const Text('تعديل')),
               ],
             ),
           ),

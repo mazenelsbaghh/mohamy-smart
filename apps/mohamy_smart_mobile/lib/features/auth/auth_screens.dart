@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/app_state.dart';
 import '../../core/theme/app_theme.dart';
@@ -801,9 +802,8 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
 
-  // Accept standard demo logins out-of-the-box (prepopulated values)
-  final _phoneController = TextEditingController(text: '0501234567');
-  final _passwordController = TextEditingController(text: 'demo1234');
+  final _phoneController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _showError = false;
   bool _isLoading = false;
@@ -1095,11 +1095,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: TextButton(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const ForgotPasswordScreen(),
-                              ),
-                            ),
+                            onPressed: _isLoading
+                                ? null
+                                : () => _openAccountPage('forgot-password'),
                             style: TextButton.styleFrom(
                               padding: EdgeInsets.zero,
                               minimumSize: Size.zero,
@@ -1120,9 +1118,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         // Error message
                         if (_showError) ...<Widget>[
                           const SizedBox(height: 8),
-                          const Text(
-                            'بيانات الدخول غير صحيحة',
-                            style: TextStyle(
+                          Text(
+                            widget.appState.loginError ??
+                                'بيانات الدخول غير صحيحة',
+                            style: const TextStyle(
                               fontFamily: 'Tajawal',
                               color: AppColors.danger,
                               fontSize: 14,
@@ -1131,6 +1130,18 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                         const SizedBox(height: 24),
 
+                        if (_showError &&
+                            (widget.appState.loginError?.contains(
+                                  'تأكيد رقم الهاتف',
+                                ) ??
+                                false))
+                          TextButton(
+                            onPressed: () => _openAccountPage(
+                              'verify-phone',
+                              phone: _phoneController.text.trim(),
+                            ),
+                            child: const Text('تأكيد رقم الهاتف'),
+                          ),
                         // Submit Button
                         Container(
                           height: 56,
@@ -1191,139 +1202,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 20),
 
-                        // Divider
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Divider(
-                                color: const Color(
-                                  0xFFD9C3AE,
-                                ).withValues(alpha: 0.3),
-                                thickness: 1,
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              child: Text(
-                                'أو',
-                                style: TextStyle(
-                                  fontFamily: 'Tajawal',
-                                  color: const Color(0xFF867462),
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: Divider(
-                                color: const Color(
-                                  0xFFD9C3AE,
-                                ).withValues(alpha: 0.3),
-                                thickness: 1,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Social logins
-                        Row(
-                          children: <Widget>[
-                            // Google Login
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  // Simulated Social login
-                                  widget.appState.login('google', 'social');
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(56),
-                                  side: BorderSide(
-                                    color: const Color(
-                                      0xFFD9C3AE,
-                                    ).withValues(alpha: 0.3),
-                                    width: 1.5,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: <Widget>[
-                                    Image.network(
-                                      'https://lh3.googleusercontent.com/aida-public/AB6AXuBlfMqcr_y1Wssdw8SrSNWa_NFywjYh4OprsUsUxUNqltnq8hxFhIQXjEfQG3YMR4JdC_ACIayS7JOf5S6ysPFxb_h_JesATxW4p8mk-m2zHyogkQmtStFxiAXOF5mw6JZd50O8i-kQ7jjnlUbDkbH56lREKEYNuX3nd-IKbYQsG-iNAr8VgdKszBeL3TlrsArFJp3-LYCpu9ayh9b5twzLXu2MNwTwqAb8J4EIvIN12RBO7nMzQsdpaD22qMFad2h7lHRA5sN9kM0',
-                                      width: 22,
-                                      height: 22,
-                                      errorBuilder:
-                                          (context, error, stackTrace) =>
-                                              const Icon(
-                                                Icons.g_mobiledata_rounded,
-                                                size: 26,
-                                              ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Google',
-                                      style: TextStyle(
-                                        fontFamily: 'Tajawal',
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14,
-                                        color: textColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            // Apple Login
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  // Simulated Social login
-                                  widget.appState.login('apple', 'social');
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(56),
-                                  side: BorderSide(
-                                    color: const Color(
-                                      0xFFD9C3AE,
-                                    ).withValues(alpha: 0.3),
-                                    width: 1.5,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: <Widget>[
-                                    Icon(
-                                      Icons.apple,
-                                      size: 24,
-                                      color: textColor,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Apple',
-                                      style: TextStyle(
-                                        fontFamily: 'Tajawal',
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14,
-                                        color: textColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 32),
-
                         // Register Link
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1337,11 +1215,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             TextButton(
-                              onPressed: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const SignUpScreen(),
-                                ),
-                              ),
+                              onPressed: _isLoading
+                                  ? null
+                                  : () => _openAccountPage('sign-up'),
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 4,
@@ -1380,6 +1256,36 @@ class _LoginScreenState extends State<LoginScreen> {
     return null;
   }
 
+  Future<void> _openAccountPage(String route, {String? phone}) async {
+    const dashboard = String.fromEnvironment(
+      'MOHAMY_DASHBOARD_URL',
+      defaultValue: 'https://lawyer.mohamy-smart.com',
+    );
+    final uri = Uri.parse(dashboard).replace(
+      path: '/auth/$route',
+      queryParameters: phone == null ? null : {'phone': phone},
+    );
+    if (uri.scheme == 'https') {
+      for (final mode in [
+        LaunchMode.inAppBrowserView,
+        LaunchMode.externalApplication,
+      ]) {
+        try {
+          if (await launchUrl(uri, mode: mode)) return;
+        } on Exception {
+          continue;
+        }
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذّر فتح صفحة الحساب. تأكد من توفر متصفح.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -1408,186 +1314,5 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     }
-  }
-}
-
-class SignUpScreen extends StatelessWidget {
-  const SignUpScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return _AuthInfoScreen(
-      title: 'إنشاء حساب محام',
-      message: 'أدخل بيانات الحساب الأساسية ورقم الترخيص لإعداد ملفك.',
-      primaryLabel: 'إنشاء الحساب',
-      onPrimary: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => const OtpScreen())),
-    );
-  }
-}
-
-class ForgotPasswordScreen extends StatelessWidget {
-  const ForgotPasswordScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return _AuthInfoScreen(
-      title: 'استعادة كلمة المرور',
-      message: 'أدخل رقم الجوال أو البريد الإلكتروني لإرسال رمز التحقق.',
-      primaryLabel: 'إرسال رمز التحقق',
-      onPrimary: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => const OtpScreen())),
-    );
-  }
-}
-
-class OtpScreen extends StatelessWidget {
-  const OtpScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return _AuthInfoScreen(
-      title: 'تأكيد رقم الجوال',
-      message: 'أدخل رمز التحقق المرسل إلى جوالك لإكمال الإجراء.',
-      primaryLabel: 'تأكيد',
-      onPrimary: () => Navigator.of(context).popUntil((route) => route.isFirst),
-    );
-  }
-}
-
-class _AuthInfoScreen extends StatelessWidget {
-  const _AuthInfoScreen({
-    required this.title,
-    required this.message,
-    required this.primaryLabel,
-    required this.onPrimary,
-  });
-
-  final String title;
-  final String message;
-  final String primaryLabel;
-  final VoidCallback onPrimary;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final Color backgroundColor = isDark
-        ? const Color(0xFF0F0D08)
-        : const Color(0xFFF0EEE7);
-    final Color onBackground = isDark
-        ? const Color(0xFFF7F2E8)
-        : const Color(0xFF1B1C18);
-    final Color cardBackground = isDark
-        ? const Color(0xFF1D1D1D)
-        : const Color(0xFFFFFFFF);
-    final Color textMutedColor = isDark
-        ? const Color(0xFFA6A6A6)
-        : const Color(0xFF534434);
-    final Color inputFillColor = isDark
-        ? const Color(0xFF1D1D1D)
-        : const Color(0xFFF6F4EC);
-
-    return Scaffold(
-      backgroundColor: cardBackground,
-      appBar: AppBar(
-        backgroundColor: backgroundColor,
-        iconTheme: IconThemeData(color: onBackground),
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text(
-                title,
-                style: TextStyle(
-                  fontFamily: 'Tajawal',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 24,
-                  color: onBackground,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                message,
-                style: TextStyle(
-                  fontFamily: 'Tajawal',
-                  fontSize: 16,
-                  color: textMutedColor,
-                ),
-              ),
-              const SizedBox(height: 28),
-              TextFormField(
-                style: TextStyle(fontFamily: 'Tajawal', color: onBackground),
-                decoration: InputDecoration(
-                  labelText: 'رقم الجوال أو البريد الإلكتروني',
-                  labelStyle: TextStyle(
-                    fontFamily: 'Tajawal',
-                    color: textMutedColor,
-                  ),
-                  filled: true,
-                  fillColor: inputFillColor,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(
-                      color: Color(0xFFEF950A),
-                      width: 1.4,
-                    ),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Container(
-                height: 56,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(28),
-                  gradient: goldGradient,
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: const Color(0xFF885200).withValues(alpha: 0.15),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: ElevatedButton(
-                  onPressed: onPrimary,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                  ),
-                  child: Text(
-                    primaryLabel,
-                    style: const TextStyle(
-                      fontFamily: 'Tajawal',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

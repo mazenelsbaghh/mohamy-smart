@@ -311,6 +311,7 @@ class AddCaseInput {
     required this.clientName,
     required this.court,
     required this.caseType,
+    required this.caseTypeId,
     this.facts = '',
     this.adversary = '',
     this.legalClaims = '',
@@ -320,6 +321,7 @@ class AddCaseInput {
   final String clientName;
   final String court;
   final String caseType;
+  final int caseTypeId;
   final String facts;
   final String adversary;
   final String legalClaims;

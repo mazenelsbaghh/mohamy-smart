@@ -34,7 +34,9 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
   late final TextEditingController _caseNumber;
   late final TextEditingController _clientName;
   late final TextEditingController _court;
-  late final TextEditingController _caseType;
+  late Future<Map<int, String>> _types;
+  int? _selectedType;
+  String? _selectedTitle;
   late final TextEditingController _facts;
   late final TextEditingController _adversary;
   late final TextEditingController _legalClaims;
@@ -47,7 +49,7 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
     _caseNumber = TextEditingController(text: widget.initialCaseNumber);
     _clientName = TextEditingController(text: widget.initialClientName);
     _court = TextEditingController(text: widget.initialCourt);
-    _caseType = TextEditingController(text: widget.initialCaseType);
+    _types = _loadTypes();
     _facts = TextEditingController(text: widget.initialFacts);
     _adversary = TextEditingController(text: widget.initialAdversary);
     _legalClaims = TextEditingController(text: widget.initialLegalClaims);
@@ -58,7 +60,6 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
     _caseNumber.dispose();
     _clientName.dispose();
     _court.dispose();
-    _caseType.dispose();
     _facts.dispose();
     _adversary.dispose();
     _legalClaims.dispose();
@@ -75,15 +76,6 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
-              SegmentedButton<int>(
-                segments: const <ButtonSegment<int>>[
-                  ButtonSegment<int>(value: 0, label: Text('يدوي')),
-                  ButtonSegment<int>(value: 1, label: Text('من مستند')),
-                ],
-                selected: const <int>{0},
-                onSelectionChanged: (_) {},
-              ),
-              const SizedBox(height: 16),
               TextFormField(
                 key: const Key('case_number_field'),
                 controller: _caseNumber,
@@ -105,11 +97,40 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
                 validator: _required,
               ),
               const SizedBox(height: 12),
-              TextFormField(
-                key: const Key('case_type_field'),
-                controller: _caseType,
-                decoration: const InputDecoration(labelText: 'نوع القضية'),
-                validator: _required,
+              FutureBuilder<Map<int, String>>(
+                future: _types,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const LinearProgressIndicator();
+                  }
+                  final types = snapshot.data;
+                  if (types == null || types.isEmpty) {
+                    return TextButton(
+                      onPressed: () => setState(() => _types = _loadTypes()),
+                      child: const Text(
+                        'تعذّر تحميل أنواع القضايا · إعادة المحاولة',
+                      ),
+                    );
+                  }
+                  return DropdownButtonFormField<int>(
+                    key: const Key('case_type_field'),
+                    isExpanded: true,
+                    initialValue: _selectedType,
+                    decoration: const InputDecoration(labelText: 'نوع القضية'),
+                    items: [
+                      for (final type in types.entries)
+                        DropdownMenuItem(
+                          value: type.key,
+                          child: Text(type.value),
+                        ),
+                    ],
+                    onChanged: (id) => setState(() {
+                      _selectedType = id;
+                      _selectedTitle = types[id];
+                    }),
+                    validator: (id) => id == null ? 'هذا الحقل مطلوب' : null,
+                  );
+                },
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -164,7 +185,6 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
                       )
                     : const Text('حفظ القضية'),
               ),
-              TextButton(onPressed: () {}, child: const Text('حفظ كمسودة')),
             ],
           ),
         ),
@@ -179,8 +199,18 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
     return null;
   }
 
+  Future<Map<int, String>> _loadTypes() async {
+    final types = await widget.appState.apiService.caseTypes();
+    final match = types.entries
+        .where((entry) => entry.value.trim() == widget.initialCaseType?.trim())
+        .firstOrNull;
+    _selectedType = match?.key;
+    _selectedTitle = match?.value;
+    return types;
+  }
+
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (!_formKey.currentState!.validate() || _selectedType == null) {
       return;
     }
 
@@ -195,7 +225,8 @@ class _AddCaseScreenState extends State<AddCaseScreen> {
           caseNumber: _caseNumber.text.trim(),
           clientName: _clientName.text.trim(),
           court: _court.text.trim(),
-          caseType: _caseType.text.trim(),
+          caseType: _selectedTitle!,
+          caseTypeId: _selectedType!,
           facts: _facts.text.trim(),
           adversary: _adversary.text.trim(),
           legalClaims: _legalClaims.text.trim(),

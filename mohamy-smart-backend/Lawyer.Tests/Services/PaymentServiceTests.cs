@@ -71,6 +71,23 @@ public class PaymentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task WeeklyRevenue_UsesSuccessfulPaymentsAndSeparatesPriorWeeks()
+    {
+        var now = DateTime.UtcNow;
+        _dbContext.AddRange(
+            new Payment { Created = now, Amount = 900, Status = PaymentStatus.Success },
+            new Payment { Created = now.AddDays(-10), Amount = 200, Status = PaymentStatus.Success },
+            new Payment { Created = now, Amount = 50, Status = PaymentStatus.Failed },
+            new Payment { Created = now, Amount = 80, Status = PaymentStatus.Refunded });
+        await _dbContext.SaveChangesAsync();
+        var reports = new AdminReportService(new UnitOfWork(_dbContext, CreateUserManager()), NullLogger<AdminReportService>.Instance);
+        var report = (await reports.GetRevenueReportAsync(ReportPeriod.Weekly, default)).Data!;
+        report.CurrentPeriodRevenue.Should().Be(900);
+        report.TotalRevenue.Should().Be(1100);
+        report.DataPoints.Select(point => point.Amount).Should().Equal(200m, 900m);
+    }
+
+    [Fact]
     public async Task GetPaymentHistoryAsync_PageSizeExceeds100_IsCappedTo100()
     {
         var lawyerId = Guid.NewGuid();

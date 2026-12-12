@@ -530,11 +530,14 @@ class CaseDetailsScreen extends StatelessWidget {
             : workflow.id.startsWith('workflow-execution-')
             ? 'exec-request'
             : 'defense-memo';
+        final canRun =
+            points >= workflow.pointCost ||
+            appState.hasWorkflowRun(legalCase.id, type);
         return WorkflowCard(
           workflow: workflow,
-          canRun: points >= workflow.pointCost,
+          canRun: canRun,
           onStart: () {
-            if (points < workflow.pointCost) {
+            if (!canRun) {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => SubscriptionScreen(appState: appState),

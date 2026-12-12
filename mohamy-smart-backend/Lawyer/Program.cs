@@ -17,6 +17,7 @@ using Hangfire.SqlServer;
 using Polly;
 using Polly.Extensions.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using QuestPDF.Drawing;
@@ -29,6 +30,18 @@ using System.Threading.RateLimiting;
 using System.Security.Claims;
 
 var builder = WebApplication.CreateBuilder(args);
+if (args is ["--migrate-only"])
+{
+    var connection = builder.Configuration.GetConnectionString("SqlServer")
+        ?? throw new InvalidOperationException("Missing SQL Server connection for migration.");
+    var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection).Options;
+    await using var database = new AppDbContext(options);
+    await database.Database.MigrateAsync();
+    if ((await database.Database.GetPendingMigrationsAsync()).Any())
+        throw new InvalidOperationException("Pending migrations remain.");
+    return;
+}
+
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.Limits.MaxRequestBodySize = 2L * 1024 * 1024 * 1024; // 2GB
@@ -390,8 +403,7 @@ using (var scope = app.Services.CreateScope())
         var configuration = services.GetRequiredService<IConfiguration>();
         var seedLogger = services.GetRequiredService<ILogger<DataSeed>>();
 
-        // Note: We do NOT invoke context.Database.Migrate() here.
-        // Schema changes must be applied explicitly via 'make migrate'.
+        // Production migrates in a separate container before replacing the running API.
         await DataSeed.SeedBaselineAsync(roleManager, userManager, configuration, seedLogger);
     }
     catch (Exception ex)

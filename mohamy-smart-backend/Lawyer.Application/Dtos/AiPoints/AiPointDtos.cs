@@ -8,7 +8,8 @@ namespace Lawyer.Application.Dtos.AiPoints
         int Held,
         int Available,
         bool SubscriptionActive,
-        string MessageAr
+        string MessageAr,
+        int WorkflowPointCost = 1
     );
 
     public record AiChargeMetadataDto(

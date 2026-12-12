@@ -119,19 +119,10 @@ class CaseCard extends StatelessWidget {
         break;
     }
 
-    // Update timestamp mapping based on case ID to match mockups exactly
-    String updateLabel;
-    if (legalCase.id == 'case-4') {
-      updateLabel = 'تحديث: منذ ساعتين';
-    } else if (legalCase.id == 'case-1') {
-      updateLabel = 'تحديث: منذ ساعتين';
-    } else if (legalCase.id == 'case-2') {
-      updateLabel = 'جلسة قادمة خلال يومين';
-    } else if (legalCase.id == 'case-3') {
-      updateLabel = 'أغلقت في ديسمبر ٢٠٢٣';
-    } else {
-      updateLabel = 'تحديث: مؤخراً';
-    }
+    final session = legalCase.nextSessionAt;
+    final updateLabel = session == null
+        ? legalCase.caseType
+        : 'الجلسة القادمة · ${MaterialLocalizations.of(context).formatMediumDate(session.toLocal())}';
 
     return InkWell(
       onTap: onTap,

@@ -6,8 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import 'package:uuid/uuid.dart';
+
+import 'session_client.dart';
+
 class ApiService {
-  ApiService() {
+  ApiService({http.Client? transport}) {
     const configured = String.fromEnvironment('MOHAMY_SERVER_URL');
     if (configured.isNotEmpty) {
       final server = Uri.parse(configured);
@@ -15,6 +19,8 @@ class ApiService {
         throw ArgumentError('MOHAMY_SERVER_URL must be an HTTPS server origin');
       }
       baseUrl = server.origin;
+    } else if (kReleaseMode) {
+      baseUrl = 'https://api.mohamy-smart.com';
     } else if (kIsWeb) {
       baseUrl = 'http://localhost:8976';
     } else if (Platform.isAndroid) {
@@ -22,120 +28,53 @@ class ApiService {
     } else {
       baseUrl = 'http://localhost:8976';
     }
+    _client = SessionClient(baseUrl, transport ?? http.Client());
   }
 
   late final String baseUrl;
-  String? _token;
-
-  void setToken(String? token) {
-    _token = token;
-  }
+  late final SessionClient _client;
+  String? get accessToken => _client.accessToken;
+  set onExpired(void Function() callback) => _client.onExpired = callback;
 
   Map<String, String> get _headers => {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
-    if (_token != null) 'Authorization': 'Bearer $_token',
   };
 
-  /// Authentication
-  Future<Map<String, dynamic>> login(
-    String phoneNumber,
-    String password,
-  ) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/v1/Auth/login'),
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json',
-        'X-Return-Tokens': 'true',
-      },
-      body: {'PhoneNumber': phoneNumber, 'Password': password},
-    );
+  Future<Map<String, dynamic>> login(String phoneNumber, String password) =>
+      _client.login(phoneNumber, password);
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    if (decoded['succeeded'] == true && decoded['data'] != null) {
-      _token = decoded['data']['accessToken'] as String?;
-    }
-    return decoded;
-  }
+  Future<bool> restoreSession() => _client.restore();
 
-  Future<void> logout() async {
-    try {
-      await http.post(
-        Uri.parse('$baseUrl/api/v1/Auth/logout'),
-        headers: _headers,
-      );
-    } catch (_) {}
-    _token = null;
-  }
+  Future<void> logout() => _client.logout();
 
   Future<Map<String, dynamic>> getProfile() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Auth/me'),
       headers: _headers,
     );
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> signUp({
-    required String fullName,
-    required String phoneNumber,
-    required String email,
-    required String password,
-    String licenseNumber = '',
-    String city = '',
-  }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/v1/Auth/register'),
-      headers: _headers,
-      body: jsonEncode({
-        'fullName': fullName,
-        'phoneNumber': phoneNumber,
-        'email': email,
-        'password': password,
-        'licenseNumber': licenseNumber,
-        'city': city,
-      }),
-    );
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
-
-  Future<Map<String, dynamic>> requestPasswordReset(String identifier) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/v1/Auth/forgot-password'),
-      headers: _headers,
-      body: jsonEncode({'identifier': identifier}),
-    );
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
-
-  Future<Map<String, dynamic>> verifyOtp({
-    required String identifier,
-    required String code,
-    String purpose = 'phone-verification',
-  }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/v1/Auth/verify-otp'),
-      headers: _headers,
-      body: jsonEncode({
-        'identifier': identifier,
-        'code': code,
-        'purpose': purpose,
-      }),
-    );
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
-
-  Future<Map<String, dynamic>> resendOtp({
-    required String identifier,
-    String purpose = 'phone-verification',
-  }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/v1/Auth/resend-otp'),
-      headers: _headers,
-      body: jsonEncode({'identifier': identifier, 'purpose': purpose}),
-    );
-    return jsonDecode(response.body) as Map<String, dynamic>;
+  Future<Map<int, String>> caseTypes() async {
+    final titles = <int, String>{};
+    var page = 1;
+    while (true) {
+      final response = await _client.get(
+        Uri.parse('$baseUrl/api/v1/CaseType?pageNumber=$page&pageSize=100'),
+        headers: _headers,
+      );
+      final envelope = _parseJsonResponse(response);
+      if (envelope['succeeded'] != true) {
+        throw StateError('تعذر تحميل أنواع القضايا');
+      }
+      final batch = envelope['data'] as Map<String, dynamic>;
+      for (final row in batch['data'] as List) {
+        titles[row['id'] as int] = row['title'] as String;
+      }
+      if (batch['hasNextPage'] != true) return titles;
+      page++;
+    }
   }
 
   /// Cases
@@ -143,7 +82,7 @@ class ApiService {
     int pageNumber = 1,
     int pageSize = 50,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/Case?pageNumber=$pageNumber&pageSize=$pageSize',
       ),
@@ -157,19 +96,19 @@ class ApiService {
     required String number,
     required String court,
     required String clientName,
-    required String caseType,
+    required int caseTypeId,
     String description = '',
     String facts = '',
     String legalClaims = '',
     String adversary = '',
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/Case/create'),
       headers: _headers,
       body: jsonEncode({
         'title': title,
         'number': number,
-        'caseTypeIds': [1], // Use default case type ID
+        'caseTypeIds': [caseTypeId],
         'court': court,
         'clientName': clientName,
         'defendingParty': 'client',
@@ -184,7 +123,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> fetchCaseDetails(String caseId) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Case/$caseId'),
       headers: _headers,
     );
@@ -195,7 +134,7 @@ class ApiService {
     required String caseId,
     required String facts,
   }) async {
-    final response = await http.patch(
+    final response = await _client.patch(
       Uri.parse('$baseUrl/api/v1/Case/$caseId/facts'),
       headers: _headers,
       body: jsonEncode({'facts': facts}),
@@ -208,7 +147,7 @@ class ApiService {
     int pageNumber = 1,
     int pageSize = 50,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/Client?pageNumber=$pageNumber&pageSize=$pageSize',
       ),
@@ -222,7 +161,7 @@ class ApiService {
     required String phone,
     String email = '',
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/Client/create'),
       headers: _headers,
       body: jsonEncode({
@@ -240,7 +179,7 @@ class ApiService {
     int pageSize = 50,
     bool includeArchived = false,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/InternalRegulations?pageNumber=$pageNumber&pageSize=$pageSize&includeArchived=$includeArchived',
       ),
@@ -256,7 +195,7 @@ class ApiService {
     String issuingAuthority = '',
     String summary = '',
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/InternalRegulations'),
       headers: _headers,
       body: jsonEncode({
@@ -278,7 +217,7 @@ class ApiService {
     String issuingAuthority = '',
     String summary = '',
   }) async {
-    final response = await http.put(
+    final response = await _client.put(
       Uri.parse('$baseUrl/api/v1/InternalRegulations/$id'),
       headers: _headers,
       body: jsonEncode({
@@ -294,7 +233,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> archiveRegulation(String id) async {
-    final response = await http.patch(
+    final response = await _client.patch(
       Uri.parse('$baseUrl/api/v1/InternalRegulations/$id/archive'),
       headers: _headers,
     );
@@ -303,7 +242,7 @@ class ApiService {
 
   /// Power Of Attorney (POAs)
   Future<Map<String, dynamic>> fetchPOAs() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/PowerOfAttorney/mine'),
       headers: _headers,
     );
@@ -323,7 +262,7 @@ class ApiService {
       issueDate = DateTime.now();
     }
 
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/PowerOfAttorney/mine'),
       headers: _headers,
       body: jsonEncode({
@@ -339,7 +278,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> cancelPOA(String id, String reason) async {
-    final response = await http.put(
+    final response = await _client.put(
       Uri.parse('$baseUrl/api/v1/PowerOfAttorney/$id/cancel'),
       headers: _headers,
       body: jsonEncode({'reason': reason}),
@@ -353,7 +292,7 @@ class ApiService {
     String? conversationId,
     String? caseId,
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/SmartAnalysis/chat'),
       headers: _headers,
       body: jsonEncode({
@@ -367,6 +306,32 @@ class ApiService {
   }
 
   /// AI Job Execution
+  // The two case-based workflows do not require a WorkflowBase row.
+  // All other workers verify that this exact server run is still active.
+  Future<String> startWorkflowRun(String caseId, String workflowType) async {
+    if (workflowType == 'defense-memo' ||
+        workflowType == 'preparing-statement-of-claims') {
+      return const Uuid().v4();
+    }
+    final controller = const {
+      'appeal-brief': 'AppealBrief',
+      'admin-complaint': 'AdminComplaint',
+      'ruling-analysis': 'RulingAnalysis',
+      'legal-warning': 'LegalWarning',
+      'exec-request': 'ExecRequest',
+    }[workflowType];
+    if (controller == null) throw ArgumentError.value(workflowType);
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/v1/$controller/$caseId/start-new'),
+      headers: _headers,
+    );
+    final envelope = _parseJsonResponse(response);
+    if (envelope['succeeded'] != true) throw StateError('تعذّر بدء المسار');
+    final runId = envelope['data']?['runId'];
+    if (runId is! String || runId.isEmpty) throw StateError('تعذّر بدء المسار');
+    return runId;
+  }
+
   Future<Map<String, dynamic>> triggerAiJob({
     required String caseId,
     required String stepType,
@@ -375,7 +340,7 @@ class ApiService {
     String? runId,
     String inputJson = '{}',
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/cases/$caseId/ai-jobs'),
       headers: _headers,
       body: jsonEncode({
@@ -391,7 +356,7 @@ class ApiService {
 
   /// Workflow Snapshots
   Future<Map<String, dynamic>> fetchWorkflowSnapshots(String caseId) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/WorkflowSnapshots/case/$caseId'),
       headers: _headers,
     );
@@ -405,7 +370,7 @@ class ApiService {
     required int currentStep,
     String? label,
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/WorkflowSnapshots'),
       headers: _headers,
       body: jsonEncode({
@@ -423,7 +388,7 @@ class ApiService {
     int id,
     String label,
   ) async {
-    final response = await http.patch(
+    final response = await _client.patch(
       Uri.parse('$baseUrl/api/v1/WorkflowSnapshots/$id/label'),
       headers: _headers,
       body: jsonEncode({'label': label}),
@@ -432,7 +397,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> deleteWorkflowSnapshot(int id) async {
-    final response = await http.delete(
+    final response = await _client.delete(
       Uri.parse('$baseUrl/api/v1/WorkflowSnapshots/$id'),
       headers: _headers,
     );
@@ -450,12 +415,12 @@ class ApiService {
       '${caseId != null ? "caseId=$caseId&" : ""}'
       'pageNumber=$pageNumber&pageSize=$pageSize',
     );
-    final response = await http.get(uri, headers: _headers);
+    final response = await _client.get(uri, headers: _headers);
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> fetchDocumentStatus(String documentId) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Documents/$documentId/status'),
       headers: _headers,
     );
@@ -463,7 +428,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> deleteDocument(String documentId) async {
-    final response = await http.delete(
+    final response = await _client.delete(
       Uri.parse('$baseUrl/api/v1/Documents/$documentId'),
       headers: _headers,
     );
@@ -472,7 +437,7 @@ class ApiService {
 
   /// Agenda / Appointments
   Future<Map<String, dynamic>> fetchAgendaItemsByLawyer(String lawyerId) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Agenda/lawyer/$lawyerId'),
       headers: _headers,
     );
@@ -486,7 +451,7 @@ class ApiService {
     String court = '',
     String notes = '',
   }) async {
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('$baseUrl/api/v1/Agenda'),
       headers: _headers,
       body: jsonEncode({
@@ -507,7 +472,7 @@ class ApiService {
     String status = '',
     String notes = '',
   }) async {
-    final response = await http.put(
+    final response = await _client.put(
       Uri.parse('$baseUrl/api/v1/Agenda/$id'),
       headers: _headers,
       body: jsonEncode({
@@ -522,7 +487,7 @@ class ApiService {
 
   /// Subscription & AI Points
   Future<Map<String, dynamic>> fetchLawyerPlan() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Subscription/lawyer'),
       headers: _headers,
     );
@@ -530,7 +495,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> fetchAiPointBalance() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Subscription/ai-points/balance'),
       headers: _headers,
     );
@@ -538,7 +503,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> fetchAiPointHistory() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/api/v1/Subscription/ai-points/history'),
       headers: _headers,
     );
@@ -549,7 +514,7 @@ class ApiService {
     int pageNumber = 1,
     int pageSize = 50,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/LegalContracts?pageNumber=$pageNumber&pageSize=$pageSize',
       ),
@@ -562,7 +527,7 @@ class ApiService {
     int pageNumber = 1,
     int pageSize = 50,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/ProcessServerPaper?pageNumber=$pageNumber&pageSize=$pageSize',
       ),
@@ -575,7 +540,7 @@ class ApiService {
     int pageNumber = 1,
     int pageSize = 50,
   }) async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(
         '$baseUrl/api/v1/Notification?pageNumber=$pageNumber&pageSize=$pageSize',
       ),
@@ -585,7 +550,7 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> markNotificationRead(String id) async {
-    final response = await http.put(
+    final response = await _client.put(
       Uri.parse('$baseUrl/api/v1/Notification/$id/read'),
       headers: _headers,
     );
@@ -600,9 +565,6 @@ class ApiService {
       'POST',
       Uri.parse('$baseUrl/api/v1/Ocr/ocr'),
     );
-    if (_token != null) {
-      request.headers['Authorization'] = 'Bearer $_token';
-    }
     request.headers['Accept'] = 'application/json';
 
     // Determine the correct MIME type from the file extension
@@ -623,7 +585,7 @@ class ApiService {
         contentType: _parseMediaType(mimeType),
       ),
     );
-    final streamedResponse = await request.send();
+    final streamedResponse = await _client.send(request);
     final response = await http.Response.fromStream(streamedResponse);
     return _parseJsonResponse(response);
   }
@@ -636,14 +598,11 @@ class ApiService {
       'POST',
       Uri.parse('$baseUrl/api/v1/Ocr/generate-case'),
     );
-    if (_token != null) {
-      request.headers['Authorization'] = 'Bearer $_token';
-    }
     request.fields['revisedText'] = revisedText;
     if (availableCaseTypesJson != null) {
       request.fields['availableCaseTypesJson'] = availableCaseTypesJson;
     }
-    final streamedResponse = await request.send();
+    final streamedResponse = await _client.send(request);
     final response = await http.Response.fromStream(streamedResponse);
     return _parseJsonResponse(response);
   }

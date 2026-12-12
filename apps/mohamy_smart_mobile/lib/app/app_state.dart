@@ -2,18 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
-import '../core/data/demo_legal_repository.dart';
+import '../core/data/workflow_catalog.dart';
 import '../core/models/legal_models.dart';
 import '../core/models/workflow_snapshot_model.dart';
 import '../core/services/api_service.dart';
 import '../core/services/signalr_service.dart';
 
 class AppState extends ChangeNotifier {
-  AppState({
-    DemoLegalRepository? repository,
-    ApiService? apiService,
-    SignalRService? signalRService,
-  }) : repository = repository ?? DemoLegalRepository() {
+  AppState({ApiService? apiService, SignalRService? signalRService}) {
     _cases = [];
     _clients = [];
     _snapshots = [];
@@ -22,6 +18,7 @@ class AppState extends ChangeNotifier {
 
     _apiService = apiService ?? ApiService();
     _signalRService = signalRService ?? SignalRService();
+    _apiService.onExpired = _expireSession;
     _initSignalR();
   }
 
@@ -38,7 +35,7 @@ class AppState extends ChangeNotifier {
   String get _defaultHubUrl => '${_apiService.baseUrl}/hubs/ai-jobs';
 
   void _initSignalR() {
-    _signalRService.init(_defaultHubUrl);
+    _signalRService.currentToken = () => _apiService.accessToken;
     _signalRService.onConnectionStatusChanged.listen((connected) {
       _isSignalRConnected = connected;
       notifyListeners();
@@ -50,6 +47,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _handleJobStatusChangedEvent(Map<String, dynamic> job) {
+    if (!_isAuthenticated) return;
     final jobId = job['id']?.toString();
     if (jobId != null) {
       _activeJobs[jobId] = job;
@@ -58,16 +56,25 @@ class AppState extends ChangeNotifier {
   }
 
   void _handleJobCompletedEvent(Map<String, dynamic> job) {
+    if (!_isAuthenticated) return;
+    final caseId = job['caseId']?.toString();
+    final type = job['workflowType']?.toString();
+    final workflowType = type == 'SmartAnalysis' ? 'defense-memo' : type;
+    if (caseId == null ||
+        workflowType == null ||
+        job['runId'] == null ||
+        _runIds[(caseId, workflowType)] != job['runId'] ||
+        job['errorCode'] == 'StaleIgnored') {
+      return;
+    }
     final jobId = job['id']?.toString();
     if (jobId != null) {
       _activeJobs[jobId] = job;
     }
 
-    final caseId = job['caseId']?.toString();
-    final workflowType = job['workflowType']?.toString();
     final stepType = job['stepType']?.toString();
 
-    if (caseId != null && workflowType != null && stepType != null) {
+    if (stepType != null) {
       final stepIndex = mapStepTypeToStepIndex(workflowType, stepType);
       if (stepIndex != null) {
         final resultJsonRaw = job['resultJson'];
@@ -84,13 +91,16 @@ class AppState extends ChangeNotifier {
           decodedOutput = Map<String, dynamic>.from(resultJsonRaw);
         }
 
-        saveDraftStep(caseId, workflowType, stepIndex, decodedOutput);
+        if (decodedOutput.isNotEmpty) {
+          saveDraftStep(caseId, workflowType, stepIndex, decodedOutput);
+        }
       }
     }
     notifyListeners();
   }
 
   void _handleJobFailedEvent(Map<String, dynamic> job) {
+    if (!_isAuthenticated) return;
     final jobId = job['id']?.toString();
     if (jobId != null) {
       _activeJobs[jobId] = job;
@@ -222,7 +232,8 @@ class AppState extends ChangeNotifier {
     super.dispose();
   }
 
-  final DemoLegalRepository repository;
+  int _workflowPointCost = 1;
+  final _runIds = <(String, String), String>{};
 
   bool _hasCompletedOnboarding = false;
   bool _isAuthenticated = false;
@@ -322,14 +333,17 @@ class AppState extends ChangeNotifier {
           (json['caseTypeNames'] != null &&
                   (json['caseTypeNames'] as List).isNotEmpty
               ? (json['caseTypeNames'] as List).first.toString()
-              : 'جنائية'),
+              : 'غير مصنّفة'),
       status: status,
       facts: factsList,
-      documentIds: const [],
+      documentIds: _documentsList
+          .where((doc) => doc.caseId == json['id'])
+          .map((doc) => doc.id)
+          .toList(),
       readiness: CaseReadiness(
-        hasDocuments: false,
+        hasDocuments: _documentsList.any((doc) => doc.caseId == json['id']),
         hasFacts: factsList.isNotEmpty,
-        hasEnoughPoints: true,
+        hasEnoughPoints: profile.aiPoints > 0,
       ),
       adversary: json['apponentName']?.toString() ?? '',
     );
@@ -481,9 +495,9 @@ class AppState extends ChangeNotifier {
     return LawyerProfile(
       id: json['profileId']?.toString() ?? '',
       displayName: json['fullName']?.toString() ?? '',
-      licenseNumber: '12345', // Default/fallback
-      firmName: 'مكتب المحاماة الخاص', // Default/fallback
-      phone: '', // Default/fallback
+      licenseNumber: json['licenseNumber']?.toString() ?? '',
+      firmName: json['firmName']?.toString() ?? '',
+      phone: json['phone']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       aiPoints: aiPoints,
     );
@@ -627,7 +641,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> fetchSnapshotsForCase(String caseId) async {
     try {
+      final epoch = _session;
       final result = await _apiService.fetchWorkflowSnapshots(caseId);
+      if (epoch != _session) return;
       if (result['succeeded'] == true) {
         final list = (result['data'] as List?) ?? [];
         final backendSnaps = list
@@ -644,7 +660,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void _requireSuccess(Map<String, dynamic> response) {
+    if (response['succeeded'] != true) throw StateError('تعذّر تحديث البيانات');
+  }
+
   Future<void> fetchLiveData() async {
+    if (!_isAuthenticated) return;
+    final revision = ++_refresh;
     _appLoadState = ScreenStateInfo(
       status: ScreenLoadStatus.loading,
       message: 'جار تحديث بيانات التطبيق',
@@ -666,11 +688,12 @@ class AppState extends ChangeNotifier {
     Map<String, dynamic>? profileData;
     try {
       final profileResult = await _apiService.getProfile();
-      if (profileResult['succeeded'] == true) {
-        profileData = profileResult['data'] as Map<String, dynamic>?;
-        profileId = profileData?['profileId']?.toString();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(profileResult);
+      profileData = profileResult['data'] as Map<String, dynamic>?;
+      profileId = profileData?['profileId']?.toString();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('الملف الشخصي', e);
     }
 
@@ -679,24 +702,27 @@ class AppState extends ChangeNotifier {
     List<dynamic> pointHistory = [];
     try {
       final balanceResult = await _apiService.fetchAiPointBalance();
-      if (balanceResult['succeeded'] == true) {
-        final data = balanceResult['data'];
-        if (data is Map<String, dynamic>) {
-          aiPointsBalance = data['available'] as int? ?? 0;
-        } else if (data is int) {
-          aiPointsBalance = data;
-        }
+      if (revision != _refresh) return;
+      _requireSuccess(balanceResult);
+      final data = balanceResult['data'];
+      if (data is Map<String, dynamic>) {
+        aiPointsBalance = data['available'] as int? ?? 0;
+        _workflowPointCost = data['workflowPointCost'] as int? ?? 1;
+      } else if (data is int) {
+        aiPointsBalance = data;
       }
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('رصيد نقاط الذكاء الاصطناعي', e);
     }
 
     try {
       final historyResult = await _apiService.fetchAiPointHistory();
-      if (historyResult['succeeded'] == true) {
-        pointHistory = (historyResult['data'] as List?) ?? [];
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(historyResult);
+      pointHistory = (historyResult['data'] as List?) ?? [];
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('سجل نقاط الذكاء الاصطناعي', e);
     }
 
@@ -708,17 +734,18 @@ class AppState extends ChangeNotifier {
     // 4. Fetch Active Subscription Plan
     try {
       final subPlanResult = await _apiService.fetchLawyerPlan();
-      if (subPlanResult['succeeded'] == true) {
-        final data = subPlanResult['data'] as Map<String, dynamic>?;
-        if (data != null) {
-          _subscriptionPlan = _mapJsonToSubscriptionPlan(
-            data,
-            aiPointsBalance,
-            pointHistory,
-          );
-        }
+      if (revision != _refresh) return;
+      _requireSuccess(subPlanResult);
+      final data = subPlanResult['data'] as Map<String, dynamic>?;
+      if (data != null) {
+        _subscriptionPlan = _mapJsonToSubscriptionPlan(
+          data,
+          aiPointsBalance,
+          pointHistory,
+        );
       }
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('الاشتراك', e);
     }
 
@@ -728,13 +755,14 @@ class AppState extends ChangeNotifier {
         final agendaResult = await _apiService.fetchAgendaItemsByLawyer(
           profileId,
         );
-        if (agendaResult['succeeded'] == true) {
-          final list = (agendaResult['data'] as List?) ?? [];
-          _agendaList = list
-              .map((e) => _mapJsonToAgendaItem(e as Map<String, dynamic>))
-              .toList();
-        }
+        if (revision != _refresh) return;
+        _requireSuccess(agendaResult);
+        final list = (agendaResult['data'] as List?) ?? [];
+        _agendaList = list
+            .map((e) => _mapJsonToAgendaItem(e as Map<String, dynamic>))
+            .toList();
       } catch (e) {
+        if (revision != _refresh) return;
         recordFailure('الأجندة', e);
       }
     }
@@ -742,82 +770,89 @@ class AppState extends ChangeNotifier {
     // 6. Fetch Documents
     try {
       final docsResult = await _apiService.fetchDocuments();
-      if (docsResult['succeeded'] == true) {
-        final list = _extractResultList(docsResult);
-        _documentsList = list
-            .map((e) => _mapJsonToDocument(e as Map<String, dynamic>))
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(docsResult);
+      final list = _extractResultList(docsResult);
+      _documentsList = list
+          .map((e) => _mapJsonToDocument(e as Map<String, dynamic>))
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('المستندات', e);
     }
 
     // 7. Fetch Cases
     try {
       final casesResult = await _apiService.fetchCases();
-      if (casesResult['succeeded'] == true) {
-        final casesList = _extractResultList(casesResult);
-        _cases = casesList
-            .map((e) => _mapJsonToCase(e as Map<String, dynamic>))
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(casesResult);
+      final casesList = _extractResultList(casesResult);
+      _cases = casesList
+          .map((e) => _mapJsonToCase(e as Map<String, dynamic>))
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('القضايا', e);
     }
 
     // 8. Fetch Clients
     try {
       final clientsResult = await _apiService.fetchClients();
-      if (clientsResult['succeeded'] == true) {
-        final clientsList = _extractResultList(clientsResult);
-        _clients = clientsList
-            .map((e) => _mapJsonToClient(e as Map<String, dynamic>))
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(clientsResult);
+      final clientsList = _extractResultList(clientsResult);
+      _clients = clientsList
+          .map((e) => _mapJsonToClient(e as Map<String, dynamic>))
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('العملاء', e);
     }
 
     // 9. Fetch Regulations
     try {
       final regsResult = await _apiService.fetchRegulations();
-      if (regsResult['succeeded'] == true) {
-        final regsList = _extractResultList(regsResult);
-        _internalRegulations = regsList
-            .map((e) => _mapJsonToRegulation(e as Map<String, dynamic>))
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(regsResult);
+      final regsList = _extractResultList(regsResult);
+      _internalRegulations = regsList
+          .map((e) => _mapJsonToRegulation(e as Map<String, dynamic>))
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('اللوائح الداخلية', e);
     }
 
     // 10. Fetch POAs
     try {
       final poaResult = await _apiService.fetchPOAs();
-      if (poaResult['succeeded'] == true) {
-        final poaList = (poaResult['data'] as List?) ?? [];
-        _powerOfAttorneys = poaList
-            .map((e) => _mapJsonToPOA(e as Map<String, dynamic>))
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(poaResult);
+      final poaList = (poaResult['data'] as List?) ?? [];
+      _powerOfAttorneys = poaList
+          .map((e) => _mapJsonToPOA(e as Map<String, dynamic>))
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('التوكيلات', e);
     }
 
     // 11. Fetch Notifications
     try {
       final notificationsResult = await _apiService.fetchNotifications();
-      if (notificationsResult['succeeded'] == true) {
-        final notificationsList = _extractResultList(notificationsResult);
-        _notifications = notificationsList
-            .map((e) => _mapJsonToNotification(e as Map<String, dynamic>))
-            .where((notification) => notification.id.isNotEmpty)
-            .toList();
-      }
+      if (revision != _refresh) return;
+      _requireSuccess(notificationsResult);
+      final notificationsList = _extractResultList(notificationsResult);
+      _notifications = notificationsList
+          .map((e) => _mapJsonToNotification(e as Map<String, dynamic>))
+          .where((notification) => notification.id.isNotEmpty)
+          .toList();
     } catch (e) {
+      if (revision != _refresh) return;
       recordFailure('الإشعارات', e);
     }
 
+    if (revision != _refresh) return;
     _lastDataRefreshAt = DateTime.now();
     _apiGaps = failures;
     _appLoadState = ScreenStateInfo(
@@ -946,7 +981,7 @@ class AppState extends ChangeNotifier {
     );
     updatedOutputs[step] = Map<String, dynamic>.from(stepOutput);
 
-    final stepsList = DemoLegalRepository.workflowSteps[workflowType] ?? [];
+    final stepsList = WorkflowCatalog.workflowSteps[workflowType] ?? [];
     final maxStep = stepsList.length;
     final status = (step >= maxStep) ? 'Completed' : 'Draft';
 
@@ -959,6 +994,41 @@ class AppState extends ChangeNotifier {
       lastSavedAt: DateTime.now(),
     );
     notifyListeners();
+  }
+
+  bool hasWorkflowRun(String caseId, String type) =>
+      _runIds.containsKey((caseId, type));
+
+  Future<bool> submitWorkflowStep({
+    required String caseId,
+    required String workflowType,
+    required String stepType,
+    required int step,
+    required String inputJson,
+  }) async {
+    if (!_isAuthenticated) return false;
+    final epoch = _session;
+    final key = (caseId, workflowType);
+    final draft = getOrCreateDraft(caseId, workflowType);
+    final id =
+        _runIds[key] ??
+        await _apiService.startWorkflowRun(caseId, workflowType);
+    if (epoch != _session || _activeDrafts[caseId]?[workflowType] != draft) {
+      return false;
+    }
+    _runIds[key] = id;
+    final defense = workflowType == 'defense-memo';
+    final result = await _apiService.triggerAiJob(
+      caseId: caseId,
+      workflowType: defense ? 'SmartAnalysis' : workflowType,
+      runId: id,
+      stepType: stepType,
+      stepNumber: defense && step >= 3 ? step + 1 : step,
+      inputJson: inputJson,
+    );
+    return epoch == _session &&
+        _runIds[key] == id &&
+        result['succeeded'] == true;
   }
 
   void startNewWorkflowRun(String caseId, String workflowType) {
@@ -983,6 +1053,7 @@ class AppState extends ChangeNotifier {
       _snapshots.insert(0, archivedSnapshot);
     }
 
+    _runIds.remove((caseId, workflowType));
     // Reset to step 0 with empty outputs
     draftsForCase[workflowType] = WorkflowDraft(
       caseId: caseId,
@@ -1008,6 +1079,7 @@ class AppState extends ChangeNotifier {
       });
       final outputsJson = jsonEncode(stringifiedOutputs);
 
+      final epoch = _session;
       final response = await _apiService.createWorkflowSnapshot(
         caseId: caseId,
         workflowType: workflowType,
@@ -1015,6 +1087,7 @@ class AppState extends ChangeNotifier {
         currentStep: draft.currentStep,
         label: label,
       );
+      if (epoch != _session) return;
       if (response['succeeded'] == true) {
         final newSnapshot = _mapJsonToSnapshot(
           response['data'] as Map<String, dynamic>,
@@ -1037,10 +1110,11 @@ class AppState extends ChangeNotifier {
       );
 
       final stepsList =
-          DemoLegalRepository.workflowSteps[snapshot.workflowType] ?? [];
+          WorkflowCatalog.workflowSteps[snapshot.workflowType] ?? [];
       final maxStep = stepsList.length;
       final status = (snapshot.currentStep >= maxStep) ? 'Completed' : 'Draft';
 
+      _runIds.remove((snapshot.caseId, snapshot.workflowType));
       draftsForCase[snapshot.workflowType] = WorkflowDraft(
         caseId: snapshot.caseId,
         workflowType: snapshot.workflowType,
@@ -1056,10 +1130,12 @@ class AppState extends ChangeNotifier {
   Future<void> renameSnapshot(String snapshotId, String newLabel) async {
     final parsedId = int.tryParse(snapshotId);
     if (parsedId != null) {
+      final epoch = _session;
       final response = await _apiService.updateWorkflowSnapshotLabel(
         parsedId,
         newLabel,
       );
+      if (epoch != _session) return;
       if (response['succeeded'] == true) {
         final index = _snapshots.indexWhere((s) => s.id == snapshotId);
         if (index != -1) {
@@ -1077,7 +1153,9 @@ class AppState extends ChangeNotifier {
   Future<void> deleteSnapshot(String snapshotId) async {
     final parsedId = int.tryParse(snapshotId);
     if (parsedId != null) {
+      final epoch = _session;
       final response = await _apiService.deleteWorkflowSnapshot(parsedId);
+      if (epoch != _session) return;
       if (response['succeeded'] == true) {
         _snapshots.removeWhere((s) => s.id == snapshotId);
         notifyListeners();
@@ -1114,39 +1192,110 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> login(String identifier, String password) async {
+  int _session = 0;
+  int _refresh = 0;
+  String? loginError;
+  Future<void> _closing = Future.value();
+
+  Future<void> restoreSession() async {
+    if (_isAuthenticated) return;
+    final epoch = _session;
     try {
-      final result = await _apiService.login(identifier, password);
-      if (result['succeeded'] == true) {
-        final token = result['data']?['accessToken']?.toString();
-        if (token != null) {
-          _apiService.setToken(token);
-          _signalRService.init(_defaultHubUrl, accessToken: token);
-        }
-        _hasCompletedOnboarding = true;
-        _isAuthenticated = true;
-        await _connectSignalR();
-        await fetchLiveData();
-        notifyListeners();
-        return true;
+      if (!await _apiService.restoreSession() || epoch != _session) return;
+      await _openSession(_apiService.accessToken, epoch, waitForData: false);
+    } on Exception {
+      loginError = 'تعذّر استعادة الجلسة. سجّل الدخول من جديد.';
+    }
+  }
+
+  Future<bool> login(String identifier, String password) async {
+    if (_isAuthenticated) return false;
+    final epoch = ++_session;
+    loginError = null;
+    try {
+      await _closing;
+      if (epoch != _session) return false;
+      final response = await _apiService.login(identifier.trim(), password);
+      if (epoch != _session) return false;
+      if (response['succeeded'] == true) {
+        return await _openSession(
+          response['data']?['accessToken'] as String?,
+          epoch,
+        );
       }
-    } catch (e) {
-      if (kDebugMode) {
-        print('API Login failed: $e');
-      }
+      loginError = response['message']?.toString();
+    } on Exception {
+      loginError = 'تعذّر الاتصال. تحقق من الشبكة ثم أعد المحاولة.';
     }
     return false;
   }
 
-  void logout() {
+  Future<bool> _openSession(
+    String? token,
+    int epoch, {
+    bool waitForData = true,
+  }) async {
+    if (token == null || token.isEmpty || epoch != _session) return false;
+    _signalRService.init(_defaultHubUrl, accessToken: token);
+    _hasCompletedOnboarding = true;
+    _isAuthenticated = true;
+    unawaited(_connectSignalR());
+    final loading = fetchLiveData();
+    if (waitForData) {
+      await loading;
+    } else {
+      unawaited(loading);
+    }
+    return epoch == _session && _isAuthenticated;
+  }
+
+  void _clearSession() {
+    _session++;
+    _refresh++;
     _isAuthenticated = false;
+    _isSignalRConnected = false;
     _selectedTab = 0;
+    _profile = null;
+    _subscriptionPlan = null;
+    _caseSearchQuery = '';
+    _lastDataRefreshAt = null;
+    _cases = [];
+    _clients = [];
     _notifications = [];
+    _internalRegulations = [];
+    _powerOfAttorneys = [];
+    _agendaList = [];
+    _documentsList = [];
+    _snapshots.clear();
+    _activeJobs.clear();
+    _activeDrafts.clear();
+    _runIds.clear();
+    _workflowPointCost = 1;
     _apiGaps = [];
     _appLoadState = const ScreenStateInfo(status: ScreenLoadStatus.idle);
-    _apiService.logout();
-    _disconnectSignalR();
     notifyListeners();
+  }
+
+  void _expireSession() {
+    _clearSession();
+    _closing = _disconnectSignalR();
+  }
+
+  void logout() {
+    _clearSession();
+    _closing = Future.wait([
+      _disconnectSignalR(),
+      _revokeSession(),
+    ]).then((_) {});
+  }
+
+  Future<void> _revokeSession() async {
+    try {
+      await _apiService.logout();
+    } on Exception {
+      loginError = 'تعذر تأكيد تسجيل الخروج على الخادم. تحقق من اتصالك.';
+      notifyListeners();
+    }
   }
 
   void setSelectedTab(int index) {
@@ -1176,15 +1325,19 @@ class AppState extends ChangeNotifier {
     _notifications[index] = previous.copyWith(isRead: true);
     notifyListeners();
 
+    final epoch = _session;
     try {
       final response = await _apiService.markNotificationRead(id);
+      if (epoch != _session) return;
       if (response['succeeded'] != true) {
         throw Exception(
           response['message'] ?? 'Failed to mark notification as read',
         );
       }
     } catch (_) {
-      _notifications[index] = previous;
+      if (epoch != _session) return;
+      final currentIndex = _notifications.indexWhere((entry) => entry.id == id);
+      if (currentIndex >= 0) _notifications[currentIndex] = previous;
       notifyListeners();
       rethrow;
     }
@@ -1196,7 +1349,7 @@ class AppState extends ChangeNotifier {
       number: input.caseNumber,
       court: input.court,
       clientName: input.clientName,
-      caseType: input.caseType,
+      caseTypeId: input.caseTypeId,
       facts: input.facts,
       legalClaims: input.legalClaims,
       adversary: input.adversary,
@@ -1240,5 +1393,5 @@ class AppState extends ChangeNotifier {
       .toList(growable: false);
 
   List<AiWorkflow> workflowsForCase(String caseId) =>
-      repository.workflowsForCase(caseId);
+      WorkflowCatalog.workflowsForCase(caseId, _workflowPointCost);
 }

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:logging/logging.dart';
 import 'package:signalr_netcore/signalr_client.dart';
 
 class SignalRService {
@@ -29,20 +28,13 @@ class SignalRService {
 
   bool get isConnected => _isConnected;
 
-  String? _accessToken;
+  String? Function()? currentToken;
 
   void init(String hubUrl, {String? accessToken}) {
-    _accessToken = accessToken;
-    Logger.root.level = Level.WARNING;
-    Logger.root.onRecord.listen((LogRecord rec) {
-      if (kDebugMode) {
-        print('${rec.level.name}: ${rec.time}: ${rec.message}');
-      }
-    });
-
     final options = HttpConnectionOptions(
-      accessTokenFactory: () async => _accessToken ?? '',
-      logMessageContent: true,
+      accessTokenFactory: () async =>
+          currentToken == null ? accessToken ?? '' : currentToken!() ?? '',
+      logMessageContent: false,
     );
 
     _connection = HubConnectionBuilder()
@@ -50,7 +42,9 @@ class SignalRService {
         .withAutomaticReconnect()
         .build();
 
+    final owner = _connection;
     _connection?.onclose(({Exception? error}) {
+      if (owner != _connection) return;
       _isConnected = false;
       _connectionStatusController.add(false);
       if (kDebugMode) {
@@ -59,6 +53,7 @@ class SignalRService {
     });
 
     _connection?.onreconnecting(({Exception? error}) {
+      if (owner != _connection) return;
       _isConnected = false;
       _connectionStatusController.add(false);
       if (kDebugMode) {
@@ -67,6 +62,7 @@ class SignalRService {
     });
 
     _connection?.onreconnected(({String? connectionId}) {
+      if (owner != _connection) return;
       _isConnected = true;
       _connectionStatusController.add(true);
       if (kDebugMode) {
@@ -79,23 +75,32 @@ class SignalRService {
     });
 
     // Register event handlers
-    _connection?.on('JobStatusChanged', _handleJobStatusChanged);
-    _connection?.on('JobCompleted', _handleJobCompleted);
-    _connection?.on('JobFailed', _handleJobFailed);
+    owner?.on('JobStatusChanged', (args) {
+      if (owner == _connection) _handleJobStatusChanged(args);
+    });
+    owner?.on('JobCompleted', (args) {
+      if (owner == _connection) _handleJobCompleted(args);
+    });
+    owner?.on('JobFailed', (args) {
+      if (owner == _connection) _handleJobFailed(args);
+    });
   }
 
   Future<void> connect() async {
     if (_connection == null) return;
     if (_isConnected) return;
 
+    final connection = _connection!;
     try {
-      await _connection!.start();
+      await connection.start();
+      if (connection != _connection) return;
       _isConnected = true;
       _connectionStatusController.add(true);
       if (kDebugMode) {
         print('SignalR connection established successfully');
       }
     } catch (e) {
+      if (connection != _connection) return;
       _isConnected = false;
       _connectionStatusController.add(false);
       if (kDebugMode) {
@@ -108,10 +113,12 @@ class SignalRService {
   Future<void> disconnect() async {
     if (_connection == null) return;
     try {
-      await _connection!.stop();
+      final previous = _connection!;
+      _connection = null;
+      _currentCaseId = null;
       _isConnected = false;
       _connectionStatusController.add(false);
-      _currentCaseId = null;
+      await previous.stop();
       if (kDebugMode) {
         print('SignalR disconnected successfully');
       }

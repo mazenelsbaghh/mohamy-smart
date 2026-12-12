@@ -10,3 +10,13 @@ Dockerfile*
 .env*
 coverage/
 *.md
+output/
+apps/mohamy_smart_mobile/
+**/.env*
+**/dist/
+**/.next/
+**/out/
+**/key.properties
+**/*.p12
+**/*.jks
+.server-credentials

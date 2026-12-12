@@ -38,14 +38,6 @@ vi.mock('../useWorkflowFacts', () => ({
   }),
 }));
 
-vi.mock('../useWorkflowAutoSave', () => ({
-  useWorkflowAutoSave: () => ({
-    debouncedSave: vi.fn(),
-    flush: vi.fn().mockResolvedValue(undefined),
-    cancel: vi.fn(),
-  }),
-}));
-
 vi.mock('../components/analysisWorkflow/workflowConstants', () => ({
   WORKFLOW_TAB_CLASSNAMES: {},
   WORKFLOW_TAB_PROPS: {},
@@ -193,9 +185,39 @@ const mockThunks = {
 describe('useWorkflowOrchestrator lifecycle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockThunks.saveDraftStep.mockReset();
     mockDispatch.mockReturnValue({ unwrap: () => Promise.resolve({ id: 42 }), type: 'mock/dispatch' });
     _adminComplaintOverrides = null;
     _aiJobsOverrides = null;
+  });
+
+  it('keeps the original stage for an edit queued while saving and navigating to facts', async () => {
+    const { useWorkflowOrchestrator } = await import('../useWorkflowOrchestrator');
+    _adminComplaintOverrides = { workflowId: 42, runId: 'run', currentAccessibleStep: 3, outputs: { 3: { text: 'first' } } };
+    let finish!: () => void;
+    const first = new Promise<void>(resolve => { finish = resolve; });
+    const writes: unknown[] = [];
+    mockThunks.saveDraftStep.mockImplementation(edit => ({ type: 'test/save', edit }));
+    mockDispatch.mockImplementation(action => ({ unwrap: async () => {
+      if (action?.type === 'test/save') {
+        writes.push(action.edit);
+        if (writes.length === 1) await first;
+      }
+      return { id: 42 };
+    } }));
+    const wrapper = ({ children }: { children: React.ReactNode }) => <MemoryRouter>{children}</MemoryRouter>;
+    const { result, rerender } = renderHook(() => useWorkflowOrchestrator({
+      sliceSelector, thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
+      restoreSnapshot: vi.fn(), resetWorkflow: () => ({ type: 'reset' }),
+      workflowPrefix: 'admin-complaint', maxSteps: 5, steps: [], draftEditorStep: 2, editorSavesFinalDraft: true,
+    }), { wrapper });
+    act(() => result.current.handleTabChange(3));
+    _adminComplaintOverrides.outputs = { 3: { text: 'second' } };
+    rerender();
+    act(() => result.current.handleTabChange(0));
+    expect(result.current.active).toBe(0);
+    await act(async () => { finish(); await first; });
+    expect(writes).toEqual(['first', 'second'].map(text => ({ routeId: 42, stepNumber: 3, payload: { text } })));
   });
 
   it('fresh=1 query param should start at step 1 after refresh', async () => {
@@ -803,25 +825,12 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       expect(result.current.workflowState.runId).toBe('run-advance-dedup');
     });
 
-    const advanceInProgressRef = { current: false };
-
-    const guardedAdvance = () => {
-      if (advanceInProgressRef.current) return;
-      advanceInProgressRef.current = true;
-      mockDispatch({ type: 'test/advanceStage', payload: { workflowId: 10, fromStep: 1, toStep: 2 } });
-    };
-
-    guardedAdvance();
-    guardedAdvance();
-    guardedAdvance();
-
-    const advanceCalls = mockDispatch.mock.calls.filter(
-      (call: unknown[]) => {
-        const action = call[0];
-        return action && typeof action === 'object' && 'type' in action && (action.type as string).includes('advanceStage');
-      },
-    );
-    expect(advanceCalls).toHaveLength(1);
+    await act(async () => {
+      await Promise.all([1, 2, 3].map(() => result.current.handleAdvanceStage(1, 2)));
+    });
+    expect(mockThunks.advanceStage).toHaveBeenCalledTimes(1);
+    expect(mockThunks.advanceStage).toHaveBeenCalledWith({ workflowId: 10, fromStep: 1, toStep: 2 });
+    expect(result.current.active).toBe(2);
   });
 
   it('refresh should hydrate loader state from active job without duplicate submit', async () => {
