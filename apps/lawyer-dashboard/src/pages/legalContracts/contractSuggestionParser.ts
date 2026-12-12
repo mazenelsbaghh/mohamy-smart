@@ -1,14 +1,34 @@
-export type GeneratedContractSuggestions = {
- assetDescription?: string;
- paymentTerms?: string;
- deliveryTerms?: string;
- guarantees?: string;
- terminationTerms?: string;
- jurisdiction?: string;
- customClauses?: string;
- clientObligations?: string;
+const textFields = [
+ 'assetDescription', 'paymentTerms', 'deliveryTerms', 'guarantees',
+ 'terminationTerms', 'jurisdiction', 'customClauses', 'clientObligations',
+] as const;
+
+export type GeneratedContractSuggestions = Partial<Record<typeof textFields[number], string>> & {
  partyObligations?: string[];
 };
+
+const readText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+
+const readObligations = (value: unknown) => Array.isArray(value)
+ ? value.map(readText).filter(Boolean).join('\n')
+ : readText(value);
+
+function normalizeSuggestions(value: unknown): GeneratedContractSuggestions | null {
+ if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+ const source = value as Record<string, unknown>;
+ const suggestions: GeneratedContractSuggestions = {};
+
+ for (const field of textFields) {
+  const text = field === 'clientObligations' ? readObligations(source[field]) : readText(source[field]);
+  if (text) suggestions[field] = text;
+ }
+ if (Array.isArray(source.partyObligations)) {
+  const byParty = source.partyObligations.map(readObligations);
+  // Blank entries keep the remaining suggestions assigned to their original parties.
+  if (byParty.some(Boolean)) suggestions.partyObligations = byParty;
+ }
+ return Object.keys(suggestions).length ? suggestions : null;
+}
 
 const stripJsonCodeFence = (value: string) => value
  .trim()
@@ -58,7 +78,7 @@ const escapeRawNewlinesInJsonStrings = (value: string) => {
  let inString = false;
  let escaped = false;
 
- for (const char of value) {
+ for (const char of value.replace(/\r\n|\r/g, '\n')) {
  if (inString) {
  if (escaped) {
  output += char;
@@ -75,7 +95,7 @@ const escapeRawNewlinesInJsonStrings = (value: string) => {
  inString = false;
  continue;
  }
- if (char === '\n' || char === '\r') {
+ if (char === '\n') {
  output += '\\n';
  continue;
  }
@@ -91,21 +111,19 @@ const escapeRawNewlinesInJsonStrings = (value: string) => {
 };
 
 export const parseGeneratedContractSuggestions = (raw: string): GeneratedContractSuggestions | null => {
- const candidate = extractBalancedJsonObject(raw)
- .replace(/[\u201C\u201D]/g, '"')
+ const original = extractBalancedJsonObject(raw);
+ const repaired = extractBalancedJsonObject(raw.replace(/[\u201C\u201D]/g, '"'))
  .replace(/,\s*([}\]])/g, '$1');
 
  const attempts = [
- candidate,
- escapeRawNewlinesInJsonStrings(candidate),
+ original,
+ repaired,
+ escapeRawNewlinesInJsonStrings(repaired),
  ];
 
  for (const attempt of attempts) {
  try {
- const parsed = JSON.parse(attempt) as unknown;
- if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
- return parsed as GeneratedContractSuggestions;
- }
+ return normalizeSuggestions(JSON.parse(attempt));
  } catch {
  // Try the next repair strategy.
  }

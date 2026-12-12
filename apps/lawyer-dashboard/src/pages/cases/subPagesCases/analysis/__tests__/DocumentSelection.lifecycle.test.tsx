@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 
 const mockNavigate = vi.fn();
 const mockDispatch = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve({ id: 42 }), type: 'mock/dispatch' });
+const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
@@ -33,7 +34,7 @@ vi.mock('../../../../redux/cases/thunk/thunkGetSingleCase', () => ({
 
 vi.mock('../../../../../APIs/api', () => ({
   default: {
-    get: vi.fn().mockRejectedValue(new Error('snapshots unavailable in test')),
+    get: mockGet,
   },
 }));
 
@@ -43,10 +44,6 @@ vi.mock('../../../../../redux/aiJobs/thunk/thunkGetAllAiJobs', () => ({
     fulfilled: { type: 'aiJobs/getAll/fulfilled' },
     rejected: { type: 'aiJobs/getAll/rejected' },
   }),
-}));
-
-vi.mock('../../../../redux/aiJobs/aiJobsSlice', () => ({
-  resetAiJobs: () => ({ type: 'aiJobs/resetAiJobs' }),
 }));
 
 let _caseOverrides: Record<string, unknown> | null = null;
@@ -91,6 +88,7 @@ let DocumentSelection: React.ComponentType;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  mockGet.mockResolvedValue({ data: { data: [] } });
   _caseOverrides = null;
   _aiJobsOverrides = {};
 
@@ -122,8 +120,10 @@ describe('DocumentSelection lifecycle', () => {
 
     renderDocumentSelection();
 
-    const startButtons = screen.getAllByText('ابدأ الإعداد');
+    const startButtons = screen.getAllByRole('button', { name: 'مذكرة دفاع' });
     expect(startButtons.length).toBeGreaterThan(0);
+    expect(screen.queryByText('بدء إصدار جديد')).toBeNull();
+    await waitFor(() => expect(startButtons[0]).toBeEnabled());
 
     await import('react').then((react) => {
       return react.act(async () => {
@@ -137,60 +137,87 @@ describe('DocumentSelection lifecycle', () => {
     expect(navigatedPath).toContain('fresh=1');
   });
 
-  it('T082: resume navigates without fresh=1, start-new navigates with fresh=1', async () => {
-    _caseOverrides = {
-      id: 'case-123',
-      title: 'قضية تجريبية',
-      status: 'Active',
-      facts: 'واقعة تجريبية',
-    };
-
+  it('offers to resume the existing draft before starting a new version', async () => {
+    _caseOverrides = {};
+    mockGet.mockImplementation(async (url: string) => ({ data: { data: url.startsWith('/AppealBrief/case/')
+      ? [{ id: 219, caseId: 'case-123', currentAccessibleStep: 1, status: 'InProgress' }]
+      : [] } }));
     renderDocumentSelection();
 
-    const resumeButtons = screen.getAllByText('استكمال الإصدار الحالي');
-    expect(resumeButtons.length).toBeGreaterThan(0);
-
-    fireEvent.click(resumeButtons[0]);
-
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    const resumePath = mockNavigate.mock.calls[0][0] as string;
-    expect(resumePath).not.toContain('fresh=1');
-
-    mockNavigate.mockClear();
-
-    const startNewButtons = screen.getAllByText('بدء إصدار جديد');
-    expect(startNewButtons.length).toBeGreaterThan(0);
-
-    fireEvent.click(startNewButtons[0]);
-
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    const startNewPath = mockNavigate.mock.calls[0][0] as string;
-    expect(startNewPath).toContain('fresh=1');
+    await screen.findByRole('heading', { name: 'مسودة بدأت فيها' });
+    fireEvent.click(screen.getByRole('button', { name: 'صحيفة طعن', exact: true }));
+    const choice = within(await screen.findByRole('dialog', { name: 'صحيفة الاستئناف' }));
+    expect(mockNavigate).not.toHaveBeenCalled();
+    fireEvent.click(choice.getByRole('button', { name: 'استكمال المسودة' }));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      '/cases/case-123/document-selection/appeal-brief?workflowId=219',
+      { state: 'واقعة تجريبية' },
+    );
   });
 
-  it('T082: resume and start-new produce different navigation intents', async () => {
-    _caseOverrides = {
-      id: 'case-123',
-      title: 'قضية تجريبية',
-      status: 'Active',
-      facts: 'واقعة تجريبية',
-    };
-
+  it('opens a completed version directly from the document picker', async () => {
+    _caseOverrides = {};
+    mockGet.mockImplementation(async (url: string) => ({ data: { data: url.startsWith('/AppealBrief/case/')
+      ? [{ id: 219, caseId: 'case-123', currentAccessibleStep: 6, status: 'Completed' }]
+      : [] } }));
     renderDocumentSelection();
 
-    const resumeButtons = screen.getAllByText('استكمال الإصدار الحالي');
-    fireEvent.click(resumeButtons[0]);
-    const resumePath = mockNavigate.mock.calls[0][0] as string;
+    const completed = await screen.findByRole('link', { name: 'فتح الإصدار المكتمل من صحيفة الاستئناف' });
+    expect(completed).toHaveAttribute('href', '/cases/case-123/document-selection/appeal-brief?workflowId=219');
+    expect(screen.queryByRole('heading', { name: 'مسودة بدأت فيها' })).not.toBeInTheDocument();
+  });
 
-    mockNavigate.mockClear();
+  it('T082: offers only other saved drafts and opens the selected version', async () => {
+    _caseOverrides = {};
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.startsWith('/SmartAnalysis/case/')) {
+        return { data: { data: {
+          caseId: 'case-123', status: 'InProgress', step5Output: '<p>مذكرة</p>', lastSavedAt: '2026-12-09T08:00:00Z',
+        } } };
+      }
+      if (url.startsWith('/AppealBrief/case/')) {
+        return { data: { data: [{
+          id: 219, caseId: 'case-123', currentAccessibleStep: 1, status: 'InProgress', updatedAt: '2026-12-09T07:45:00Z',
+        }] } };
+      }
+      return { data: { data: [] } };
+    });
+    renderDocumentSelection();
 
-    const startNewButtons = screen.getAllByText('بدء إصدار جديد');
-    fireEvent.click(startNewButtons[0]);
-    const startNewPath = mockNavigate.mock.calls[0][0] as string;
+    const summary = await screen.findByText('مسودات تانية في القضية');
+    const details = summary.closest('details')!;
+    details.open = true;
+    const resume = within(details).getByRole('button', { name: 'استكمال صحيفة الاستئناف' });
+    expect(within(details).getAllByRole('button')).toEqual([resume]);
+    expect(within(details).getByText('بيانات الحكم')).toBeVisible();
+    fireEvent.click(resume);
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      '/cases/case-123/document-selection/appeal-brief?workflowId=219',
+      { state: 'واقعة تجريبية' },
+    );
+  });
 
-    expect(resumePath).not.toBe(startNewPath);
-    expect(startNewPath).toContain('fresh=1');
-    expect(resumePath).not.toContain('fresh=1');
+  it('finds a saved draft after retrying a failed draft search', async () => {
+    _caseOverrides = {};
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.startsWith('/AppealBrief/case/')) throw new Error('draft service unavailable');
+      return { data: { data: [] } };
+    });
+    renderDocumentSelection();
+
+    const retry = await screen.findByRole('button', { name: 'إعادة تحميل المسودات' });
+    fireEvent.click(screen.getByRole('button', { name: 'صحيفة طعن', exact: true }));
+    const choice = within(await screen.findByRole('dialog', { name: 'صحيفة الاستئناف' }));
+    expect(choice.getByText(/تعذّر التحقق من المسودة الحالية/)).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    fireEvent.click(choice.getByRole('button', { name: 'إلغاء' }));
+    mockGet.mockImplementation(async (url: string) => ({ data: { data: url.startsWith('/AppealBrief/case/')
+      ? [{ id: 219, caseId: 'case-123', currentAccessibleStep: 1, status: 'InProgress' }]
+      : [] } }));
+    fireEvent.click(retry);
+    expect(await screen.findByRole('heading', { name: 'مسودة بدأت فيها' })).toBeVisible();
+    expect(screen.getByText('صحيفة الاستئناف')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'إعادة تحميل المسودات' })).toBeNull();
   });
 
   it('shows active AI job progress instead of a fresh start action', async () => {
@@ -218,7 +245,7 @@ describe('DocumentSelection lifecycle', () => {
 
     renderDocumentSelection();
 
-    const progressLabels = screen.getAllByText('جاري تحميل الخطوة الأولى');
+    const progressLabels = await screen.findAllByText('جاري تحميل الخطوة الأولى');
     expect(progressLabels.length).toBeGreaterThan(0);
 
     const progressButton = progressLabels.find((label) => label.closest('button'));

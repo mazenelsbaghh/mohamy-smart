@@ -51,7 +51,7 @@ namespace Lawyer.Controllers
 			[FromQuery] int pageNumber = 1,
 			[FromQuery] int pageSize = 10,
 			[FromQuery] Guid? lawyerId = null,
-			CancellationToken cancellationToken = default)
+			CancellationToken cancellationToken = default, [FromQuery] string? searchQuery = null)
 		{
 			Guid? effectiveLawyerId = lawyerId;
 			if (IsLawyer())
@@ -62,7 +62,7 @@ namespace Lawyer.Controllers
 					return CreateResponse(lawyerIdResult);
 				effectiveLawyerId = lawyerIdResult.Data;
 			}
-			var result = await _service.GetAllAsync(pageNumber, pageSize, effectiveLawyerId, cancellationToken);
+			var result = await _service.GetAllAsync(pageNumber, pageSize, effectiveLawyerId, cancellationToken, searchQuery);
 			return CreateResponse(result);
 		}
 

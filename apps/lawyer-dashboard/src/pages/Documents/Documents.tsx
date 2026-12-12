@@ -1,23 +1,26 @@
+import { OfficeButton, OfficeContext, OfficeHeader, OfficeHomeTrail, OfficeTextDivider } from '../../components/office/OfficeUI';
+import OfficeReader from '../../components/office/OfficeReader';
+import { ListChecks, Files, Upload, Scan, PenLine, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import usePageTitle from '../../hooks/usePageTitle';
-import { CustomButton, Container } from'@mohamy/shared-ui';
+import { Container } from'@mohamy/shared-ui';
 import'./Documents.css';
-import HeadTitle from'../../components/headTitle/HeadTitle';
 
 
-import { FiUpload } from'react-icons/fi';
-import { BsFileEarmarkText, BsStars } from'react-icons/bs';
-import { useEffect, useRef, useState, useCallback } from'react';
+import { BsFileEarmarkText } from'react-icons/bs';
+import { useEffect, useRef, useState, useCallback, useMemo } from'react';
 import { useAppDispatch, useAppSelector } from'../../hooks/reduxHooks';
 import thunkOcrExtract from'../../redux/ocr/thunk/thunkOcrExtract';
-import { setOcrResults, setManualText, clearOcrSession } from'../../redux/ocr/ocrSlice';
+import { appendOcrResults, setOcrPageText, excludeBlankOcrPage, setOcrReviewPosition, setManualText, clearOcrSession,
+ type OcrReviewPosition, type TOcrPersistedResult } from'../../redux/ocr/ocrSlice';
+import { reviewedDocumentName } from '../../redux/ocr/reviewedCaseDocuments';
 
 import { sileo } from"sileo";
-import { Skeleton, useDisclosure } from'@heroui/react';
-import FormModal from'../../components/ui/form/FormModal';
+import { useDisclosure } from'@heroui/react';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import { Link, useLocation } from 'react-router-dom';
 import AddNewCaseFromOCRForm from'../../components/forms/AddNewCaseFromOCRForm';
+import ReviewSourceImage from './ReviewSourceImage';
 import thunkGenerateCase from'../../redux/ocr/thunk/thunkGenerateCase';
-import { IoMdAdd } from'react-icons/io';
-import { MdOutlineClear } from'react-icons/md';
 import thunkGetAllCaseType from'../../redux/caseType/thunk/thunkGetAllCaseType';
 import thunkGetAiPointBalance from'../../redux/subscription/thunk/thunkGetAiPointBalance';
 
@@ -38,29 +41,39 @@ const IMAGE_ACCEPT = 'image/jpeg,image/jpg,image/png,image/webp,image/heic,image
 type TPreparedProcessingFile = {
  file: File;
  sourceType:'image' |'pdf' |'word';
+ sourceFileName?: string;
  pageNumber?: number;
  totalPages?: number;
  extractedText?: string;
 };
 
-type TResult = {
- file: File | null;
- imageUrl: string;
+type CasePreparationInput = {
+ ownerId?: string;
  text: string;
- fileType:'image' |'pdf' |'pdf-page' |'word';
- pageNumber?: number;
- totalPages?: number;
- fileName?: string;
+ caseTypes: string;
 };
 
+async function preparationFingerprint(text: string, caseTypes: string): Promise<string | undefined> {
+ if (!globalThis.crypto?.subtle) return undefined;
+ const bytes = new TextEncoder().encode(JSON.stringify([text, caseTypes]));
+ const digest = await crypto.subtle.digest('SHA-256', bytes);
+ return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 type TProcessingStatus = {
- phase:'idle' |'preparing' |'uploading' |'extracting' |'processing';
- completed: number;
- total: number;
+ phase: 'idle' | 'preparing' | 'uploading' | 'extracting';
  label: string;
  detail?: string;
  percent?: number;
 };
+
+type ActiveDocumentRead = {
+ controller: AbortController;
+ ownerId?: string;
+ keepReviewPosition: boolean;
+};
+
+const idleProcessing: TProcessingStatus = { phase: 'idle', label: '' };
 
 const fileToPreviewDataUrl = (file: File, maxWidth = 900): Promise<string> => {
  return new Promise((resolve) => {
@@ -185,76 +198,152 @@ const extractTextFromDocx = async (file: File): Promise<string> => {
 
 const Documents = () => {
 
- const { isOpen, onOpen, onOpenChange, onClose } = useDisclosure();
+ const { isOpen, onOpen, onClose } = useDisclosure();
   usePageTitle('المستندات');
 
+ const { hash } = useLocation();
+ const pickerRef = useRef<HTMLDivElement>(null);
+ const caseFormOpener = useRef<HTMLButtonElement>(null);
+ const [readIssue, setReadIssue] = useState<{message: string; billing?: boolean} | null>(null);
+ const [showReviewOptions, setShowReviewOptions] = useState(false);
+ const [confirmClear, setConfirmClear] = useState(false);
+ const [useExtractedData, setUseExtractedData] = useState(false);
+ const [preparedInput, setPreparedInput] = useState<CasePreparationInput | null>(null);
+ const [preparationFailure, setPreparationFailure] = useState<(CasePreparationInput & { message: string }) | null>(null);
+ const [fingerprintedInput, setFingerprintedInput] = useState<{
+   text: string;
+   caseTypes: string;
+   fingerprint?: string;
+ }>();
+ const preparingCase = useRef(false);
+ useEffect(() => {
+   if (hash === '#choose-files') pickerRef.current?.focus();
+ }, [hash]);
+
+ useEffect(() => {
+   if (isOpen) return;
+   const opener = caseFormOpener.current;
+   if (!opener) return;
+   caseFormOpener.current = null;
+   // Preparing the case disables the launcher before the dialog can remember it.
+   const frame = requestAnimationFrame(() => {
+     if (opener.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
+   });
+   return () => cancelAnimationFrame(frame);
+ }, [isOpen]);
+
  const dispatch = useAppDispatch();
- const { caseType } = useAppSelector((state) => state.caseType);
-  const { loading, ocrResults: persistedResults, manualText } = useAppSelector((state) => state.ocr);
+ const { caseType, loading: caseTypesLoading } = useAppSelector((state) => state.caseType);
+ const { loading, ownerId, generatedCase, generatedCaseFingerprint, ocrResults: results, reviewPosition, manualText } = useAppSelector((state) => state.ocr);
+ const preparationText = useMemo(
+   () => [results.map(page => page.text).join('\n'), manualText].filter(text => text.trim()).join('\n\n---\n\n'),
+   [results, manualText],
+ );
+ const preparationCaseTypes = useMemo(
+   () => JSON.stringify(caseType.map(({ id, title }) => [id, title])),
+   [caseType],
+ );
+ useEffect(() => {
+   if (!preparationText.trim()) return;
+   let current = true;
+   void preparationFingerprint(preparationText, preparationCaseTypes)
+     .catch(() => undefined)
+     .then(fingerprint => {
+       if (current) setFingerprintedInput({ text: preparationText, caseTypes: preparationCaseTypes, fingerprint });
+     });
+   return () => { current = false; };
+ }, [preparationText, preparationCaseTypes]);
+ const isCurrentFingerprint = fingerprintedInput?.text === preparationText && fingerprintedInput.caseTypes === preparationCaseTypes;
+ const currentFingerprint = isCurrentFingerprint ? fingerprintedInput.fingerprint : undefined;
+ const isCheckingPreparation = Boolean(preparationText.trim()) &&
+   (!isCurrentFingerprint || caseTypesLoading === 'idle' || caseTypesLoading === 'pending');
+ const canReusePreparation = Boolean(generatedCase && (
+   (currentFingerprint && currentFingerprint === generatedCaseFingerprint) ||
+   (!generatedCaseFingerprint && preparedInput?.ownerId === ownerId &&
+     preparedInput?.text === preparationText && preparedInput.caseTypes === preparationCaseTypes)
+ ));
+ const preparationMessage = preparationFailure?.text === preparationText &&
+   preparationFailure.ownerId === ownerId && preparationFailure.caseTypes === preparationCaseTypes
+   ? preparationFailure.message : undefined;
+ const preparationError = preparationMessage && (
+   <p id="document-preparation-issue" className="office-document-read-issue office-document-preparation-issue" role="alert">
+     {preparationMessage}
+   </p>
+ );
+ const preparationLabel = canReusePreparation ? 'استكمل حفظ الوقائع' : 'تجهيز بيانات القضية · نقطة واحدة';
+ const { pageIndex: currentPage, side: reviewSide } = reviewPosition;
+ const reviewedPage = results[currentPage];
+ const reviewedFileName = reviewedPage && reviewedDocumentName(reviewedPage);
+ const firstBlankPage = results.findIndex(page => !page.text.trim());
+ const currentPageNeedsText = reviewedPage?.text.trim() === '';
+ const pageNeedingText = currentPageNeedsText ? currentPage : firstBlankPage;
+ const showMissingTextNotice = pageNeedingText !== -1 &&
+   (pageNeedingText !== currentPage || reviewSide === 'image');
+ const reviewListRef = useRef<HTMLDivElement>(null);
+ const reviewPagePickerRef = useRef<HTMLSelectElement>(null);
+ const textHeadingRef = useRef<HTMLHeadingElement>(null);
+ const pendingReviewNavigation = useRef<'page' | 'text' | 'upload' | null>(null);
+ const activeRead = useRef<ActiveDocumentRead | null>(null);
+
+ const keepReviewPositionDuringRead = () => {
+   if (activeRead.current) activeRead.current.keepReviewPosition = true;
+ };
+
+ const openReviewPosition = (position: OcrReviewPosition, target: 'page' | 'text' = 'page') => {
+   if (position.pageIndex === currentPage && position.side === reviewSide) return;
+   keepReviewPositionDuringRead();
+   pendingReviewNavigation.current = target;
+   dispatch(setOcrReviewPosition(position));
+ };
+
+ const moveReviewPage = (direction: -1 | 1) => {
+   const pageIndex = currentPage + direction;
+   if (pageIndex === 0 || pageIndex === results.length - 1) {
+     reviewPagePickerRef.current?.focus({ preventScroll: true });
+   }
+   openReviewPosition({ pageIndex, side: reviewSide });
+ };
+
+ useEffect(() => {
+   const target = pendingReviewNavigation.current;
+   if (!target) return;
+   pendingReviewNavigation.current = null;
+   if (target === 'upload') {
+     pickerRef.current?.focus();
+     return;
+   }
+   reviewListRef.current?.scrollIntoView({ block: 'start' });
+   if (target === 'text') textHeadingRef.current?.focus({ preventScroll: true });
+ }, [currentPage, reviewSide, results.length]);
+
   const { aiPointBalance, error: subscriptionError } = useAppSelector((state) => state.subscription);
 
  const documentInputRef = useRef<HTMLInputElement | null>(null);
- const imageInputRef = useRef<HTMLInputElement | null>(null);
- const abortControllerRef = useRef<AbortController | null>(null);
- const [results, setResults] = useState<TResult[]>([]);
- const [processingStatus, setProcessingStatus] = useState<TProcessingStatus>({
- phase:'idle',
- completed: 0,
- total: 0,
- label:'',
- detail:'',
- percent: undefined,
- });
+ useEffect(() => () => activeRead.current?.controller.abort(), []);
+ const [processingStatus, setProcessingStatus] = useState(idleProcessing);
 
  const handleCancelProcessing = useCallback(() => {
- if (abortControllerRef.current) {
- abortControllerRef.current.abort();
- abortControllerRef.current = null;
- }
-  setProcessingStatus({ phase: 'idle', completed: 0, total: 0, label: '', detail: '', percent: undefined });
-  sileo.error({ title: '🛑 تم إلغاء المعالجة' });
+  activeRead.current?.controller.abort();
+  activeRead.current = null;
+  setProcessingStatus(idleProcessing);
+  sileo.show({ title: 'تم إلغاء قراءة المستندات' });
   }, []);
 
-  const validateOcrAccess = useCallback(async (): Promise<boolean> => {
-    if (subscriptionError) {
-      sileo.error({ title: subscriptionError });
-      return false;
-    }
-
-    if (aiPointBalance) {
-      if (aiPointBalance.subscriptionActive === false) {
-        sileo.error({
-          title: "لا يوجد اشتراك نشط لاستخدام ميزات الذكاء الاصطناعي. يرجى تجديد الاشتراك لتتمكن من استخدام ميزة استخراج النصوص (OCR)."
-        });
-        return false;
-      }
-      if (aiPointBalance.available < 1) {
-        sileo.error({
-          title: "رصيد نقاط الذكاء الاصطناعي الخاص بك غير كافٍ لاستخراج النصوص. يرجى شحن الرصيد أولاً."
-        });
-        return false;
-      }
-      return true;
-    }
-
+  const validateOcrAccess = useCallback(async (signal: AbortSignal): Promise<boolean> => {
     try {
-      const balance = await dispatch(thunkGetAiPointBalance()).unwrap();
-      if (balance.subscriptionActive === false) {
-        sileo.error({
-          title: "لا يوجد اشتراك نشط لاستخدام ميزات الذكاء الاصطناعي. يرجى تجديد الاشتراك لتتمكن من استخدام ميزة استخراج النصوص (OCR)."
-        });
-        return false;
-      }
-      if (balance.available < 1) {
-        sileo.error({
-          title: "رصيد نقاط الذكاء الاصطناعي الخاص بك غير كافٍ لاستخراج النصوص. يرجى شحن الرصيد أولاً."
-        });
+      const balance = aiPointBalance && !subscriptionError ? aiPointBalance : await dispatch(thunkGetAiPointBalance()).unwrap();
+      if (signal.aborted) return false;
+      if (balance.subscriptionActive === false || balance.available < 1) {
+        setReadIssue({billing: true, message: balance.subscriptionActive === false
+          ? 'قراءة الصور وملفات PDF تحتاج اشتراكًا نشطًا. يمكنك فتح القضية يدويًا.'
+          : 'قراءة الدفعة تحتاج نقطة واحدة. يمكنك فتح القضية يدويًا.'});
         return false;
       }
       return true;
-    } catch (err: unknown) {
-      const errMsg = (err as { message?: string })?.message || String(err) || "لا يوجد اشتراك نشط لاستخدام ميزات الذكاء الاصطناعي.";
-      sileo.error({ title: errMsg });
+    } catch {
+      if (!signal.aborted) {
+        setReadIssue({message: 'تعذّر التحقق من الرصيد. أعد اختيار الملف بعد الاتصال أو أدخل بيانات القضية يدويًا.'});
+      }
       return false;
     }
   }, [dispatch, aiPointBalance, subscriptionError]);
@@ -263,22 +352,23 @@ const Documents = () => {
  documentInputRef.current?.click();
  };
 
- const handleImageClick = () => {
- imageInputRef.current?.click();
- };
  const convertPdfToImages = async (
  pdfFile: File,
+ signal: AbortSignal,
  onProgress?: (completedPages: number, totalPages: number) => void
  ): Promise<File[]> => {
  const arrayBuffer = await pdfFile.arrayBuffer();
  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
- const numPages = Math.min(pdf.numPages, MAX_PDF_PAGES);
+ try {
+ const numPages = pdf.numPages;
  if (pdf.numPages > MAX_PDF_PAGES) {
- sileo.error({ title: `ملف PDF يحتوي على ${pdf.numPages} صفحة. سيتم معالجة أول ${MAX_PDF_PAGES} صفحة فقط.` });
+ sileo.error({ title: `ملف PDF يحتوي على ${pdf.numPages} صفحة. قسّمه إلى ملفات من ${MAX_PDF_PAGES} صفحة أو أقل ثم أعد المحاولة.` });
+ return [];
  }
  const imageFiles: File[] = [];
 
  for (let i = 1; i <= numPages; i++) {
+ signal.throwIfAborted();
  const page = await pdf.getPage(i);
  const viewport = page.getViewport({ scale: 2.0 });
  const canvas = document.createElement('canvas');
@@ -289,93 +379,105 @@ const Documents = () => {
  await page.render({ canvasContext: context!, viewport: viewport } as Parameters<typeof page.render>[0]).promise;
 
  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve,'image/png'));
- if (blob) {
+ if (!blob) throw new Error('تعذّر تجهيز إحدى الصفحات.');
  const fileName = `${pdfFile.name.replace(/\.pdf$/i,'')}_page_${i}.png`;
  const file = new File([blob], fileName, { type:'image/png' });
  imageFiles.push(file);
- }
 
+ signal.throwIfAborted();
  onProgress?.(i, numPages);
  }
 
  return imageFiles;
+ } finally {
+ await pdf.destroy();
+ }
  };
 
- const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-
-  const selectedFiles = e.target.files ? Array.from(e.target.files).map(normalizeSupportedFile) : [];
-
-  if (selectedFiles.length === 0) return;
-
-  const hasOcrFiles = selectedFiles.some(f => isPdfFile(f) || isSupportedImageFile(f));
-  if (hasOcrFiles) {
-    const hasAccess = await validateOcrAccess();
-    if (!hasAccess) {
-      e.target.value = "";
-      return;
-    }
+ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+   const files=Array.from(e.target.files || []); e.target.value=''; void processFiles(files);
+ };
+ const processFiles = async (files:File[]) => {
+  if (!files.length || activeRead.current) return;
+  if (files.length > MAX_TOTAL_FILES) {
+    setReadIssue({ message: `اختر ${MAX_TOTAL_FILES} ملفات بحد أقصى في الدفعة الواحدة.` });
+    return;
   }
 
- window.scrollTo({ top: 0, behavior: 'smooth' });
+  const oversized = files.find(file => file.size > MAX_FILE_SIZE_MB * 1024 * 1024);
+  if (oversized) {
+    setReadIssue({ message: `الملف «${oversized.name}» يتجاوز الحد الأقصى (${MAX_FILE_SIZE_MB} ميجابايت).` });
+    return;
+  }
 
- if (selectedFiles.length > MAX_TOTAL_FILES) {
- sileo.error({ title: `الحد الأقصى ${MAX_TOTAL_FILES} ملفات في المرة الواحدة` });
- return;
- }
+  const unsupported = files.find(file => !isPdfFile(file) && !isSupportedImageFile(file) && !isWordFile(file));
+  if (unsupported) {
+    setReadIssue({ message: `صيغة الملف «${unsupported.name}» غير مدعومة. اختر صورة أو ملف PDF أو Word بصيغة DOCX.` });
+    return;
+  }
 
- const oversized = selectedFiles.find(f => f.size > MAX_FILE_SIZE_MB * 1024 * 1024);
- if (oversized) {
- sileo.error({ title: `الملف"${oversized.name}" يتجاوز الحد الأقصى (${MAX_FILE_SIZE_MB} ميجابايت)` });
- return;
- }
+  const selectedFiles = files.map(normalizeSupportedFile);
+  const controller = new AbortController();
+  const read: ActiveDocumentRead = { controller, ownerId, keepReviewPosition: false };
+  activeRead.current = read;
+  setProcessingStatus({ phase: 'preparing', label: 'جارٍ تجهيز المستندات' });
+  try {
+
+  const hasOcrFiles = selectedFiles.some(f => isPdfFile(f) || isSupportedImageFile(f));
+  setReadIssue(null);
+  const canScan = !hasOcrFiles || await validateOcrAccess(controller.signal);
+  if (controller.signal.aborted) return;
+
+ if (!results.length) window.scrollTo({ top: 0, behavior: 'smooth' });
 
  let allFilesToProcess: TPreparedProcessingFile[] = [];
 
  for (const file of selectedFiles) {
+ if (controller.signal.aborted) return;
  if (isPdfFile(file)) {
  try {
 	 setProcessingStatus({
 	 phase:'preparing',
-	 completed: 0,
-	 total: 0,
 	 label: `جاري تجهيز صفحات ${file.name}...`,
 	 detail:'نقرأ ملف PDF ونحوّله إلى صفحات قابلة لاستخراج النص.',
 	 percent: undefined,
 	 });
 
- const extractedImages = await convertPdfToImages(file, (completedPages, totalPages) => {
+ const extractedImages = await convertPdfToImages(file, controller.signal, (completedPages, totalPages) => {
 	 setProcessingStatus({
 	 phase:'preparing',
-	 completed: completedPages,
-	 total: totalPages,
 	 label: `جاري تجهيز PDF: تم تجهيز ${completedPages} من ${totalPages} صفحة`,
 	 detail:'هذه المرحلة تتم على جهازك قبل تحميل الصفحات للخادم.',
 	 percent: Math.round((completedPages / totalPages) * 100),
 	 });
  });
 
+ if (!extractedImages.length) return;
  allFilesToProcess = [
  ...allFilesToProcess,
  ...extractedImages.map((preparedFile, index) => ({
  file: preparedFile,
  sourceType:'pdf' as const,
+ sourceFileName: file.name,
  pageNumber: index + 1,
  totalPages: extractedImages.length,
  })),
  ];
  } catch {
+ if (controller.signal.aborted) return;
  sileo.error({
  title:'تعذّر قراءة ملف PDF',
  description: `الملف «${file.name}» غير صالح أو محمي بكلمة مرور. جرّب فتحه وحفظ نسخة PDF جديدة ثم ارفعه مرة أخرى.`,
  duration: 8000,
  });
+ return;
  }
  } else if (isSupportedImageFile(file)) {
  allFilesToProcess.push({
  file,
  sourceType:'image',
  });
- } else if (isWordFile(file)) {
+ } else {
  try {
  const extractedText = await extractTextFromDocx(file);
  allFilesToProcess.push({
@@ -389,520 +491,339 @@ const Documents = () => {
  description: `لم نتمكن من قراءة «${file.name}». تأكد أنه ملف DOCX سليم ثم حاول مرة أخرى.`,
  duration: 8000,
  });
- }
- } else {
- sileo.error({ title:"يدعم النظام الصور وملفات PDF و Word بصيغة DOCX فقط: JPG, PNG, WEBP, PDF, DOCX" });
- }
- }
-
- if (allFilesToProcess.length === 0) {
-	 setProcessingStatus({
-	 phase:'idle',
-	 completed: 0,
-	 total: 0,
-	 label:'',
-	 detail:'',
-	 percent: undefined,
-	 });
- e.target.value ="";
  return;
  }
+ }
+ }
 
- await handleUpload(allFilesToProcess);
- e.target.value ="";
+ if (allFilesToProcess.length && !controller.signal.aborted) {
+   await handleUpload(allFilesToProcess, read, canScan);
+ }
+ } finally {
+   if (activeRead.current === read) {
+     activeRead.current = null;
+     setProcessingStatus(idleProcessing);
+   }
+ }
  };
- const handleUpload = async (selectedFiles: TPreparedProcessingFile[]) => {
- // Create a new AbortController for this processing session
- const controller = new AbortController();
- abortControllerRef.current = controller;
+ const handleUpload = async (selectedFiles: TPreparedProcessingFile[], read: ActiveDocumentRead, canScan: boolean) => {
+ const { controller } = read;
+ setProcessingStatus({ phase: 'preparing', label: 'جارٍ تجهيز الصفحات للقراءة' });
 
-	 setProcessingStatus({
-	 phase:'processing',
-	 completed: 0,
-	 total: selectedFiles.length,
-	 label: `جاري معالجة الملفات: تم إنجاز 0 من ${selectedFiles.length}`,
-	 detail:'نرتب الملفات قبل بدء التحميل.',
-	 percent: undefined,
-	 });
+	 const ocrFiles = selectedFiles.filter(page => page.sourceType !== 'word');
+ const scannedText = new Map<File, { text: string; imageUrl: string }>();
 
-	 const accumulated: TResult[] = [...results];
- const wordFiles = selectedFiles.filter((preparedFile) => preparedFile.sourceType ==='word');
- const ocrFiles = selectedFiles.filter((preparedFile) => preparedFile.sourceType !=='word');
-
- for (const [index, preparedFile] of wordFiles.entries()) {
- if (controller.signal.aborted) break;
- const { file } = preparedFile;
-
- try {
- accumulated.push({
- file,
- imageUrl:'',
- text: preparedFile.extractedText ||'',
- fileType:'word',
- fileName: file.name,
- });
- } catch (errorMessage) {
- if (controller.signal.aborted) break;
- sileo.error({ title: `حدث خطأ أثناء معالجة الملف: ${file.name}\n ${errorMessage}` });
- accumulated.push({
- file,
- imageUrl:'',
- text:"— حدث خطأ أثناء استخراج النص —",
- fileType:'word',
- fileName: file.name,
- });
- }
-
- setResults([...accumulated]);
- const completed = index + 1;
-	 setProcessingStatus({
-	 phase:'processing',
-	 completed,
-	 total: selectedFiles.length,
-	 label: `جاري قراءة ملفات Word: تم إنجاز ${completed} من ${selectedFiles.length} ملف`,
-	 detail:'ملفات Word لا تحتاج OCR، يتم قراءة النص مباشرة.',
-	 percent: Math.round((completed / selectedFiles.length) * 100),
-	 });
- }
-
-	 if (!controller.signal.aborted && ocrFiles.length > 0) {
-	 const completedWords = wordFiles.length;
+ const previewUrls = await Promise.all(ocrFiles.map(({file}) => fileToPreviewDataUrl(file).catch(() => '')));
+ ocrFiles.forEach(({file}, index) => scannedText.set(file, { text: '', imageUrl: previewUrls[index] }));
+ let extractionFailed = !canScan;
+ if (canScan && !controller.signal.aborted && ocrFiles.length > 0) {
 	 setProcessingStatus({
 	 phase:'uploading',
-	 completed: completedWords,
-	 total: selectedFiles.length,
 	 label:'جاري تحميل الملف',
 	 detail: `يتم تحميل ${ocrFiles.length} صورة/صفحة للخادم. بعد التحميل سيبدأ استخراج النصوص تلقائيًا.`,
-	 percent: 0,
 	 });
 
  try {
- const previewPromises = ocrFiles.map(({ file }) => file.type.startsWith("image/") ? fileToPreviewDataUrl(file) : Promise.resolve(''));
- const uploadFilePromises = ocrFiles.map(async (preparedFile) => {
- const { file } = preparedFile;
- if (!file.type.startsWith("image/")) return file;
- return prepareImageForOcrUpload(file);
- });
-	 const [pageTexts, previewUrls] = await Promise.all([
-	 Promise.all(uploadFilePromises).then((uploadFiles) => dispatch(thunkOcrExtract({
-	 files: uploadFiles,
-	 signal: controller.signal,
-	 onUploadProgress: ({ loaded, total, percent }) => {
-	 setProcessingStatus({
-	 phase:'uploading',
-	 completed: completedWords,
-	 total: selectedFiles.length,
-	 label: percent !== undefined ? `جاري تحميل الملف: ${percent}%` :'جاري تحميل الملف',
-	 detail: total
-	 ? `تم تحميل ${formatFileSize(loaded)} من ${formatFileSize(total)}. بعد اكتمال التحميل سيبدأ استخراج النصوص.`
-	 :'يتم تحميل الملف للخادم. بعد اكتمال التحميل سيبدأ استخراج النصوص.',
-	 percent,
-	 });
-	 if (percent !== undefined && percent >= 100) {
-	 setProcessingStatus({
-	 phase:'extracting',
-	 completed: completedWords,
-	 total: selectedFiles.length,
-	 label:'تم تحميل الملف، جاري استخراج النصوص',
-	 detail:'الخادم يعالج صفحات المستند الآن. قد يستغرق ذلك ثواني إضافية حسب عدد الصفحات.',
-	 percent: undefined,
-	 });
-	 }
-	 },
-	 })).unwrap()),
-	 Promise.all(previewPromises),
-	 ]);
+ const uploadFiles = await Promise.all(ocrFiles.map(({ file }) =>
+   file.type.startsWith('image/') ? prepareImageForOcrUpload(file) : file,
+ ));
+ if (controller.signal.aborted) return;
+ const pageTexts = await dispatch(thunkOcrExtract({
+   files: uploadFiles,
+   signal: controller.signal,
+   onUploadProgress: ({ loaded, total, percent }) => {
+     if (controller.signal.aborted) return;
+     if (percent !== undefined && percent >= 100) {
+       setProcessingStatus({ phase: 'extracting', label: 'جارٍ استخراج النصوص' });
+       return;
+     }
+     setProcessingStatus({
+       phase: 'uploading',
+       label: 'جارٍ رفع المستند',
+       detail: total ? `تم رفع ${formatFileSize(loaded)} من ${formatFileSize(total)}` : undefined,
+       percent,
+     });
+   },
+ })).unwrap();
 
- if (!controller.signal.aborted) {
- ocrFiles.forEach((preparedFile, index) => {
- const { file, sourceType, pageNumber, totalPages } = preparedFile;
- const isImage = file.type.startsWith("image/");
- accumulated.push({
- file,
- imageUrl: isImage ? previewUrls[index] ||'' :'',
- text: pageTexts[index] ||"",
- fileType: sourceType ==='pdf' ?"pdf-page" :"image",
- pageNumber,
- totalPages,
- fileName: file.name,
+ ocrFiles.forEach(({ file }, index) => {
+   scannedText.set(file, { text: pageTexts[index] || '', imageUrl: previewUrls[index] || '' });
  });
- });
- setResults([...accumulated]);
-	 setProcessingStatus({
-	 phase:'extracting',
-	 completed: selectedFiles.length,
-	 total: selectedFiles.length,
-	 label: `تم استخراج النصوص من ${ocrFiles.length} صورة/صفحة بنقطة OCR واحدة`,
-	 detail:'يمكنك مراجعة النص أو بدء تحليل المستند.',
-	 percent: 100,
-	 });
- }
  } catch (errorMessage) {
   if (!controller.signal.aborted) {
+  extractionFailed = true;
   const isQuotaOrSubscriptionError = typeof errorMessage === 'string' &&
     (errorMessage.includes('اشتراك') || errorMessage.includes('نقاط') || errorMessage.includes('رصيد'));
 
-  sileo.error({
-    title: isQuotaOrSubscriptionError
-      ? errorMessage
-      : `حدث خطأ أثناء استخراج النصوص\n ${errorMessage}`
-  });
- const errorResults = await Promise.all(ocrFiles.map(async (preparedFile) => {
- const { file, sourceType, pageNumber, totalPages } = preparedFile;
- let errorImageUrl ='';
- if (file.type.startsWith("image/")) {
- try { errorImageUrl = await fileToPreviewDataUrl(file); } catch { /* swallow */ }
- }
- return {
- file,
- imageUrl: errorImageUrl,
- text:"— حدث خطأ أثناء استخراج النص —",
- fileType: sourceType ==='pdf' ?"pdf-page" :"image",
- pageNumber,
- totalPages,
- fileName: file.name,
- } satisfies TResult;
- }));
- accumulated.push(...errorResults);
- setResults([...accumulated]);
+  setReadIssue({ billing: isQuotaOrSubscriptionError, message: isQuotaOrSubscriptionError
+    ? String(errorMessage) : 'تعذّرت قراءة الملف. راجع الصورة واكتب النص أو اختر صورة أوضح.' });
  }
  }
  }
 
- // If cancelled, don't override the cancel handler's cleanup
  if (controller.signal.aborted) return;
-
- abortControllerRef.current = null;
-	 setProcessingStatus({ phase:'idle', completed: 0, total: 0, label:'', detail:'', percent: undefined });
-
- // حفظ النتائج في Redux للاستعادة عند العودة للصفحة
- dispatch(setOcrResults(accumulated.map(r => ({
- fileName: r.fileName || r.file?.name ||'',
- text: r.text,
- fileType: r.fileType,
- pageNumber: r.pageNumber,
- totalPages: r.totalPages,
- imageUrl: r.imageUrl,
- }))));
+ const newPages = selectedFiles.map(({ file, extractedText, sourceType, sourceFileName, pageNumber, totalPages }): TOcrPersistedResult => ({
+   fileName: sourceFileName ?? file.name,
+   text: extractedText ?? scannedText.get(file)?.text ?? '',
+   imageUrl: scannedText.get(file)?.imageUrl || '',
+   fileType: sourceType === 'pdf' ? 'pdf-page' : sourceType,
+   pageNumber,
+   totalPages,
+ }));
+ dispatch(appendOcrResults({ ownerId: read.ownerId, pages: newPages, keepReviewPosition: read.keepReviewPosition }));
  dispatch(thunkGetAiPointBalance());
 
- sileo.success({ title:"تم استخراج النصوص بنجاح" });
+ if (!extractionFailed) {
+   if (newPages.some(r => !r.text.trim())) {
+     sileo.error({ title: 'بعض الصفحات خالية من النص. راجعها قبل المتابعة.' });
+   } else {
+     sileo.success({ title: read.keepReviewPosition ? 'تمت إضافة الصفحات للمراجعة' : 'النص جاهز للمراجعة' });
+   }
+ }
  };
 
- const getAllText = async () => {
- const ocrText = results.map((r) => r.text).join('\n');
- const allText = [ocrText, manualText].filter(t => t.trim()).join('\n\n---\n\n');
- if (!allText.trim()) {
- sileo.error({ title:"لا يوجد نص لتحليله — أرفع مستنداً أو أضف نصاً يدوياً" });
- return;
- }
- await dispatch(thunkGenerateCase({ revisedText: allText, availableCaseTypes: caseType })).unwrap()
- .then(() => {
- dispatch(thunkGetAiPointBalance());
- onOpen();
- }).catch((err) => {
- sileo.error({ title: err });
- });
+ const isBusy = processingStatus.phase !== 'idle';
+ const isPreparingCase = loading === 'pending' && !isBusy;
+ const prepareCase = async () => {
+   if (preparingCase.current || loading === 'pending' || isBusy || isCheckingPreparation || firstBlankPage !== -1) return;
+   setPreparationFailure(null);
+   const preparationInput = { ownerId, text: preparationText, caseTypes: preparationCaseTypes };
+   if (!preparationText.trim()) {
+     setPreparationFailure({ ...preparationInput, message: 'أضف نص الوقائع قبل تجهيز بيانات القضية.' });
+     return;
+   }
+   if (!canReusePreparation) {
+     preparingCase.current = true;
+     try {
+       const preparedCase = await dispatch(thunkGenerateCase({
+         revisedText: preparationText, availableCaseTypes: caseType, inputFingerprint: currentFingerprint,
+       })).unwrap();
+       if (!preparedCase) {
+         setPreparationFailure({ ...preparationInput, message: 'لم ترجع بيانات القضية. أعد المحاولة.' });
+         return;
+       }
+       setPreparedInput(currentFingerprint ? null : preparationInput);
+       void dispatch(thunkGetAiPointBalance());
+     } catch (error) {
+       const message = typeof error === 'string' && error.trim() ? error : 'تعذّر تجهيز بيانات القضية. أعد المحاولة.';
+       setPreparationFailure({ ...preparationInput, message });
+       return;
+     } finally {
+       preparingCase.current = false;
+     }
+   }
+   setUseExtractedData(true);
+   onOpen();
  };
 
  const handleClearSession = () => {
+ setConfirmClear(false);
+ setPreparedInput(null);
+ setPreparationFailure(null);
+ setShowReviewOptions(false);
+ setReadIssue(null);
  dispatch(clearOcrSession());
- setResults([]);
  };
-
- // استعادة النتائج المحفوظة عند العودة للصفحة
- useEffect(() => {
- if (persistedResults.length > 0 && results.length === 0) {
- setResults(persistedResults.map(r => ({
- file: null,
- imageUrl: r.imageUrl ||'',
- text: r.text,
- fileType: r.fileType,
- pageNumber: r.pageNumber,
- totalPages: r.totalPages,
- fileName: r.fileName,
- })));
- }
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }, []);
 
  useEffect(() => {
  dispatch(thunkGetAllCaseType());
  }, [dispatch]);
 
-	 const isBusy = processingStatus.phase !=='idle';
-	 const progressPercent = processingStatus.percent
-	 ?? (processingStatus.total > 0 ? Math.round((processingStatus.completed / processingStatus.total) * 100) : undefined);
+ const progressPercent = processingStatus.percent;
+ const progressNotice = isBusy && (
+   <div className="documents-progress">
+     <div role="status" className="documents-progress__copy">
+       <p className="documents-progress__title">{processingStatus.label}</p>
+       {!reviewedPage && processingStatus.detail && (
+         <p className="documents-progress__detail">{processingStatus.detail}</p>
+       )}
+     </div>
+     <OfficeButton secondary onClick={handleCancelProcessing}>إلغاء القراءة</OfficeButton>
+     {progressPercent !== undefined && (
+       <progress aria-label={processingStatus.label} value={progressPercent} max={100} />
+     )}
+   </div>
+ );
+ const readIssueNotice = readIssue && (
+   <div role="alert" className="office-document-read-issue">
+     <p>{readIssue.message}</p>
+     {readIssue.billing && <Link className="underline" to="/subscription">عرض الباقات والنقاط</Link>}
+   </div>
+ );
 
  return (
- <section className='documents'>
+ <section className="documents office-reference-frame" data-reviewing={results.length > 0}>
  <Container>
- <HeadTitle title='إدارة المستندات' />
+ {reviewedPage ? <OfficeHeader title="مراجعة نص المستند" trail={
+   <>المستندات<OfficeTextDivider />{reviewedFileName || 'مراجعة الصفحات'}</>
+ } action={
+   <OfficeButton icon={ArrowLeft} className="office-prepare-case" secondary={firstBlankPage !== -1} onClick={event => {
+     caseFormOpener.current = event.currentTarget;
+     void prepareCase();
+   }}
+     aria-busy={isPreparingCase} aria-disabled={isPreparingCase}
+     aria-describedby={firstBlankPage === -1 ? (preparationError ? 'document-preparation-issue' : undefined) :
+       showMissingTextNotice ? 'document-review-missing-text' : 'document-review-page-text-hint'}
+     disabled={firstBlankPage !== -1 || isBusy || isCheckingPreparation}>
+     {!isBusy && loading === 'pending' ? 'جارٍ تجهيز البيانات…' : isCheckingPreparation ? 'جارٍ مراجعة المسودة…' : preparationLabel}
+   </OfficeButton>
+ }/> : <OfficeHeader title="رفع مستند قضية" trail={<OfficeHomeTrail page="المستندات"/>}/>}
+ {reviewedPage && preparationError}
 
  <input
+ tabIndex={-1}
  type="file"
  ref={documentInputRef}
  style={{ opacity: 0, position: 'absolute', width: '1px', height: '1px', pointerEvents: 'none' }}
- accept={DOCUMENT_ACCEPT}
+ accept={DOCUMENT_ACCEPT + ',' + IMAGE_ACCEPT}
  multiple
  onChange={handleFileChange}
- aria-label="اختيار ملفات PDF أو Word"
+ aria-label="اختيار صور أو ملفات PDF أو Word"
  />
- <input
- type="file"
- ref={imageInputRef}
- style={{ opacity: 0, position: 'absolute', width: '1px', height: '1px', pointerEvents: 'none' }}
- accept={IMAGE_ACCEPT}
- multiple
- onChange={handleFileChange}
- aria-label="اختيار صور المستندات"
- />
-
- <div className="flex flex-wrap justify-center items-center">
- <div className="w-full flex justify-end">
- <div className="w-full sm:w-6/12 md:w-4/12 lg:max-w-3/12">
- <CustomButton
- type='button'
- text='إضافة قضية جديدة'
- size='md'
- radius='full'
- variant='solid'
- color='primary'
- endContent={<IoMdAdd />}
- onClick={onOpen}
- fullWidth
- />
-	 </div>
-
-	 </div>
-	 {isBusy && (
-	 <div className="documents-progress" role="status" aria-live="polite">
-	 <div className="documents-progress__head">
-	 <span className="documents-progress__phase">
-	 {processingStatus.phase ==='preparing' ?'تجهيز الملف' : processingStatus.phase ==='uploading' ?'تحميل الملف' :'استخراج النصوص'}
-	 </span>
-	 {progressPercent !== undefined && (
-	 <span className="documents-progress__percent">{Math.min(100, progressPercent)}%</span>
-	 )}
-	 </div>
-	 <p className="documents-progress__title">{processingStatus.label}</p>
-	 {processingStatus.detail && (
-	 <p className="documents-progress__detail">{processingStatus.detail}</p>
-	 )}
-	 {progressPercent !== undefined && (
-	 <div className="documents-progress__track" aria-hidden="true">
-	 <span style={{ width: `${Math.min(100, progressPercent)}%` }} />
-	 </div>
-	 )}
-	 <button type="button" className="documents-progress__cancel" onClick={handleCancelProcessing}>
-	 إلغاء العملية
-	 </button>
-	 </div>
-	 )}
-	 {results.length === 0 && !isBusy && (
-	 <div className="documents-box mt-4">
-  <div className="flex flex-col md:flex-row items-center md:items-start text-center md:text-right gap-5 w-full max-w-3xl px-4 justify-center md:justify-start">
-  <div className="icon">
-  <FiUpload />
-  </div>
-  <div className="text">
-  <h3>ارفع مستند القضية وسنحوّله إلى قضية ذكية</h3>
-  <p>ارفع صورة أو ملف PDF أو Word لأي مستند قانوني (صحيفة دعوى، حكم، محضر…)</p>
-	  <p style={{ marginTop:'4px', fontSize:'0.8rem' }}>سيقوم النظام تلقائيًا باستخراج النص من المستند بنقطة OCR واحدة لكل دفعة رفع، ثم يمكنك تحليله بالذكاء الاصطناعي بنقطة إضافية وإنشاء قضية جديدة من محتواه مباشرةً.</p>
-	  <p style={{ marginTop:'4px', fontSize:'0.8rem', opacity: 0.7 }}>الصيغ المدعومة: JPG، PNG، WEBP، PDF، DOCX</p>
-		 </div>
-		 </div>
- <div className="btn mt-10 w-full flex flex-col sm:flex-row justify-center gap-3 px-4">
- <CustomButton
- type='button'
- text='اختر PDF أو Word'
- size='lg'
- radius='md'
- color='primary'
- startContent={<FiUpload />}
- onClick={handleDocumentClick}
- />
- <CustomButton
- type='button'
- text='اختر صورة'
- size='lg'
- radius='md'
- color='primary'
- variant='bordered'
- startContent={<FiUpload />}
- onClick={handleImageClick}
- />
+ {!results.length && <div className="office-document-intake">
+ <div className="office-panel">
+ <h2>اختر المستند</h2>
+ {progressNotice}
+	 <div className="documents-box mt-4" id="choose-files" tabIndex={-1} ref={pickerRef} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!isBusy && loading!=='pending') void processFiles(Array.from(e.dataTransfer.files))}}><span className="office-upload-icon"><Files size={45} strokeWidth={1.65} aria-hidden/></span>
+ <h3>اسحب الملف هنا</h3>
+ <p>الصور أو PDF · نقطة للدفعة<br/>ملفات Word · مجانًا</p>
+ <OfficeButton icon={Upload} onClick={handleDocumentClick} disabled={isBusy || loading === 'pending'}>اختيار من الجهاز</OfficeButton>
  </div>
-		 </div>
-		 )}
-		 </div>
-
-	 {/* نص يدوي إضافي */}
- <div className="mt-6">
- <div className="flex items-center gap-2 mb-2">
- <span className="text-sm font-semibold text-[var(--main-color)]">نص إضافي</span>
- <span className="text-xs app-text-muted">(اختياري — يُضاف للتحليل مع نصوص المستندات)</span>
+ {!results.length && readIssueNotice}
  </div>
+ <div className="office-document-guide">
+ <OfficeContext icon={ListChecks} title="بعد اختيار الملف" rows={[['١　مراجعة النص','اقرأ الأسماء والتواريخ بجانب الأصل.'],['٢　حفظ في القضية','اختر ملفًا موجودًا أو افتح قضية جديدة.']]}/>
+ </div></div>}
+ {results.length > 0 && readIssueNotice}
+ {!results.length && <button type="button" className="office-link office-manual-case" disabled={isBusy || loading === 'pending'}
+   onClick={event => {
+     caseFormOpener.current = event.currentTarget;
+     setUseExtractedData(false);
+     onOpen();
+   }}>
+   إدخال بيانات القضية يدويًا <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/>
+ </button>}
+ {/* Results */}
+ {reviewedPage && (
+ <div className="office-reader-list" ref={reviewListRef}>
+ {(results.length > 1 || reviewedPage.imageUrl || isBusy) && (
+   <div className="office-review-navigation">
+     {results.length > 1 && (
+       <div className="office-review-page office-reference-fields" role="group" aria-label="التنقل بين الصفحات">
+         <OfficeButton secondary icon={ChevronRight} aria-label="الصفحة السابقة" title="الصفحة السابقة"
+           disabled={currentPage === 0}
+           onClick={() => moveReviewPage(-1)} />
+         <select ref={reviewPagePickerRef} aria-label="الصفحة الحالية" value={currentPage}
+           onChange={event => openReviewPosition({ pageIndex: Number(event.target.value), side: reviewSide })}>
+           {results.map((page, index) => (
+             <option key={index} value={index}>{(index + 1).toLocaleString('ar-EG')} · {reviewedDocumentName(page)}</option>
+           ))}
+         </select>
+         <OfficeButton secondary icon={ChevronLeft} aria-label="الصفحة التالية" title="الصفحة التالية"
+           disabled={currentPage === results.length - 1}
+           onClick={() => moveReviewPage(1)} />
+         <span className="sr-only" role="status">
+           الصفحة {(currentPage + 1).toLocaleString('ar-EG')} من {results.length.toLocaleString('ar-EG')}
+         </span>
+       </div>
+     )}
+     {reviewedPage.imageUrl && (
+       <div className="review-mobile-controls" role="group" aria-label="طريقة مراجعة الصفحة">
+         {(['image', 'text'] as const).map(side => (
+           <button key={side} type="button" aria-pressed={side === reviewSide}
+             aria-controls={`document-review-${side}`}
+             onClick={() => openReviewPosition({ pageIndex: currentPage, side })}>
+             {side === 'image' ? 'صورة الأصل' : 'النص المستخرج'}
+           </button>
+         ))}
+       </div>
+     )}
+     {progressNotice}
+   </div>
+ )}
+ {showMissingTextNotice && (
+   <div className="office-review-blocker" data-current-page={pageNeedingText === currentPage}>
+     <p id="document-review-missing-text" role="status">
+       الصفحة {(pageNeedingText + 1).toLocaleString('ar-EG')} بدون نص. اكتب نصها أو استبعدها قبل تجهيز بيانات القضية.
+     </p>
+     <OfficeButton secondary onClick={() => openReviewPosition({ pageIndex: pageNeedingText, side: 'text' }, 'text')}>
+       فتح نص الصفحة
+     </OfficeButton>
+   </div>
+ )}
+ <div className="document" key={currentPage} data-side={reviewedPage.imageUrl ? reviewSide : 'text'}
+   onFocusCapture={keepReviewPositionDuringRead}>
+ <section id="document-review-image" className="office-panel office-document-source">
+ <div className="office-panel-head"><h2><Scan size={20} strokeWidth={1.65} aria-hidden/> صورة المستند</h2><span>{(currentPage + 1).toLocaleString('ar-EG')} / {results.length.toLocaleString('ar-EG')}</span></div>
+ {reviewedPage.imageUrl ? <ReviewSourceImage src={reviewedPage.imageUrl} name={reviewedFileName || 'الصفحة الأصلية'}/> : <div className="pdf-page-indicator">
+ <BsFileEarmarkText/><span>{reviewedFileName || 'مستند'}{reviewedPage.pageNumber ? ' · صفحة ' + reviewedPage.pageNumber : ''}</span>
+ </div>}</section>
+ <section id="document-review-text" className="office-panel extracted-text">
+ <div className="office-panel-head"><h2 ref={textHeadingRef} tabIndex={-1} className="office-document-text-heading">
+   <PenLine size={20} strokeWidth={1.65} aria-hidden/> النص القابل للتعديل
+ </h2><OfficeReader title="مراجعة نص المستند" read={() => reviewedPage.text} image={reviewedPage.imageUrl || undefined}/></div>
+ <label htmlFor={`document-text-${currentPage}`}>نص الصفحة{reviewedPage.pageNumber ? ' · ' + reviewedPage.pageNumber : ''}</label>
+ {currentPageNeedsText && <p id="document-review-page-text-hint">لم نجد نصًا مقروءًا في الصفحة. اكتب النص هنا، أو استبعدها وارفع صورة أوضح.</p>}
  <textarea
+ id={`document-text-${currentPage}`}
+ aria-describedby={currentPageNeedsText ? 'document-review-page-text-hint' : undefined}
+ disabled={isPreparingCase}
+ value={reviewedPage.text}
+ onFocus={() => setShowReviewOptions(true)}
+ onChange={(e) => {
+ keepReviewPositionDuringRead();
+ dispatch(setOcrPageText({ pageIndex: currentPage, text: e.target.value }));
+ }}
+ />
+ {currentPageNeedsText && <OfficeButton secondary className="office-review-remove-blank" disabled={isBusy || loading === 'pending'} onClick={() => {
+   pendingReviewNavigation.current = results.length > 1 ? 'text' : 'upload';
+   dispatch(excludeBlankOcrPage());
+ }}>استبعاد الصفحة الفارغة</OfficeButton>}
+ <button type="button" className="office-link office-reader-add"
+   disabled={isBusy || loading === 'pending'} onClick={handleDocumentClick}>إضافة صفحة أخرى <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></button>
+ </section>
+ </div>
+  </div>
+ )}
+ {reviewedPage && <details className="office-document-notes office-reference-fields" hidden={!showReviewOptions && !manualText}>
+ <summary>ملاحظات وخيارات المستند</summary>
+ <div className="office-field">
+ <label htmlFor="case-notes">ملاحظات المحامي</label>
+ <p id="case-notes-hint">اختياري. تُضاف الملاحظات للتحليل مع نصوص المستندات.</p>
+ <textarea
+ id="case-notes"
+ aria-describedby="case-notes-hint"
  value={manualText}
- onChange={(e) => dispatch(setManualText(e.target.value))}
+ disabled={isPreparingCase}
+ onFocus={keepReviewPositionDuringRead}
+ onChange={(e) => {
+   keepReviewPositionDuringRead();
+   dispatch(setManualText(e.target.value));
+ }}
  placeholder="أضف أي معلومات أو ملاحظات إضافية تريد تضمينها في التحليل..."
  dir="rtl"
  rows={4}
- className="w-full rounded-xl border app-border app-surface p-3 text-sm leading-relaxed resize-y focus:outline-none focus:border-[var(--main-color)] transition-colors text-[var(--title-color)]"
  />
  </div>
+ <button type="button" className="office-link office-clear-review"
+   onClick={() => setConfirmClear(true)} disabled={isBusy || loading === 'pending'}>مسح النتائج</button>
+ </details>}
 
- {/* زر التحليل لما يكون في نص يدوي بدون صور */}
- {results.length === 0 && manualText.trim() && (
- <div className="mt-4 flex flex-col items-center gap-2">
- <div className="w-full sm:w-6/12 lg:w-4/12">
- <CustomButton
- type='button'
- text={loading ==="pending" ?"جارٍ الإنشاء..." :"تحليل النص وإنشاء قضية جديدة (نقطة AI)"}
- size="lg"
- radius="md"
- color="primary"
- onClick={() => getAllText()}
- isDisabled={loading ==="pending" || processingStatus.phase !=='idle'}
- startContent={<BsStars />}
- fullWidth
- />
- </div>
- {processingStatus.phase !=='idle' && (
- <p className="text-xs app-text-muted">في انتظار اكتمال استخراج النصوص…</p>
- )}
- </div>
- )}
 
- {/* Results */}
- {results.length > 0 && (
- <div className="mt-8 space-y-8">
- {results.map((item, idx) => (
- <div
- key={idx}
- className="document flex-col md:flex-row"
- >
- {item.fileType ==='image' && item.imageUrl ? (
- <img
- src={item.imageUrl}
- alt={item.fileName || item.file?.name || ''}
- className="w-full md:w-1/2"
- />
- ) : item.fileType ==='pdf-page' && item.imageUrl ? (
- <img
- src={item.imageUrl}
- alt={item.fileName || item.file?.name || `صفحة ${item.pageNumber || idx + 1}`}
- className="w-full md:w-1/2"
- />
- ) : item.fileType ==='pdf-page' ? (
- <div className='w-full md:w-1/2 flex justify-center items-center'>
- <div className="pdf-page-indicator">
- <BsFileEarmarkText />
- <span>صفحة {item.pageNumber} من {item.totalPages}</span>
- </div>
- </div>
- ) : item.fileType ==='word' ? (
- <div className='w-full md:w-1/2 flex justify-center items-center'>
- <div className="pdf-page-indicator">
- <BsFileEarmarkText />
- <span>{item.fileName ||'ملف Word'}</span>
- </div>
- </div>
- ) : (
- <div className='w-full md:w-1/2 flex justify-center items-center'>
- <BsFileEarmarkText className="doc-file-icon" />
- </div>
- )}
- <div className='extracted-text w-full md:w-1/2 h-[80vh]'>
- {!item.text && item.text !=="" ? (
- <Skeleton className="rounded-lg h-full">
- <div className="h-full rounded-lg bg-default-300" />
- </Skeleton>
- ) : (
- <textarea
- value={item.text}
- onChange={(e) => {
- const updatedResults = [...results];
- updatedResults[idx].text = e.target.value;
- setResults(updatedResults);
- dispatch(setOcrResults(updatedResults.map(r => ({
- fileName: r.fileName || r.file?.name ||'',
- text: r.text,
- fileType: r.fileType,
- pageNumber: r.pageNumber,
- totalPages: r.totalPages,
- imageUrl: r.imageUrl,
- }))));
- }}
- className="h-full"
- />
- )}
- </div>
- </div>
- ))}
-
- <div className="flex justify-center gap-3 flex-wrap">
- <div className="w-full sm:w-6/12 lg:w-4/12">
- <CustomButton
- type='button'
- text={loading ==="pending" ?"جارٍ الإنشاء..." : processingStatus.phase !=='idle' ?"في انتظار استخراج النصوص..." :"تحليل المستند تفصيلياً وإنشاء قضية جديدة (نقطة AI)"}
- size="lg"
- radius="md"
- color="primary"
- onClick={() => getAllText()}
- isDisabled={loading ==="pending" || processingStatus.phase !=='idle'}
- startContent={<BsStars />}
- fullWidth
- />
- </div>
- <div>
- <CustomButton
- type='button'
- text="مسح النتائج"
- size="lg"
- radius="md"
- color="danger"
- variant="solid"
- onClick={handleClearSession}
- startContent={<MdOutlineClear />}
- />
-	 </div>
-	 </div>
-
-	 <div className="documents-add-more">
-	 <p>تحتاج تضيف مستند آخر؟</p>
-	 <div className="documents-add-more__actions">
-	 <CustomButton
-	 type='button'
-	 text='إضافة PDF أو Word'
-	 size='lg'
-	 radius='md'
-	 color='primary'
-	 variant='bordered'
-	 startContent={<FiUpload />}
-	 onClick={handleDocumentClick}
-	 isDisabled={isBusy}
-	 />
-	 <CustomButton
-	 type='button'
-	 text='إضافة صورة'
-	 size='lg'
-	 radius='md'
-	 color='primary'
-	 variant='bordered'
-	 startContent={<FiUpload />}
-	 onClick={handleImageClick}
-	 isDisabled={isBusy}
-	 />
-	 </div>
-	 </div>
-	 </div>
-	 )}
-
- <FormModal isOpen={isOpen} onOpenChange={onOpenChange} title='إضافة قضية جديد' size='2xl' >
- <AddNewCaseFromOCRForm onClose={onClose} />
- </FormModal>
+ <ConfirmDialog isOpen={confirmClear} onClose={() => setConfirmClear(false)} onConfirm={handleClearSession}
+   title="مسح النصوص والملاحظات؟" description="سيُحذف النص المستخرج وأي تعديلات وملاحظات من شاشة المراجعة."
+   confirmText="مسح النصوص والملاحظات" cancelText="الاحتفاظ بها" danger />
+ {isOpen && <AddNewCaseFromOCRForm key={useExtractedData ? 'prepared' : 'manual'}
+   onClose={onClose} useExtractedData={useExtractedData}
+   manualPreparation={useExtractedData ? undefined : {
+     text: manualText,
+     label: preparationLabel,
+     loading: loading === 'pending',
+     checking: isCheckingPreparation,
+     error: preparationError,
+     onChange: value => dispatch(setManualText(value)),
+     onPrepare: prepareCase,
+   }}/>}
  </Container>
  </section >
  );

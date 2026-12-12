@@ -13,6 +13,8 @@ export interface CreateApiClientOptions {
   enforceHttpsInProd?: boolean;
   /** Login path to redirect on session expiry. Defaults to '/auth/login'. */
   loginPath?: string;
+  /** Delegate navigation to an application route guard after clearing its session. */
+  useRouterOnLogout?: boolean;
   /**
    * Optional hook called for every response error after the interceptor has decided
    * not to retry. Consumers can surface toasts or analytics here — for example showing
@@ -164,6 +166,7 @@ export function createApiClient(options: CreateApiClientOptions) {
 
   const handleLogout = () => {
     _logoutDispatcher?.();
+    if (options.useRouterOnLogout && _logoutDispatcher) return;
     if (typeof window !== 'undefined') {
       const currentPath = window.location.pathname.toLowerCase();
       const targetPath = loginPath.toLowerCase();

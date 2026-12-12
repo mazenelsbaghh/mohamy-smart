@@ -34,12 +34,14 @@ describe('parseCaseFacts', () => {
   ]);
  });
 
- it('preserves manually separated unnumbered facts', () => {
-  const facts = 'وقع عقد البيع الابتدائي بين الطرفين وتم تحديد المبيع.\n\nامتنع البائع عن تنفيذ التزامه بنقل الملكية رغم الإنذار.';
+ it('preserves short and long unnumbered facts separated by blank lines', () => {
+  const facts = 'وقع عقد البيع الابتدائي بين الطرفين وتم تحديد المبيع.\n\nتم السداد\n\nامتنع البائع عن تنفيذ التزامه بنقل الملكية رغم الإنذار.\n\nتم الصلح';
 
   expect(parseCaseFacts(facts)).toEqual([
    'وقع عقد البيع الابتدائي بين الطرفين وتم تحديد المبيع.',
+   'تم السداد',
    'امتنع البائع عن تنفيذ التزامه بنقل الملكية رغم الإنذار.',
+   'تم الصلح',
   ]);
  });
 
@@ -48,6 +50,17 @@ describe('parseCaseFacts', () => {
 
   expect(parseCaseFacts(facts)).toEqual([
    'وقع عقد البيع الابتدائي بين الطرفين وتم تحديد المبيع. توضيحات إضافية من المحامي: سؤال: هل تم سداد الثمن؟ | الإجابة: نعم ؛ سؤال: هل تم الإنذار؟ | الإجابة: نعم',
+  ]);
+ });
+
+ it('keeps numbered and ordinal text in a clarification with its fact', () => {
+  const clarification = 'توضيحات إضافية من المحامي: سؤال: هل تم الإنذار؟ | الإجابة: 1. الأصل في الملف. 2. الصورة مختومة. ثالثاً: تم التسليم.';
+  const facts = `1- وقع العقد.\n2- تسلم الموكل الإنذار.\n${clarification}\n\n3- حضر الموكل الجلسة.`;
+
+  expect(parseCaseFacts(facts)).toEqual([
+   '1- وقع العقد.',
+   `2- تسلم الموكل الإنذار. ${clarification}`,
+   '3- حضر الموكل الجلسة.',
   ]);
  });
 });

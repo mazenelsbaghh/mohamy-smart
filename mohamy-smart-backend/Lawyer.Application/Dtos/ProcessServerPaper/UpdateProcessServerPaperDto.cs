@@ -12,6 +12,7 @@ namespace Lawyer.Application.Dtos.ProcessServerPaper
         public string? ProcessServerName { get; set; }
         public string? DeliveryNumber { get; set; }
         public ProcessServerPaperStatus? Status { get; set; }
+        public DateTime? ServedDate { get; set; }
         public string? Notes { get; set; }
     }
 }

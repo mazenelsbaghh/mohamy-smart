@@ -1,247 +1,160 @@
-import { Select, SelectItem, Input } from"@heroui/react";
-import { useForm, Controller, type SubmitHandler } from"react-hook-form";
-import { zodResolver } from"@hookform/resolvers/zod";
-import { sessionSchema, type SessionFormData } from"../validations";
-import {
- SESSION_TYPES,
- COURT_NAMES,
- POSTPONEMENT_REASONS,
- AGENDA_STATUS_OPTIONS,
- type AgendaItem,
-} from"../../../types/agenda";
-import { useAppDispatch } from"../../../hooks/reduxHooks";
-import thunkCreateAgendaItem from"../../../redux/agenda/thunk/thunkCreateAgendaItem";
-import thunkUpdateAgendaItem from"../../../redux/agenda/thunk/thunkUpdateAgendaItem";
-import { sileo } from"sileo";
-import { useState } from"react";
-import FormSection from"../../../components/ui/form/FormSection";
-import FormFooter from"../../../components/ui/form/FormFooter";
+import { useEffect, useImperativeHandle, useState } from 'react';
+import { useForm, useWatch, type SubmitHandler } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { sileo } from 'sileo';
+import { sessionSchema, type SessionFormData } from '../validations';
+import { SESSION_TYPES, COURT_NAMES, POSTPONEMENT_REASONS, type AgendaItem } from '../../../types/agenda';
+import { useAppDispatch } from '../../../hooks/reduxHooks';
+import { OfficeButton } from '../../../components/office/OfficeUI';
+import thunkCreateAgendaItem from '../../../redux/agenda/thunk/thunkCreateAgendaItem';
+import thunkUpdateAgendaItem from '../../../redux/agenda/thunk/thunkUpdateAgendaItem';
+import { toAgendaDateTimeLocal, withSavedOption, type AgendaDraftProps } from '../agendaFormValues';
+import { AgendaCommonFields, AgendaField, AgendaFormActions } from './AgendaFormFields';
 
-type Props = {
- caseId: string;
- previousSessions: AgendaItem[];
- onClose: () => void;
- defaultDate?: string;
- defaultEndDate?: string;
- initialItem?: AgendaItem | null;
+type Props = AgendaDraftProps<SessionFormData> & {
+  caseId: string;
+  previousSessions: AgendaItem[];
+  onCancel: () => void;
+  onSaved: (startDate: string) => void;
+  defaultDate?: string;
+  defaultEndDate?: string;
+  initialItem?: AgendaItem | null;
 };
 
-const toDateTimeLocal = (value?: string | null) => {
- if (!value) return "";
- const date = new Date(value);
- if (Number.isNaN(date.getTime())) return "";
- const offsetMs = date.getTimezoneOffset() * 60_000;
- return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
-};
+export default function SessionAgendaForm({ caseId, previousSessions, onCancel, onSaved, defaultDate, defaultEndDate, initialItem, draft, ref }: Props) {
+  const dispatch = useAppDispatch();
+  const initialSession = initialItem?.type === 'Session' ? initialItem : null;
+  const [failed, setFailed] = useState(false);
+  const [showPrevious, setShowPrevious] = useState(Boolean(
+    initialSession?.previousSessionId || initialSession?.previousDecision || draft?.previousSessionId || draft?.previousDecision,
+  ));
+  const { register, control, setValue, getValues, clearErrors, handleSubmit, formState: { errors, isSubmitting } } =
+    useForm<SessionFormData>({
+      mode: 'onChange',
+      resolver: zodResolver(sessionSchema),
+      defaultValues: {
+        type: 'Session',
+        title: initialSession?.title ?? '',
+        status: initialSession?.status ?? 'Scheduled',
+        date: initialSession ? toAgendaDateTimeLocal(initialSession.date) : defaultDate ?? '',
+        endDate: initialSession ? toAgendaDateTimeLocal(initialSession.endDate) : defaultEndDate ?? '',
+        sessionType: initialSession?.sessionType ?? '',
+        courtName: initialSession?.courtName ?? '',
+        previousSessionId: initialSession?.previousSessionId ?? null,
+        postponementReason: initialSession?.postponementReason ?? null,
+        previousDecision: initialSession?.previousDecision ?? null,
+        assignedLawyerId: initialSession?.assignedLawyerId ?? null,
+        ...draft,
+      },
+    });
+  useImperativeHandle(ref, () => ({ getDraft: getValues }), [getValues]);
 
-const SessionAgendaForm = ({ caseId, previousSessions, onClose, defaultDate, defaultEndDate, initialItem }: Props) => {
- const dispatch = useAppDispatch();
- const initialSession = initialItem?.type ==="Session" ? initialItem : null;
- const [showPostponement, setShowPostponement] = useState(Boolean(initialSession?.previousSessionId));
+  const previousSessionId = useWatch({ control, name: 'previousSessionId' });
+  const sessionOptions = previousSessions.filter(item => item.type === 'Session' && item.id !== initialSession?.id);
+  const previousSessionAvailable = sessionOptions.some(item => item.id === previousSessionId);
+  const savedPreviousSession = initialSession?.previousSessionId;
+  const missingSavedSession = Boolean(savedPreviousSession && savedPreviousSession === previousSessionId && !previousSessionAvailable);
 
- const {
- register,
- handleSubmit,
- control,
- formState: { errors, isSubmitting },
- } = useForm<SessionFormData>({
- mode:"onChange",
- resolver: zodResolver(sessionSchema),
- defaultValues: {
- type:"Session",
- title: initialSession?.title ??"",
- status: initialSession?.status ??"Scheduled",
- date: initialSession ? toDateTimeLocal(initialSession.date) : defaultDate ||"",
- endDate: initialSession ? toDateTimeLocal(initialSession.endDate) : defaultEndDate ||"",
- sessionType: initialSession?.sessionType ??"",
- courtName: initialSession?.courtName ??"",
- previousSessionId: initialSession?.previousSessionId ?? null,
- postponementReason: initialSession?.postponementReason ?? null,
- previousDecision: initialSession?.previousDecision ?? null,
- assignedLawyerId: initialSession?.assignedLawyerId ?? null,
- },
- });
+  useEffect(() => {
+    if (!previousSessionId || previousSessionAvailable || previousSessionId === savedPreviousSession) return;
+    setValue('previousSessionId', null);
+    setValue('postponementReason', null);
+    clearErrors('postponementReason');
+  }, [previousSessionId, previousSessionAvailable, savedPreviousSession, setValue, clearErrors]);
 
- const onSubmit: SubmitHandler<SessionFormData> = async (data) => {
- try {
- const isoDate = new Date(data.date).toISOString();
- const isoEndDate = data.endDate ? new Date(data.endDate).toISOString() : null;
- const item = { ...data, date: isoDate, endDate: isoEndDate, caseId };
- if (initialSession) {
- await dispatch(thunkUpdateAgendaItem({ id: initialSession.id, item })).unwrap();
- sileo.success({ title:"تم تعديل الجلسة بنجاح" });
- } else {
- await dispatch(thunkCreateAgendaItem({ item })).unwrap();
- sileo.success({ title:"تم إضافة الجلسة بنجاح" });
- }
- onClose();
- } catch (error) {
- sileo.error({ title: `حدث خطأ: ${error}` });
- }
- };
+  const onSubmit: SubmitHandler<SessionFormData> = async (data) => {
+    setFailed(false);
+    const item = {
+      ...data,
+      date: new Date(data.date).toISOString(),
+      endDate: data.endDate ? new Date(data.endDate).toISOString() : null,
+      caseId,
+    };
 
- const sessionOptions = previousSessions.filter((s) => s.type ==="Session" && s.id !== initialSession?.id);
+    try {
+      if (initialSession) {
+        await dispatch(thunkUpdateAgendaItem({ id: initialSession.id, item })).unwrap();
+      } else {
+        await dispatch(thunkCreateAgendaItem({ item })).unwrap();
+      }
+      sileo.success({ title: initialSession ? 'تم تعديل الجلسة' : 'تم إضافة الجلسة' });
+      onSaved(item.date);
+    } catch {
+      setFailed(true);
+    }
+  };
 
- return (
- <form
- className="px-6 pb-6 pt-5 flex flex-col gap-5"
- onSubmit={handleSubmit(onSubmit)}
- dir="rtl"
- >
- <FormSection label="معلومات الجلسة">
- <Input
- label="عنوان الجلسة"
- isInvalid={!!errors.title}
- errorMessage={errors.title?.message}
- classNames={{ inputWrapper:"rounded-xl" }}
- {...register("title")}
- />
- <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
- <Input
- type="datetime-local"
- label="من"
- isInvalid={!!errors.date}
- errorMessage={errors.date?.message}
- classNames={{ inputWrapper:"rounded-xl" }}
- {...register("date")}
- />
- <Input
- type="datetime-local"
- label="إلى"
- isInvalid={!!errors.endDate}
- errorMessage={errors.endDate?.message}
- classNames={{ inputWrapper:"rounded-xl" }}
- {...register("endDate")}
- />
- </div>
- <Controller
- name="status"
- control={control}
- render={({ field }) => (
- <Select
- label="الحالة"
- selectedKeys={field.value ? [field.value] : []}
- onSelectionChange={(keys) => field.onChange(Array.from(keys)[0] as string)}
- isInvalid={!!errors.status}
- errorMessage={errors.status?.message}
- classNames={{ trigger:"rounded-xl" }}
- >
- {AGENDA_STATUS_OPTIONS.map((opt) => (
- <SelectItem key={opt.key}>{opt.label}</SelectItem>
- ))}
- </Select>
- )}
- />
- </FormSection>
+  return (
+    <form className="office-save-facts office-reference-fields agenda-edit-form" onSubmit={handleSubmit(onSubmit, issues => {
+      if (issues.postponementReason) setShowPrevious(true);
+    })} dir="rtl" noValidate>
+      <fieldset disabled={isSubmitting}>
+        <AgendaCommonFields title="عنوان الجلسة" errors={errors} fields={{
+          title: register('title'),
+          date: register('date'),
+          endDate: register('endDate'),
+          status: register('status'),
+        }} />
+        <div className="agenda-form-pair">
+          <AgendaField label="نوع الجلسة" error={errors.sessionType?.message}>
+            {attributes => (
+              <select {...attributes} {...register('sessionType')}>
+                <option value="">اختر نوع الجلسة</option>
+                {withSavedOption(SESSION_TYPES, initialSession?.sessionType).map(type => <option key={type}>{type}</option>)}
+              </select>
+            )}
+          </AgendaField>
+          <AgendaField label="اسم المحكمة" error={errors.courtName?.message}>
+            {attributes => (
+              <select {...attributes} {...register('courtName')}>
+                <option value="">اختر المحكمة</option>
+                {withSavedOption(COURT_NAMES, initialSession?.courtName).map(court => <option key={court}>{court}</option>)}
+              </select>
+            )}
+          </AgendaField>
+        </div>
 
- <FormSection label="بيانات المحكمة" withTopDivider>
- <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
- <Controller
- name="sessionType"
- control={control}
- render={({ field }) => (
- <Select
- label="نوع الجلسة"
- selectedKeys={field.value ? [field.value] : []}
- onSelectionChange={(keys) => field.onChange(Array.from(keys)[0] as string)}
- isInvalid={!!errors.sessionType}
- errorMessage={errors.sessionType?.message}
- classNames={{ trigger:"rounded-xl" }}
- >
- {SESSION_TYPES.map((t) => (
- <SelectItem key={t}>{t}</SelectItem>
- ))}
- </Select>
- )}
- />
- <Controller
- name="courtName"
- control={control}
- render={({ field }) => (
- <Select
- label="اسم المحكمة"
- selectedKeys={field.value ? [field.value] : []}
- onSelectionChange={(keys) => field.onChange(Array.from(keys)[0] as string)}
- isInvalid={!!errors.courtName}
- errorMessage={errors.courtName?.message}
- classNames={{ trigger:"rounded-xl" }}
- >
- {COURT_NAMES.map((c) => (
- <SelectItem key={c}>{c}</SelectItem>
- ))}
- </Select>
- )}
- />
- </div>
- </FormSection>
-
- <FormSection label="معلومات إضافية" optional withTopDivider>
- <div className={`grid gap-3 ${showPostponement ? "sm:grid-cols-2 grid-cols-1" : "grid-cols-1"}`}>
- <Controller
- name="previousSessionId"
- control={control}
- render={({ field }) => (
- <Select
- label="الجلسة السابقة"
- selectedKeys={field.value ? [field.value] : []}
- onSelectionChange={(keys) => {
- const val = Array.from(keys)[0] as string;
- field.onChange(val || null);
- setShowPostponement(!!val);
- }}
- classNames={{ trigger:"rounded-xl" }}
- >
- {sessionOptions.map((s) => (
- <SelectItem key={s.id}>
- {s.title} — {new Date(s.date).toLocaleDateString("ar-EG")}
- </SelectItem>
- ))}
- </Select>
- )}
- />
- <Controller
- name="previousDecision"
- control={control}
- render={({ field }) => (
- <Input
- label="قرار الجلسة السابقة"
- placeholder="مثال: تأجيل لتقديم مستندات"
- value={field.value ??""}
- onValueChange={(value) => field.onChange(value || null)}
- classNames={{ inputWrapper:"rounded-xl" }}
- />
- )}
- />
- {showPostponement && (
- <Controller
- name="postponementReason"
- control={control}
- render={({ field }) => (
- <Select
- label="سبب التأجيل"
- selectedKeys={field.value ? [field.value] : []}
- onSelectionChange={(keys) => field.onChange((Array.from(keys)[0] as string) || null)}
- isInvalid={!!errors.postponementReason}
- errorMessage={errors.postponementReason?.message}
- classNames={{ trigger:"rounded-xl" }}
- >
- {POSTPONEMENT_REASONS.map((r) => (
- <SelectItem key={r}>{r}</SelectItem>
- ))}
- </Select>
- )}
- />
- )}
- </div>
- </FormSection>
-
- <FormFooter
- onCancel={onClose}
- submitLabel={initialSession ?"حفظ التعديل" :"إضافة الجلسة"}
- isLoading={isSubmitting}
- />
- </form>
- );
-};
-
-export default SessionAgendaForm;
+        <OfficeButton secondary onClick={() => setShowPrevious(open => !open)} aria-expanded={showPrevious}>
+          تفاصيل الجلسة السابقة
+        </OfficeButton>
+        {showPrevious && (
+          <div className="agenda-previous-session">
+            {(sessionOptions.length > 0 || missingSavedSession) && (
+              <AgendaField label="الجلسة السابقة (اختياري)">
+                {attributes => (
+                  <select {...attributes} {...register('previousSessionId', {
+                    setValueAs: value => value || null,
+                    onChange: () => {
+                      setValue('postponementReason', null);
+                      clearErrors('postponementReason');
+                    },
+                  })}>
+                    <option value="">اختر جلسة سابقة</option>
+                    {missingSavedSession && <option value={savedPreviousSession ?? ''}>الجلسة المرتبطة بالموعد</option>}
+                    {sessionOptions.map(item => (
+                      <option key={item.id} value={item.id}>{item.title} · {new Date(item.date).toLocaleDateString('ar-EG')}</option>
+                    ))}
+                  </select>
+                )}
+              </AgendaField>
+            )}
+            {previousSessionId && (
+              <AgendaField label="سبب التأجيل" error={errors.postponementReason?.message}>
+                {attributes => (
+                  <select {...attributes} {...register('postponementReason', { setValueAs: value => value || null })}>
+                    <option value="">اختر سبب التأجيل</option>
+                    {withSavedOption(POSTPONEMENT_REASONS, initialSession?.postponementReason).map(reason => <option key={reason}>{reason}</option>)}
+                  </select>
+                )}
+              </AgendaField>
+            )}
+            <AgendaField label="قرار الجلسة السابقة (اختياري)">
+              {attributes => <input {...attributes} {...register('previousDecision', { setValueAs: (value: string | null) => value?.trim() || null })} />}
+            </AgendaField>
+          </div>
+        )}
+      </fieldset>
+      <AgendaFormActions failed={failed} isSubmitting={isSubmitting} submitLabel={initialSession ? 'حفظ التعديل' : 'إضافة الجلسة'} onCancel={onCancel} />
+    </form>
+  );
+}

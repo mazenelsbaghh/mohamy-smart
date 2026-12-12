@@ -9,7 +9,7 @@ const thunkVerifyPhoneNumber = createAsyncThunk<
  { rejectValue: string }
 >('auth/thunkVerifyPhoneNumber', async (payload, thunkAPI) => {
  try {
- const res = await api.post(API_ROUTES.AUTH_VERIFY_PHONE_NUMBER, payload);
+ const res = await api.post(API_ROUTES.AUTH_VERIFY_PHONE_NUMBER, payload, { signal: thunkAPI.signal });
  return res.data.message ||'تم تأكيد رقم الهاتف بنجاح';
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));

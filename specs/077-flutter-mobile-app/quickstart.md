@@ -9,7 +9,7 @@
 ## Create/Refresh Dependencies
 
 ```bash
-cd "/Users/mazenelsbagh/mazen mac/apps/mohamy smart/apps/mohamy_smart_mobile"
+cd apps/mohamy_smart_mobile
 flutter pub get
 ```
 

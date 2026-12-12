@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Container } from '@mohamy/shared-ui';
-import { Tabs, Tab } from '@heroui/react';
+import WorkflowStagePicker from '../../../../../components/analysisWorkflow/WorkflowStagePicker';
+import WorkflowStageTabs from '../../../../../components/analysisWorkflow/WorkflowStageTabs';
 import { sileo } from 'sileo';
 import { useWorkflowOrchestrator } from '../../../../../hooks/useWorkflowOrchestrator';
 import { resetAppealBrief, appealBriefThunks, restoreAppealBriefSnapshot } from '../../../../../redux/appealBrief/appealBriefSlice';
@@ -13,8 +14,9 @@ import AppealStep6Assembly from './steps/AppealStep6Assembly';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
-import SmartAnalysisLoader from '../../../../../components/skeleton/SmartAnalysisLoader';
+import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
 import { APPEAL_BRIEF_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
 import type { RootState } from '../../../../../redux/store';
 
@@ -27,19 +29,21 @@ const APPEAL_JOB_STEP_MAP = {
   AppealBriefAssembly: 6,
 } as const;
 
-const AUTO_RUN_STEP_MAP: Record<number, string> = {
+const AUTO_RUN_STEP_MAP = {
   1: 'AppealBriefJudgmentData',
   2: 'AppealBriefReasoningAnalysis',
   3: 'AppealBriefGrounds',
   4: 'AppealBriefRequests',
   5: 'AppealBriefLegalBasis',
   6: 'AppealBriefAssembly',
-};
+} as const;
 
 const AppealBriefPage = () => {
   const {
     active,
-    setActive,
+    openStageFromContent,
+    draftExit,
+    stageFocus,
     nextStep,
     prevStep,
     handleTabChange,
@@ -53,12 +57,12 @@ const AppealBriefPage = () => {
     setSelectedFacts,
     handleManualSave,
     isLoading,
+    openingFailure,
+    retryOpening,
     isSavingStep,
     isAutoSaving,
     autoSaveError,
     lastSavedAt,
-    tabsClassNames,
-    tabProps,
     isClickableTab,
     handleAdvanceStage,
     isAutoRunning,
@@ -75,6 +79,7 @@ const AppealBriefPage = () => {
     resetWorkflow: resetAppealBrief,
     workflowPrefix: 'appeal',
     maxSteps: 6,
+    editorSavesFinalDraft: true,
     steps: APPEAL_BRIEF_STEP_DEFS,
     jobStepMap: APPEAL_JOB_STEP_MAP,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
@@ -110,36 +115,30 @@ const AppealBriefPage = () => {
     <AppealStep3Grounds key="step3" nextStep={advanceToNextStep} prevStep={prevStep} selectedFacts={selectedFacts} />,
     <AppealStep4Requests key="step4" nextStep={advanceToNextStep} prevStep={prevStep} selectedFacts={selectedFacts} />,
     <AppealStep5LegalBasis key="step5" nextStep={advanceToNextStep} prevStep={prevStep} selectedFacts={selectedFacts} />,
-    <AppealStep6Assembly key="step6" prevStep={prevStep} selectedFacts={selectedFacts} />,
+    <AppealStep6Assembly key="step6" selectedFacts={selectedFacts} prevStep={prevStep} />,
   ];
 
   const maxSteps = 6;
   const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
 
-  if (isLoading) {
+  if (isLoading || openingFailure) {
     return (
       <section dir="rtl" className="py-8 min-h-screen">
         <Container>
-          <div className="w-full min-h-[300px] flex items-center justify-center bg-white dark:bg-[var(--white-color)] border app-border dark:app-border-strong shadow-sm rounded-xl">
-            <SmartAnalysisLoader
-              title="جاري تجهيز مساحة العمل"
-              subtitle="يرجى الانتظار بينما نقوم باسترجاع بيانات القضية..."
-              steps={APPEAL_BRIEF_STEP_DEFS.map(s => s.label)}
-              activeStepIndex={0}
-            />
-          </div>
+          <WorkflowOpeningLoader failure={openingFailure} onRetry={retryOpening} />
         </Container>
       </section>
     );
   }
 
-  return (
+  return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
         <div className="flex flex-col gap-6">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
+              caseNumber={singleCase.number}
               title={singleCase.title}
               status={singleCase.status}
               facts={singleCase.facts}
@@ -155,12 +154,11 @@ const AppealBriefPage = () => {
             isAutoSaving={isAutoSaving}
             autoSaveError={autoSaveError}
             lastSavedAt={lastSavedAt}
-            onManualSave={handleManualSave}
+            onManualSave={active === 6 || isReadOnly ? undefined : handleManualSave}
             isSavingStep={isSavingStep}
             currentAccessibleStep={workflowState.currentAccessibleStep}
             lastCompletedStep={workflowState.lastCompletedStep}
             isAutoRunning={isAutoRunning}
-            onStopAutoRun={stopAutoRun}
           />
 
           <div className="w-full">
@@ -168,43 +166,24 @@ const AppealBriefPage = () => {
               <AutoRunProgressOverlay
                 steps={APPEAL_BRIEF_STEP_DEFS}
                 activeStep={active}
-                maxSteps={maxSteps}
                 completedSteps={autoRunCompletedSteps}
                 failedStep={autoRunFailedStep}
                 onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
                 isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); setActive(maxSteps); }}
+                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
               />
             )}
-            <div style={{ display: showAutoRunOverlay ? 'none' : undefined }}>
-              <Tabs
-                aria-label="مراحل صحيفة الاستئناف"
-                selectedKey={active.toString()}
-                onSelectionChange={handleTabChange}
-                classNames={tabsClassNames}
-                {...tabProps}
-              >
-                {APPEAL_BRIEF_STEP_DEFS.map((step, index) => (
-                  <Tab
-                    key={index.toString()}
-                    title={
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg">{step.icon}</span>
-                        <span className="hidden md:inline text-nowrap">{step.label}</span>
-                      </div>
-                    }
-                    isDisabled={!isClickableTab(index)}
-                  >
-                    {renderedStep[index]}
-                  </Tab>
-                ))}
-              </Tabs>
+            <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
+              <WorkflowStagePicker steps={APPEAL_BRIEF_STEP_DEFS} active={active}
+                canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs label="مراحل صحيفة الاستئناف" steps={APPEAL_BRIEF_STEP_DEFS} active={active}
+                content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>
       </Container>
     </section>
-  );
+  </WorkflowDraftExitContext.Provider>;
 };
 
 export default AppealBriefPage;

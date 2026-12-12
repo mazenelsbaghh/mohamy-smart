@@ -12,7 +12,7 @@ const STATUS_STYLES: Record<string, { bg: string; color: string; label: string }
   Scheduled: { bg: "color-mix(in srgb, var(--main-color) 12%, transparent)", color: "var(--main-color)", label: "مجدول" },
   Completed: { bg: "color-mix(in srgb, var(--success-color, #10b981) 12%, transparent)", color: "var(--success-color, #10b981)", label: "مكتمل" },
   Postponed: { bg: "color-mix(in srgb, var(--warning-color, #f59e0b) 12%, transparent)", color: "var(--warning-color, #f59e0b)", label: "مؤجل" },
-  Cancelled: { bg: "color-mix(in srgb, var(--danger-color, #ef4444) 12%, transparent)", color: "var(--danger-color, #ef4444)", label: "ملغي" },
+  Cancelled: { bg: "color-mix(in srgb, var(--danger-color, #ef4444) 12%, transparent)", color: "var(--danger-text, #ef4444)", label: "ملغي" },
 };
 
 const getStatusLabel = (status: string) =>

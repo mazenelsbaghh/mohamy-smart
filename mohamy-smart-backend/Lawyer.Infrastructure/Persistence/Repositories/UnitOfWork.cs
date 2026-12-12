@@ -49,6 +49,12 @@ namespace Lawyer.Infrastructure.Persistence.Repositories
 			return _context.Database.BeginTransactionAsync();
 		}
 
+		public async Task<IDbContextTransaction?> BeginSerializableTransactionAsync(CancellationToken ct)
+		{
+			if (!_context.Database.IsRelational()) return null;
+			return await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+		}
+
 		public async Task<int> ExecuteSqlRawAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellationToken = default)
 		{
 			return await _context.Database.ExecuteSqlRawAsync(sql, parameters, cancellationToken);

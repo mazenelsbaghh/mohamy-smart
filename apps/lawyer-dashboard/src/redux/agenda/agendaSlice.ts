@@ -14,6 +14,9 @@ import type { SessionRollDto } from"../../types/agenda";
 type TInitialState = {
  items: AgendaItem[];
  rollItems: SessionRollDto[];
+ rollDate?: string;
+ rollRequestId?: string;
+ itemsRequestId?: string;
  loading: TLoading;
  rollLoading: TLoading;
  createLoading: TLoading;
@@ -33,24 +36,25 @@ const agendaSlice = createSlice({
  name:'agenda',
  initialState,
  reducers: {
- clearAgenda: (state) => {
- state.items = [];
- state.loading ='idle';
- state.error = null;
- },
+ clearAgenda: () => initialState,
  },
  extraReducers(builder) {
  builder
  // Get Agenda by Case ID
- .addCase(thunkGetAgendaByCaseId.pending, (state) => {
+ .addCase(thunkGetAgendaByCaseId.pending, (state, action) => {
+ state.itemsRequestId = action.meta.requestId;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetAgendaByCaseId.fulfilled, (state, action) => {
+ if (state.itemsRequestId !== action.meta.requestId) return;
+ state.itemsRequestId = undefined;
  state.loading ='succeeded';
  state.items = action.payload;
  })
  .addCase(thunkGetAgendaByCaseId.rejected, (state, action) => {
+ if (state.itemsRequestId !== action.meta.requestId) return;
+ state.itemsRequestId = undefined;
  state.loading ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;
@@ -103,30 +107,41 @@ const agendaSlice = createSlice({
  }
  })
  // Get Agenda by Lawyer ID (all cases)
- .addCase(thunkGetAgendaByLawyerId.pending, (state) => {
+ .addCase(thunkGetAgendaByLawyerId.pending, (state, action) => {
+ state.itemsRequestId = action.meta.requestId;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetAgendaByLawyerId.fulfilled, (state, action) => {
+ if (state.itemsRequestId !== action.meta.requestId) return;
+ state.itemsRequestId = undefined;
  state.loading ='succeeded';
  state.items = action.payload;
  })
  .addCase(thunkGetAgendaByLawyerId.rejected, (state, action) => {
+ if (state.itemsRequestId !== action.meta.requestId) return;
+ state.itemsRequestId = undefined;
  state.loading ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;
  }
  })
  // Get Agenda Roll
- .addCase(thunkGetAgendaRoll.pending, (state) => {
+ .addCase(thunkGetAgendaRoll.pending, (state, action) => {
+ state.rollRequestId = action.meta.requestId;
+ state.rollDate = action.meta.arg?.date;
  state.rollLoading ='pending';
  state.error = null;
  })
  .addCase(thunkGetAgendaRoll.fulfilled, (state, action) => {
+ if (state.rollRequestId !== action.meta.requestId) return;
+ state.rollRequestId = undefined;
  state.rollLoading ='succeeded';
  state.rollItems = action.payload;
  })
  .addCase(thunkGetAgendaRoll.rejected, (state, action) => {
+ if (state.rollRequestId !== action.meta.requestId) return;
+ state.rollRequestId = undefined;
  state.rollLoading ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;

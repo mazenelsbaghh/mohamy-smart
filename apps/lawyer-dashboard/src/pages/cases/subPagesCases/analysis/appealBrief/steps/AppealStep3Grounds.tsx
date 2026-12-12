@@ -5,12 +5,13 @@ import { IoArrowBackOutline, IoArrowForwardOutline } from'react-icons/io5';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
 import { hydrateStep } from'../../../../../../redux/appealBrief/appealBriefSlice';
 import { useAnalysisStep } from'../../../../../../hooks/useAnalysisStep';
+import { readAppealItems } from '../appealResults';
+import AppealResultList from './AppealResultList';
 import {
  UnifiedStepShell,
  AnalysisStageActionButton,
  AnalysisStageSectionCard,
  AnalysisStageSidebarCard,
- AnalysisStageListItem,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
 
 type TAppealStep3Props = {
@@ -34,6 +35,8 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 3, result: parsed })),
  });
 
+ const grounds = readAppealItems(groundsData?.grounds);
+
  return (
  <UnifiedStepShell
  isLoading={isLoading && !groundsData}
@@ -45,10 +48,10 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  sidebar={groundsData ? (
  <>
  <AnalysisStageSidebarCard
- label="ملخص الأوجه"
- value={`${groundsData.grounds?.length || 0} أوجه مبدئية`}
+ label="عدد أوجه الطعن"
+ value={grounds.length.toLocaleString('ar-EG')}
  valueClassName="text-xl"
- description="تم استخراج وصياغة أوجه الطعن. تأكد من مراجعتها قبل استخراج الطلبات."
+ description={grounds.length ? 'راجع الأوجه المقترحة قبل الانتقال للطلبات.' : 'لم ترد أوجه طعن في هذه النتيجة.'}
  />
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
@@ -68,23 +71,7 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  >
  {groundsData && (
  <AnalysisStageSectionCard label="أوجه الطعن الجوهرية المُصاغة">
- {groundsData.grounds && groundsData.grounds.length > 0 ? (
- <ul className="flex flex-col gap-3">
- {groundsData.grounds.map((rawGround: unknown, idx: number) => {
- const ground = rawGround as { title?: string; Title?: string; description?: string; Description?: string; relevance?: string; Relevance?: string };
- const text = typeof rawGround ==='string' ? rawGround : (ground.title || ground.Title || ground.description || ground.Description || JSON.stringify(rawGround));
- const subtitle = typeof rawGround ==='object' && rawGround !== null ? (ground.description || ground.Description || ground.relevance || ground.Relevance) : null;
- return (
- <AnalysisStageListItem key={idx} index={idx + 1}>
- <span className="font-bold text-[var(--title-color)]">{text}</span>
- {subtitle && text !== subtitle && <span className="app-text-muted">: {subtitle}</span>}
- </AnalysisStageListItem>
- );
- })}
- </ul>
- ) : (
- <div className="app-text-subtle italic p-4 text-center">لا توجد أوجه طعن مستخرجة.</div>
- )}
+ <AppealResultList items={grounds} emptyText="لم ترد أوجه طعن في هذه النتيجة." />
  </AnalysisStageSectionCard>
  )}
  </UnifiedStepShell>

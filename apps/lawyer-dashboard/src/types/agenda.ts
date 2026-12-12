@@ -5,6 +5,8 @@ export type AgendaStatus ='Scheduled' |'Completed' |'Postponed' |'Cancelled';
 export interface BaseAgendaItem {
  id: string;
  caseId: string;
+ caseTitle?: string;
+ caseNumber?: string;
  title: string;
  date: string;
  endDate?: string | null;

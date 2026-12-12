@@ -86,7 +86,7 @@ html {
 
 
 :root {
-  --main-color: #EF950A;
+  --main-color: #f2a62b;
   --main-gradient: linear-gradient(135deg, #FFAD26 0%, #EF950A 50%, #C35900 100%);
   --main-gradient-hover: linear-gradient(135deg, #ffbd59 0%, #f3a325 50%, #d96300 100%);
   --second-color: #FBFAE8;
@@ -110,7 +110,9 @@ html {
   --info-soft: rgba(59, 130, 246, 0.12);
   --overlay-color: rgba(92, 83, 63, 0.42);
   --success-color: #34BF49;
-  --danger-color: #CA0000;
+  --success-text: #2d683d;
+  --danger-color: #b42318;
+  --danger-text: var(--danger-color);
   --blue-color: #1d47ff;
   --linear-color: linear-gradient(120deg, #FFFFFF, #FBFAE8);
 
@@ -125,7 +127,7 @@ html {
 }
 
 .dark {
-  --main-color: #EF950A;
+  --main-color: #f2a62b;
   --main-gradient: linear-gradient(135deg, #FFAD26 0%, #EF950A 50%, #C35900 100%);
   --main-gradient-hover: linear-gradient(135deg, #ffbd59 0%, #f3a325 50%, #d96300 100%);
   --second-color: #161616;
@@ -142,7 +144,9 @@ html {
   --accent-soft: rgba(239, 149, 10, 0.16);
   --accent-soft-strong: rgba(239, 149, 10, 0.24);
   --success-soft: rgba(52, 191, 73, 0.16);
+  --success-text: #8ed49a;
   --danger-soft: rgba(202, 0, 0, 0.18);
+  --danger-text: #ff9f97;
   --info-soft: rgba(59, 130, 246, 0.18);
   --overlay-color: rgba(0, 0, 0, 0.55);
   --linear-color: linear-gradient(120deg, #0A0A0A, #1D1D1D);
@@ -158,6 +162,19 @@ body {
   background-color: var(--bg-color);
   color: var(--title-color);
 }
+
+:root { --office-canvas: var(--office-light-canvas); }
+:root:has(.office-layout.dark, .office-opening.dark) { --office-canvas: var(--office-dark-canvas); }
+
+/* Paint the viewport including the scrollbar gutter while the office opens. */
+:root:has(.office-layout, .office-opening) {
+  --bg-color: var(--office-canvas);
+  background-color: var(--bg-color);
+}
+
+:root:has(.office-layout, .office-opening) > body { background-color: transparent; }
+.office-layout.dark { --bg-color: var(--office-canvas); }
+.office-opening { color: var(--title-color); }
 
 html,
 body,
@@ -376,20 +393,15 @@ main {
 }
 
 .outlet-box {
-  width: 95%;
-  margin-right: 5%;
+  --sidebar-clearance: max(5%, 64px);
+  width: calc(100% - var(--sidebar-clearance));
+  margin-right: var(--sidebar-clearance);
   min-width: 0;
   overflow-x: clip;
   /* min-height: 100vh; */
 }
 
 @media(max-width:1600px) {
-  .sidebar-box {
-    width: 7%;
-  }
-}
-
-@media(max-width:1400px) {
   .sidebar-box {
     width: 7%;
   }
@@ -430,9 +442,10 @@ main {
 }
 
 
-@media(max-width:1000px) {
+@media(max-width:1023px) {
   .sidebar-box {
     right: -100%;
+    transition-property: right;
   }
 
   .sidebar-box.open {
@@ -441,6 +454,7 @@ main {
 
   .sidebar-box.closed {
     right: -100%;
+    visibility: hidden;
   }
 
   .outlet-box {
@@ -661,6 +675,9 @@ main {
 ::-webkit-scrollbar-track {
   background: var(--opacity-color);
   border-radius: var(--sm-radius);
+}
+:root:is([data-office-starting], :has(.office-layout, .office-opening))::-webkit-scrollbar-track {
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--main-color);

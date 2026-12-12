@@ -3,6 +3,8 @@ import { AnalysisStepShell, type AnalysisStepShellProps } from './AnalysisStepSh
 import {
   AnalysisStageLayout,
   AnalysisStageSectionCard,
+  AnalysisStageDataList,
+  AnalysisStageTextEditor,
   AnalysisStageSidebarCard,
   AnalysisStageActionButton,
   AnalysisStageDocumentCard,
@@ -57,6 +59,8 @@ export const UnifiedStepShell: React.FC<UnifiedStepShellProps> = ({
 
 export {
   AnalysisStageSectionCard,
+  AnalysisStageDataList,
+  AnalysisStageTextEditor,
   AnalysisStageSidebarCard,
   AnalysisStageActionButton,
   AnalysisStageDocumentCard,

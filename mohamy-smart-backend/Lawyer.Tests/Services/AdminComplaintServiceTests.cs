@@ -86,12 +86,20 @@ public class AdminComplaintServiceTests : IDisposable
         json.RootElement.GetProperty("legalBasis").GetString().Should().Contain("هذه الشكوى تدخل في اختصاص");
     }
 
-    [Fact]
-    public async Task StartFromSnapshotAsync_ShouldCreateEditableRunWithSnapshotOutputs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartFromSnapshotAsync_ShouldCreateEditableRunAndPreserveExistingWork(bool hasExistingWork)
     {
         var caseId = Guid.NewGuid();
         var lawyerId = Guid.NewGuid().ToString();
         var activeWorkflowId = await SeedWorkflowAsync(caseId, lawyerId);
+        if (hasExistingWork)
+        {
+            var activeWorkflow = await _dbContext.AdminComplaintWorkflows.FindAsync(activeWorkflowId);
+            activeWorkflow!.Step1Output = """{ "complaintType": "مسودة العمل الحالية" }""";
+            activeWorkflow.CurrentStep = 2;
+        }
 
         var snapshot = new WorkflowSnapshot
         {
@@ -108,6 +116,7 @@ public class AdminComplaintServiceTests : IDisposable
         };
         _dbContext.WorkflowSnapshots.Add(snapshot);
         await _dbContext.SaveChangesAsync();
+        _dbContext.ChangeTracker.Clear();
 
         var service = CreateSut();
 
@@ -132,7 +141,19 @@ public class AdminComplaintServiceTests : IDisposable
         var snapshots = await _dbContext.WorkflowSnapshots
             .Where(s => s.CaseId == caseId && s.WorkflowType == "admin-complaint")
             .ToListAsync();
-        snapshots.Should().ContainSingle();
+        snapshots.Should().Contain(s => s.Id == snapshot.Id);
+        var archived = snapshots.Where(s => s.Id != snapshot.Id);
+        if (hasExistingWork)
+        {
+            var saved = archived.Should().ContainSingle().Which;
+            using var json = System.Text.Json.JsonDocument.Parse(saved.OutputsJson);
+            json.RootElement.GetProperty("1").GetProperty("complaintType").GetString().Should().Be("مسودة العمل الحالية");
+            saved.CurrentStep.Should().Be(2);
+        }
+        else
+        {
+            archived.Should().BeEmpty();
+        }
     }
 
     [Fact]

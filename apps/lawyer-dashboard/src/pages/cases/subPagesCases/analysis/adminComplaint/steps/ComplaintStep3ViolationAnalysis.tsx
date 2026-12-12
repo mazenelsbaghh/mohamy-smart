@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { IoArrowBackOutline } from 'react-icons/io5';
 import { useAppDispatch, useAppSelector } from '../../../../../../hooks/reduxHooks';
 import thunkSubmitAiJob from '../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
+import { readAiJobSubmission } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import { hydrateStep } from '../../../../../../redux/adminComplaint/adminComplaintSlice';
 import {
   UnifiedStepShell,
@@ -27,12 +28,14 @@ const ComplaintStep3ViolationAnalysis = ({ nextStep, selectedFacts }: TComplaint
   const factsDraft = outputs[2];
   const violationAnalysis = outputs[3];
   const violations = violationAnalysis?.violations ?? [];
-  const job = aiJobsState.jobs['AdminComplaintViolation'];
+  const stepType = 'AdminComplaintViolation';
+  const job = aiJobsState.jobs[stepType];
+  const submission = readAiJobSubmission(aiJobsState, caseId, stepType);
 
   const isProcessingJob = job?.status === 'Queued' || job?.status === 'Processing';
   const isWaitingForHydration = job?.status === 'Completed' && !violationAnalysis;
-  const isLoading = isProcessingJob || isWaitingForHydration || (!job && !violationAnalysis);
-  const hasFailed = job?.status === 'Failed';
+  const isLoading = !submission?.errorMessage && (Boolean(submission) || isProcessingJob || isWaitingForHydration || (!job && !violationAnalysis));
+  const hasFailed = Boolean(submission?.errorMessage) || job?.status === 'Failed';
 
   useEffect(() => {
     if (job?.status === 'Completed' && job.resultJson && !violationAnalysis) {
@@ -44,19 +47,19 @@ const ComplaintStep3ViolationAnalysis = ({ nextStep, selectedFacts }: TComplaint
   }, [job?.status, job?.resultJson, violationAnalysis, dispatch]);
 
   useEffect(() => {
-    if (violationAnalysis || job || !caseId || !factsDraft) return;
+    if (violationAnalysis || job || submission || !caseId || !factsDraft) return;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintViolation',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
-  }, [violationAnalysis, job, caseId, factsDraft, dispatch, selectedFacts]);
+  }, [violationAnalysis, job, submission, caseId, factsDraft, dispatch, selectedFacts]);
 
   const handleRetry = () => {
     if (!caseId || !factsDraft) return;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintViolation',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
   };
@@ -65,7 +68,7 @@ const ComplaintStep3ViolationAnalysis = ({ nextStep, selectedFacts }: TComplaint
     <UnifiedStepShell
       isLoading={isLoading}
       hasFailed={hasFailed}
-      errorMessage={job?.errorMessage || 'تعذّر تحليل المخالفات. أعد المحاولة.'}
+      errorMessage={submission?.errorMessage || job?.errorMessage || 'تعذّر تحليل المخالفات. أعد المحاولة.'}
       onRetry={handleRetry}
       loadingTitle="جاري تحليل المخالفات..."
       loadingSubtitle="يقوم النظام بربط الوقائع بالأنظمة الإدارية وتحديد المخالفات بشكل مقنن لدعم الشكوى."

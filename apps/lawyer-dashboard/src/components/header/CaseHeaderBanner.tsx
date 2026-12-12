@@ -1,8 +1,14 @@
-import { useNavigate } from"react-router-dom";
+import { useContext, type MouseEvent } from 'react';
+import { OfficeHeader } from '../office/OfficeUI';
+import { WorkflowDraftExitContext } from '../analysisWorkflow/workflowDraftExit';
+import { getWorkflowCatalogItem } from '../../pages/cases/subPagesCases/analysis/workflowCatalog';
+import { caseFileDestination } from '../../pages/cases/caseFileNavigation';
+import { Link, useNavigate, useLocation } from"react-router-dom";
 import { CustomCard } from'@mohamy/shared-ui';
 
 export type TCaseHeaderBanner = {
  caseId: string;
+ caseNumber?: string;
  title: string;
  status: number | string;
  facts: string;
@@ -10,9 +16,33 @@ export type TCaseHeaderBanner = {
  versionLabel?: string | null;
 };
 
-const CaseHeaderBanner = ({ caseId, title, status, facts, hideDocsButton = false, versionLabel }: TCaseHeaderBanner) => {
+const CaseHeaderBanner = ({ caseId, caseNumber, title, status, facts, hideDocsButton = false, versionLabel }: TCaseHeaderBanner) => {
  const navigate = useNavigate();
+ const draftExit = useContext(WorkflowDraftExitContext);
 
+ const { pathname, state } = useLocation();
+ const route=pathname.split('/').filter(Boolean).at(-1) || '';
+ const workflow=getWorkflowCatalogItem(route);
+ if (workflow || route === 'document-selection') {
+  const caseLink = caseFileDestination(caseId, state);
+  const returnToCase = (event: MouseEvent<HTMLAnchorElement>) => {
+   if (!draftExit || event.defaultPrevented || event.button !== 0 ||
+       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+   event.preventDefault();
+   draftExit.request(() => navigate(caseLink.to, { state: caseLink.state }));
+  };
+  return <OfficeHeader
+   title={workflow?.screenTitle ?? 'ماذا تريد أن تجهّز؟'}
+   trail={workflow ? <>
+    <Link {...caseLink} onClick={returnToCase}>{caseNumber ? `ملف القضية ${caseNumber}` : 'ملف القضية'}</Link>
+    <span aria-hidden>{'　 /　'}</span>{title}
+   </> : <>
+    <Link {...caseLink}>{title}</Link>
+    {caseNumber && <><span className="office-reference-divider" aria-hidden>{'　 /　'}</span>{caseNumber}</>}
+   </>}
+   action={workflow && <span className="office-status office-workflow-badge">{versionLabel || 'مسودة'}</span>}
+  />;
+ }
  return (
  <CustomCard className="border app-border dark:app-border-strong shadow-sm">
  <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -47,7 +77,7 @@ const CaseHeaderBanner = ({ caseId, title, status, facts, hideDocsButton = false
  )}
  <span className={`shrink-0 flex items-center justify-center text-sm px-4 py-2 rounded-lg font-bold border ${status === 0 || status ==='Open'
  ?'bg-[var(--success-soft)] dark:bg-green-950/40 text-[var(--success-color)] dark:text-green-400 border-[var(--success-soft)] dark:border-green-800/50'
- :'bg-[var(--danger-soft)] dark:bg-red-950/40 text-[var(--danger-color)] dark:text-[var(--danger-color)] border-[var(--danger-soft)] dark:border-red-800/50'
+ :'bg-[var(--danger-soft)] dark:bg-red-950/40 text-[var(--danger-text)] border-[var(--danger-soft)] dark:border-red-800/50'
  }`}>
  {status === 0 || status ==='Open' ?'متداولة' :'منتهية'}
  </span>

@@ -26,20 +26,16 @@ type CreateWorkflowThunksOptions = {
  supportsVersions?: boolean;
 };
 
-function normalizeWorkflowResponse(data: WorkflowWithSteps | WorkflowWithSteps[]): WorkflowWithSteps {
+function normalizeWorkflowResponse(data: WorkflowWithSteps | WorkflowWithSteps[] | null): WorkflowWithSteps | null {
  if (!Array.isArray(data)) {
  return data;
- }
-
- if (data.length === 0) {
- throw new Error("Workflow not found");
  }
 
  return [...data].sort((a, b) => {
  const aTime = Date.parse(a.updatedAt ?? a.createdAt ??"");
  const bTime = Date.parse(b.updatedAt ?? b.createdAt ??"");
  return bTime - aTime;
- })[0];
+ })[0] ?? null;
 }
 
 function getWorkflowThunkErrorMessage(error: unknown): string {
@@ -52,6 +48,7 @@ function getWorkflowThunkErrorMessage(error: unknown): string {
 
 export interface IWorkflowThunks {
 	 startWorkflow: AsyncThunk<IWorkflowDto, { caseId: string }, { rejectValue: unknown }>;
+	 readCurrentWorkflow: (caseId: string, signal?: AbortSignal) => Promise<WorkflowWithSteps | null>;
 	 getWorkflow: AsyncThunk<WorkflowWithSteps, { caseId: string }, { rejectValue: unknown }>;
 	 getWorkflowVersions?: AsyncThunk<WorkflowWithSteps[], { caseId: string }, { rejectValue: unknown }>;
 	 getWorkflowById?: AsyncThunk<WorkflowWithSteps, { workflowId: number }, { rejectValue: unknown }>;
@@ -71,6 +68,11 @@ export function createWorkflowThunks(controllerName: string, options?: CreateWor
  ? `/${controllerName}/start`
  : `/${controllerName}`;
 
+ const readCurrentWorkflow = async (caseId: string, signal?: AbortSignal) => {
+   const response = await api.get(`/${controllerName}/case/${caseId}`, { signal });
+   return normalizeWorkflowResponse(response.data.data as WorkflowWithSteps | WorkflowWithSteps[] | null);
+ };
+
  const startWorkflow = createAsyncThunk(
  `${lowercaseName}/startWorkflow`,
  async ({ caseId }: { caseId: string }, { rejectWithValue }) => {
@@ -85,10 +87,11 @@ export function createWorkflowThunks(controllerName: string, options?: CreateWor
 
  const getWorkflow = createAsyncThunk(
  `${lowercaseName}/getWorkflow`,
- async ({ caseId }: { caseId: string }, { rejectWithValue }) => {
+ async ({ caseId }: { caseId: string }, { rejectWithValue, signal }) => {
  try {
- const res = await api.get(`/${controllerName}/case/${caseId}`);
- return normalizeWorkflowResponse(res.data.data as WorkflowWithSteps | WorkflowWithSteps[]);
+ const workflow = await readCurrentWorkflow(caseId, signal);
+ if (!workflow) return rejectWithValue("Workflow not found");
+ return workflow;
  } catch (error) {
  return rejectWithValue(getWorkflowThunkErrorMessage(error));
  }
@@ -98,9 +101,9 @@ export function createWorkflowThunks(controllerName: string, options?: CreateWor
  const getWorkflowVersions = supportsVersions
  ? createAsyncThunk(
  `${lowercaseName}/getWorkflowVersions`,
- async ({ caseId }: { caseId: string }, { rejectWithValue }) => {
+ async ({ caseId }: { caseId: string }, { rejectWithValue, signal }) => {
  try {
- const res = await api.get(`/${controllerName}/case/${caseId}`);
+ const res = await api.get(`/${controllerName}/case/${caseId}`, { signal });
  const data = res.data.data as WorkflowWithSteps | WorkflowWithSteps[];
  const workflows = Array.isArray(data) ? data : [data];
 
@@ -236,6 +239,7 @@ export function createWorkflowThunks(controllerName: string, options?: CreateWor
 
    return {
    startWorkflow,
+   readCurrentWorkflow,
    getWorkflow,
    getWorkflowVersions,
    getWorkflowById,

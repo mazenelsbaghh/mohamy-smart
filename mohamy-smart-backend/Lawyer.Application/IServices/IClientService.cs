@@ -15,7 +15,7 @@ namespace Lawyer.Application.IServices
 			int pageNumber,
 			int pageSize,
 			Guid? lawyerId,
-			CancellationToken cancellationToken);
+			CancellationToken cancellationToken, string? searchQuery = null);
 		Task<Result<ClientDto>> UpdateClientAsync(Guid id, UpdateClientDto dto, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken);
 		Task<Result<bool>> DeleteClientAsync(Guid id, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken);
 		Task<Result<ClientFileDto>> AddFileAsync(Guid clientId, Microsoft.AspNetCore.Http.IFormFile file, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken);

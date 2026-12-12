@@ -13,6 +13,7 @@ import {
  AnalysisStageSidebarCard,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
 import { buildAnalysisInput } from'../../../../../../components/analysisWorkflow/analysisFacts';
+import { readRulingAppealResult } from '../rulingResults';
 
 type TRulingStep4Props = {
  selectedFacts: string[];
@@ -35,7 +36,7 @@ const RulingStep4AppealViability = ({ selectedFacts }: TRulingStep4Props) => {
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 4, result: parsed })),
  });
 
- const isViable = appealViability?.isAppealViable;
+ const { viability, assessment, strength, grounds, conclusion } = readRulingAppealResult(appealViability);
 
  return (
  <UnifiedStepShell
@@ -47,35 +48,36 @@ const RulingStep4AppealViability = ({ selectedFacts }: TRulingStep4Props) => {
  title={appealViability ? "خلاصة وجدوى الطعن" : undefined}
  sidebar={appealViability ? (
  <AnalysisStageSidebarCard
- label="نسبة قوة الطعن المقدرة"
- value={`${appealViability.appealStrength}${typeof appealViability.appealStrength ==='number' ?'%' :''}`}
- tone={isViable ?'success' :'danger'}
- valueClassName="text-5xl"
- description="تم الانتهاء من تحليل الحكم بالكامل. يمكنك مراجعة الأسباب الموصى بها وتقييم قوة الاستئناف أو النقض."
+ label="قوة الطعن الواردة في النتيجة"
+ value={strength || 'لم ترد في النتيجة'}
+ valueClassName={strength ? 'text-5xl' : 'text-xl'}
  />
  ) : undefined}
  >
   {appealViability && (
   <>
-  <AnalysisStageBanner
-  label="تقييم النظام لجدوى الطعن"
-  tone={isViable ?'success' :'danger'}
-  icon={isViable ? <IoCheckmarkCircleOutline /> : <IoCloseCircleOutline />}
-  >
-  <strong className="text-xl font-extrabold">
-  {isViable ?'ينصح بالطعن - توجد أسباب قوية' :'لا ينصح بالطعن - الأسباب ضعيفة'}
-  </strong>
-  </AnalysisStageBanner>
+  {viability === undefined ? (
+    <AnalysisStageSectionCard label="تقييم جدوى الطعن">
+      <p>{assessment}</p>
+    </AnalysisStageSectionCard>
+  ) : (
+    <AnalysisStageBanner label="تقييم جدوى الطعن" tone={viability ? 'success' : 'danger'}
+      icon={viability ? <IoCheckmarkCircleOutline /> : <IoCloseCircleOutline />}>
+      <strong className="text-xl font-extrabold">
+        {assessment}
+      </strong>
+    </AnalysisStageBanner>
+  )}
 
   <AnalysisStageSectionCard label="الخلاصة التحليلية">
   <p className="text-sm leading-[2.2] app-text-muted">
-  {appealViability.conclusion}
+  {conclusion || 'لم ترد خلاصة مكتوبة في نتيجة التحليل.'}
   </p>
   </AnalysisStageSectionCard>
 
-  {appealViability.recommendedGrounds?.length > 0 && (
-  <AnalysisStageSectionCard label="الأسباب الموصى بالاستناد إليها في الطعن">
-  <AnalysisStageNumberedList items={appealViability.recommendedGrounds} />
+  {grounds.length > 0 && (
+  <AnalysisStageSectionCard label="الأسباب المقترحة في النتيجة">
+  <AnalysisStageNumberedList items={grounds} />
   </AnalysisStageSectionCard>
   )}
   </>

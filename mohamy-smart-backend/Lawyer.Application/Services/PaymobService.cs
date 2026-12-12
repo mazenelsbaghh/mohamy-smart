@@ -418,7 +418,7 @@ namespace Lawyer.Application.Services
 				var lawyerSub = await _unitOfWork.Repository<LawyerSubscription>()
 					.AsQueryable()
 					.Include(ls => ls.Subscription)
-					.FirstOrDefaultAsync(x => x.LawyerId == payment.LawyerId && x.IsActive, ct);
+					.FirstOrDefaultAsync(x => x.LawyerId == payment.LawyerId && x.SubscriptionId == payment.SubscriptionId && x.IsActive && x.EndDate > DateTime.UtcNow, ct);
 				isSubscriptionActive = lawyerSub != null;
 				activePlanName = lawyerSub?.Subscription?.Name ?? string.Empty;
 			}
@@ -451,7 +451,7 @@ namespace Lawyer.Application.Services
 				var lawyerSub = await _unitOfWork.Repository<LawyerSubscription>()
 					.AsQueryable()
 					.Include(ls => ls.Subscription)
-					.FirstOrDefaultAsync(x => x.LawyerId == payment.LawyerId && x.IsActive, ct);
+					.FirstOrDefaultAsync(x => x.LawyerId == payment.LawyerId && x.SubscriptionId == payment.SubscriptionId && x.IsActive && x.EndDate > DateTime.UtcNow, ct);
 				isSubscriptionActive = lawyerSub != null;
 				activePlanName = lawyerSub?.Subscription?.Name ?? string.Empty;
 			}

@@ -3,7 +3,6 @@ import type { TClient, TLoading } from"../../types/types";
 import thunkGetAllClients from"./thunk/thunkGetAllClients";
 import { isString } from"@mohamy/shared-utils";
 import thunkGetClientDetails from"./thunk/thunkGetClientDetails";
-import thunkAddNewClient from"./thunk/thunkAddNewClient";
 import thunkUpdateClient from"./thunk/thunkUpdateClient";
 import thunkGetClientPOAs from"./thunk/thunkGetClientPOAs";
 import thunkCancelPOA from"./thunk/thunkCancelPOA";
@@ -13,7 +12,8 @@ type TClientCaseSummary = {
  title: string;
  number: string;
  court: string;
- status:'Active' |'Closed';
+ caseTypeName?: string | null;
+ status:0 | 1 | 'Open' | 'Active' | 'Closed';
  creationDate: string;
 };
 
@@ -66,6 +66,10 @@ type TInitialState = {
  updateLoading: TLoading;
  poaLoading: TLoading;
  error: string | null;
+ detailStatus?: TLoading;
+ detailRequest?: string;
+ poaRequest?: string;
+ listRequestId?: string;
  lastFetchedAt: number | null;
 }
 
@@ -134,11 +138,13 @@ const clientsSlice = createSlice({
  reducers: {},
  extraReducers(builder) {
  builder
- .addCase(thunkGetAllClients.pending, (state) => {
+ .addCase(thunkGetAllClients.pending, (state, action) => {
+ state.listRequestId = action.meta.requestId;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetAllClients.fulfilled, (state, action) => {
+ if (state.listRequestId && state.listRequestId !== action.meta.requestId) return;
  const result = normalizePaginatedClients(action.payload);
  state.loading ='succeeded';
  state.clients = result.clients;
@@ -148,36 +154,27 @@ const clientsSlice = createSlice({
  state.lastFetchedAt = Date.now();
  })
  .addCase(thunkGetAllClients.rejected, (state, action) => {
+ if (action.meta.aborted || state.listRequestId !== action.meta.requestId) return;
  state.loading ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;
  }
  })
  // Get Client Details
- .addCase(thunkGetClientDetails.pending, (state) => {
- state.loading ='pending';
+ .addCase(thunkGetClientDetails.pending, (state, action) => {
+ state.clientDetails = null;
+ state.detailRequest = action.meta.requestId;
+ state.detailStatus ='pending';
  state.error = null;
  })
  .addCase(thunkGetClientDetails.fulfilled, (state, action) => {
- state.loading ='succeeded';
+ if (state.detailRequest !== action.meta.requestId) return;
+ state.detailStatus ='succeeded';
  state.clientDetails = normalizeClientDetails(action.payload);
  })
  .addCase(thunkGetClientDetails.rejected, (state, action) => {
- state.loading ='failed';
- if (isString(action.payload)) {
- state.error = action.payload;
- }
- })
- // Add New Client
- .addCase(thunkAddNewClient.pending, (state) => {
- state.loading ='pending';
- state.error = null;
- })
- .addCase(thunkAddNewClient.fulfilled, (state) => {
- state.loading ='succeeded';
- })
- .addCase(thunkAddNewClient.rejected, (state, action) => {
- state.loading ='failed';
+ if (state.detailRequest !== action.meta.requestId) return;
+ state.detailStatus ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -203,15 +200,19 @@ const clientsSlice = createSlice({
  }
  })
  // Get Client POAs
- .addCase(thunkGetClientPOAs.pending, (state) => {
+ .addCase(thunkGetClientPOAs.pending, (state, action) => {
+ state.clientPOAs = [];
+ state.poaRequest = action.meta.requestId;
  state.poaLoading ='pending';
  state.error = null;
  })
  .addCase(thunkGetClientPOAs.fulfilled, (state, action) => {
+ if (state.poaRequest !== action.meta.requestId) return;
  state.poaLoading ='succeeded';
  state.clientPOAs = normalizeClientPOAs(action.payload);
  })
  .addCase(thunkGetClientPOAs.rejected, (state, action) => {
+ if (state.poaRequest !== action.meta.requestId) return;
  state.poaLoading ='failed';
  if (isString(action.payload)) {
  state.error = action.payload;

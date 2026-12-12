@@ -32,6 +32,7 @@ namespace Lawyer.Application.Dtos.Client
 		public string Title { get; set; } = string.Empty;
 		public string Number { get; set; } = string.Empty;
 		public string Court { get; set; } = string.Empty;
+		public string? CaseTypeName { get; set; }
 		public Lawyer.Core.Enum.CaseStatus Status { get; set; }
 		public DateTime CreationDate { get; set; }
 	}
@@ -48,10 +49,13 @@ namespace Lawyer.Application.Dtos.Client
 		public string? Governorate { get; set; }
 		public Guid LawyerId { get; set; }
 		public Guid? CaseId { get; set; }
+		public ClientCaseLinkDto? LinkedCase { get; set; }
 		public DateTime CreationDate { get; set; }
 		public System.Collections.Generic.List<ClientCaseSummaryDto> Cases { get; set; } = new();
 		public System.Collections.Generic.List<ClientFileDto> Files { get; set; } = new();
 	}
+
+	public record ClientCaseLinkDto(Guid Id, string Number, string Title);
 
 	public class ClientFileDto
 	{

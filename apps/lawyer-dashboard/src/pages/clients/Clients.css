@@ -1,189 +1,98 @@
-section.clients .warning-image {
-    width: 100%;
-    height: 50vh;
-    display: flex;
-    justify-content: center;
-    align-items: center;
+.clients-list {
+    font-size: 19px;
+    line-height: 1.55;
+    --client-trail: #686b60;
+    --client-search-line: #d8dad2;
+    --client-search-ink: #686d63;
+    --client-header: #f6f7f3;
+    --client-heading: #5b6158;
+    --client-table-divider: #e5e5dc;
+    --client-row-divider: #e8e9e3;
+    --client-table-ink: #242a28;
 }
-
-section.clients .warning-image img {
-    width: 350px;
+.dark .clients-list {
+    --client-trail: var(--office-muted);
+    --client-search-line: var(--office-line);
+    --client-search-ink: var(--office-muted);
+    --client-header: var(--office-soft);
+    --client-heading: var(--office-muted);
+    --client-table-divider: var(--office-line);
+    --client-row-divider: var(--office-line);
+    --client-table-ink: var(--office-text);
 }
-
-/* ── Client Name ───────────────────────── */
-section.clients .client-card-name {
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--title-color);
-    margin-bottom: 4px;
-    line-height: 1.4;
+.clients-list .office-heading p { color: var(--client-trail); }
+.clients-list .client-add { flex-direction: row-reverse; }
+.clients-list .client-add svg { width: 17px; height: 17px; }
+.clients-list .office-split { align-items: stretch; }
+.clients-list .office-panel > .office-search {
+    min-height: 54px;
+    padding: 12px 16px;
+    border-color: var(--client-search-line);
+    background: var(--office-surface);
+    color: var(--client-search-ink);
+    font-size: 17px;
 }
-
-/* ── Status Rows ───────────────────────── */
-section.clients .client-data-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    border-top: 1px solid var(--opacity-color);
-    margin-bottom: 16px;
-}
-
-section.clients .client-data-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--opacity-color);
-    gap: 8px;
-}
-
-section.clients .client-data-label {
-    font-size: 0.85rem;
-    color: var(--text-color);
-    font-weight: 400;
-    flex-shrink: 0;
-}
-
-/* ── Badges ────────────────────────────── */
-section.clients .client-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.75rem;
-    font-weight: 600;
-}
-
-section.clients .client-badge.active {
-    background-color: var(--opacity-color);
-    color: var(--main-color);
-}
-
-section.clients .client-badge.active::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background-color: var(--main-color);
-    display: inline-block;
-    flex-shrink: 0;
-}
-
-section.clients .client-badge.unlinked {
-    background-color: rgba(27, 27, 27, 0.06);
-    color: var(--text-color);
-}
-
-/* ── Pulsing / inactive dots ───────────── */
-section.clients .pulse-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background-color: var(--success-color);
-    animation: pulse 2s infinite;
-    flex-shrink: 0;
-}
-
-section.clients .inactive-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background-color: var(--opacity-color);
-    flex-shrink: 0;
-}
-
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-}
-
-/* ── Footer ────────────────────────────── */
-section.clients .client-card-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 4px;
-}
-
-section.clients .client-details-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 16px;
-    background-color: var(--main-color);
-    color: var(--white-color) !important;
-    border-radius: var(--lg-radius);
-    font-size: 0.82rem;
-    font-weight: 600;
-    transition: var(--transition);
-    text-decoration: none !important;
-}
-
-section.clients .client-details-btn:hover {
-    background-color: #c47a06;
-    transform: translateY(-1px);
-}
-
-section.clients .client-date {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.78rem;
-    color: var(--text-color);
-    white-space: nowrap;
-    padding: 6px 12px;
+.clients-list .office-search input::placeholder { color: var(--client-search-ink); opacity: 1; }
+.client-save-notice {
+    margin-block-start: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--office-line);
     border-radius: 10px;
-    background-color: var(--opacity-color);
-    border: 1px solid var(--accent-soft);
+    background: var(--office-soft);
+}
+.client-save-notice p { min-width: 0; overflow-wrap: anywhere; }
+.client-directory-table { margin-block: 18px; }
+.client-list-table { line-height: normal; min-width: 470px; table-layout: fixed; }
+.client-list-table th:nth-child(1) { width: 22.6974%; }
+.client-list-table th:nth-child(2) { width: 26.6023%; }
+.client-list-table th:nth-child(3) { width: 24.8649%; }
+.client-list-table th {
+    font-size: 16px;
+    background: var(--client-header);
+    color: var(--client-heading);
+}
+.client-list-table :is(th,td) { padding: 12px 8px; }
+.clients-list .client-list-table td { border-color: var(--client-row-divider); color: var(--client-table-ink); overflow-wrap: anywhere; }
+.client-list-table th { border-color: var(--client-table-divider); }
+.client-list-table tbody tr:last-child td { border-bottom: 0; }
+.client-list-table .office-link { display: block; color: inherit; text-align: start; }
+.client-list-table .client-row-preview { min-height: 44px; margin-inline-end: 12px; cursor: pointer; color: var(--office-muted); }
+.client-list-table .client-row-preview[aria-pressed=true] { font-weight: 700; text-decoration: underline; }
+@media(min-width: 851px) { .client-list-table tr[data-preview=true] { background: var(--office-soft); } }
+@media(max-width: 850px) { .client-list-table .client-row-preview { display: none; } }
+.client-list-table .office-link[aria-pressed=true]:focus-visible { text-decoration: underline; }
+.client-record-link:hover { text-decoration: underline; }
+@media (max-width: 620px) {
+    .client-list-table .client-row-preview { display: none; }
+    .client-list-table .client-row-name {
+        display: flex;
+        min-block-size: 44px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+}
+@media (pointer: coarse) {
+    .clients-list .client-record-link {
+        display: inline-flex;
+        align-items: center;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
 }
 
-/* ── Card Hover ────────────────────────── */
-section.clients .card .custom-card {
-    transition: var(--transition);
+.clients-list .office-split { align-items:start; }
+.clients-list .office-directory:only-child { grid-column:1 / -1; }
+.client-list-table .client-row-preview svg { display:inline-block; margin-inline-end:5px; vertical-align:middle; }
+.client-list-table .client-row-preview[aria-pressed=true] { text-decoration:none; color:var(--office-text); }
+@container office-records (min-width:740px) {
+   .client-list-table th:nth-child(2) { width:23%; }
+   .client-list-table th:nth-child(3) { width:23%; }
 }
 
-section.clients .card .custom-card:hover {
-    border-color: var(--opacity-color);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
-    transform: translateY(-2px);
+@container office-records (max-width:390px) {
+  .office-record-table .client-phone svg { display:none; }
+  .office-record-table .client-phone { font-size:15px; letter-spacing:-.35px; }
 }
-
-/* ── Avatar ────────────────────────────── */
-section.clients .client-avatar {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    color: white;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 1.1rem;
-    flex-shrink: 0;
-}
-
-section.clients .client-avatar.small {
-    width: 36px;
-    height: 36px;
-    font-size: 0.9rem;
-}
-
-/* ── Inline section header (used inside flex rows alongside buttons) ── */
-.client-details .section-inline-title {
-    font-size: 1.4rem;
-    font-weight: 600;
-    color: var(--title-color);
-    flex-shrink: 0;
-}
-
-/* ── Profile Details ───────────────────── */
-.client-details .bg-white {
-    transition: var(--transition);
-}
-
-.client-details a.text-primary,
-.client-details a:hover {
-    color: var(--main-color);
+@container office-records (max-width:285px) {
+  .office-record-table td:has(.client-phone) { grid-column:1/-1; }
 }

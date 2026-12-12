@@ -1,0 +1,29 @@
+.office-code-field [data-slot=base] { width: min(100%, 350px); margin-inline: auto; }
+.office-code-field [data-slot=segment-wrapper] {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(6px, 1.2vw, 10px);
+  padding-block: 0;
+}
+.office-code-field .office-code-segment {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 52px;
+  border: 1px solid var(--account-input-line, var(--office-control-line));
+  border-radius: 9px;
+  background: var(--office-control-surface, white);
+  color: var(--office-text, #202c27);
+  font: 700 22px/1 Tajawal, Arial, sans-serif;
+  box-shadow: none;
+}
+.office-code-field .office-code-segment[data-active=true] { outline: 2px solid var(--account-focus, #647d60); outline-offset: 2px; scale: 1; }
+.office-code-field [data-slot=base][data-invalid=true] .office-code-segment { border-color: #aa342a; }
+.office-code-field [data-slot=base][data-invalid=true] .office-code-segment[data-active=true] { outline-color: #aa342a; }
+.office-code-help { margin: 13px 0 20px; text-align: center; font-size: 16px; }
+.office-code-help b, .office-code-help small { display: block; }
+.office-code-help small { color: var(--office-muted, #4e5a50); font-size: 15px; }
+.office-code-field .error { margin-top: 8px; text-align: center; color: #a52623; font-size: 14px; }
+.office-form-dialog .office-code-field .error { color: var(--danger-text); }

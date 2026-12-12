@@ -26,6 +26,7 @@ export const execRequestSlice = createWorkflowSlice<TExecRequestOutputs>({
  3: (state, result) => { state.outputs[3] = result as TExecFinalAssembly; },
  },
  maxSteps: 3,
+ syncSavedDraftSteps: [2, 3],
 });
 
 export const { hydrateStep, resetWorkflow: resetExecRequest, restoreSnapshot: restoreExecRequestSnapshot } = execRequestSlice.actions;

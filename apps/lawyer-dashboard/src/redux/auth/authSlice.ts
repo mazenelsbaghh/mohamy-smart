@@ -1,4 +1,4 @@
-import { createSlice } from"@reduxjs/toolkit";
+import { createSlice, type PayloadAction } from"@reduxjs/toolkit";
 import type { TLoading, TUser } from"../../types/types";
 import thunkAuthRegister from"./thunk/thunkAuthRegister";
 import { isString } from"@mohamy/shared-utils";
@@ -25,7 +25,6 @@ type TInitialState = {
  loading: TLoading;
  error: string | null;
  pendingVerificationPhone: string;
- pendingVerificationMessage: string | null;
  recoveryStep:"request" |"verify" |"reset";
  recoveryPhone: string;
  recoveryMessage: string | null;
@@ -49,7 +48,6 @@ const initialState: TInitialState = {
  loading:"idle",
  error: null,
  pendingVerificationPhone:"",
- pendingVerificationMessage: null,
  recoveryStep:"request",
  recoveryPhone:"",
  recoveryMessage: null,
@@ -68,15 +66,17 @@ const authSlice = createSlice({
  state.error = null;
  localStorage.removeItem("user");
  },
- setRecoveryPhone: (state, action) => {
- state.recoveryPhone = action.payload;
- },
  setPendingVerificationPhone: (state, action) => {
  state.pendingVerificationPhone = action.payload;
  },
  clearPendingVerification: (state) => {
  state.pendingVerificationPhone ="";
- state.pendingVerificationMessage = null;
+ },
+ resumePasswordRecovery: (state, action: PayloadAction<{ phoneNumber: string; message: string }>) => {
+ state.recoveryStep ="verify";
+ state.recoveryPhone = action.payload.phoneNumber;
+ state.recoveryMessage = action.payload.message;
+ state.error = null;
  },
  resetRecoveryState: (state) => {
  state.recoveryStep ="request";
@@ -123,7 +123,6 @@ const authSlice = createSlice({
  .addCase(thunkAuthRegister.fulfilled, (state, action) => {
  state.loading ="succeeded";
  state.pendingVerificationPhone = action.payload.phoneNumber;
- state.pendingVerificationMessage = action.payload.message;
  })
  .addCase(thunkAuthRegister.rejected, (state, action) => {
  state.loading ="failed";
@@ -165,10 +164,10 @@ const authSlice = createSlice({
  })
  .addCase(thunkRequestPhoneVerification.fulfilled, (state, action) => {
  state.loading ="succeeded";
- state.pendingVerificationMessage = action.payload;
+ state.pendingVerificationPhone = action.meta.arg.phoneNumber;
  })
  .addCase(thunkRequestPhoneVerification.rejected, (state, action) => {
- state.loading ="failed";
+ state.loading = action.meta?.aborted ? "idle" : "failed";
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -177,12 +176,11 @@ const authSlice = createSlice({
  state.loading ="pending";
  state.error = null;
  })
- .addCase(thunkVerifyPhoneNumber.fulfilled, (state, action) => {
+ .addCase(thunkVerifyPhoneNumber.fulfilled, (state) => {
  state.loading ="succeeded";
- state.pendingVerificationMessage = action.payload;
  })
  .addCase(thunkVerifyPhoneNumber.rejected, (state, action) => {
- state.loading ="failed";
+ state.loading = action.meta?.aborted ? "idle" : "failed";
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -194,10 +192,11 @@ const authSlice = createSlice({
  .addCase(thunkForgotPassword.fulfilled, (state, action) => {
  state.loading ="succeeded";
  state.recoveryStep ="verify";
+ state.recoveryPhone = action.meta.arg.phoneNumber;
  state.recoveryMessage = action.payload;
  })
  .addCase(thunkForgotPassword.rejected, (state, action) => {
- state.loading ="failed";
+ state.loading = action.meta?.aborted ? "idle" : "failed";
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -212,7 +211,7 @@ const authSlice = createSlice({
  state.recoveryMessage = action.payload;
  })
  .addCase(thunkVerifyOtp.rejected, (state, action) => {
- state.loading ="failed";
+ state.loading = action.meta?.aborted ? "idle" : "failed";
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -228,7 +227,7 @@ const authSlice = createSlice({
  state.recoveryMessage = action.payload;
  })
  .addCase(thunkResetPassword.rejected, (state, action) => {
- state.loading ="failed";
+ state.loading = action.meta?.aborted ? "idle" : "failed";
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -249,9 +248,9 @@ const authSlice = createSlice({
 
 export const {
  logOut,
- setRecoveryPhone,
  setPendingVerificationPhone,
  clearPendingVerification,
+ resumePasswordRecovery,
  resetRecoveryState,
 } = authSlice.actions;
 

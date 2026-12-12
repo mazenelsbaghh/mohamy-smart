@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { IoArrowBackOutline } from 'react-icons/io5';
 import { useAppDispatch, useAppSelector } from '../../../../../../hooks/reduxHooks';
 import thunkSubmitAiJob from '../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
+import { readAiJobSubmission } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import { hydrateStep } from '../../../../../../redux/adminComplaint/adminComplaintSlice';
 import {
   UnifiedStepShell,
@@ -28,12 +29,14 @@ const ComplaintStep4RequestsDraft = ({ nextStep, selectedFacts }: TComplaintStep
   const violationAnalysis = outputs[3];
   const requestsDraft = outputs[4];
   const requests = requestsDraft?.requests ?? [];
-  const job = aiJobsState.jobs['AdminComplaintRequests'];
+  const stepType = 'AdminComplaintRequests';
+  const job = aiJobsState.jobs[stepType];
+  const submission = readAiJobSubmission(aiJobsState, caseId, stepType);
 
   const isProcessingJob = job?.status === 'Queued' || job?.status === 'Processing';
   const isWaitingForHydration = job?.status === 'Completed' && !requestsDraft;
-  const isLoading = isProcessingJob || isWaitingForHydration || (!job && !requestsDraft);
-  const hasFailed = job?.status === 'Failed';
+  const isLoading = !submission?.errorMessage && (Boolean(submission) || isProcessingJob || isWaitingForHydration || (!job && !requestsDraft));
+  const hasFailed = Boolean(submission?.errorMessage) || job?.status === 'Failed';
 
   useEffect(() => {
     if (job?.status === 'Completed' && job.resultJson && !requestsDraft) {
@@ -45,19 +48,19 @@ const ComplaintStep4RequestsDraft = ({ nextStep, selectedFacts }: TComplaintStep
   }, [job?.status, job?.resultJson, requestsDraft, dispatch]);
 
   useEffect(() => {
-    if (requestsDraft || job || !caseId || !violationAnalysis) return;
+    if (requestsDraft || job || submission || !caseId || !violationAnalysis) return;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintRequests',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
-  }, [requestsDraft, job, caseId, violationAnalysis, dispatch, selectedFacts]);
+  }, [requestsDraft, job, submission, caseId, violationAnalysis, dispatch, selectedFacts]);
 
   const handleRetry = () => {
     if (!caseId || !violationAnalysis) return;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintRequests',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
   };
@@ -66,7 +69,7 @@ const ComplaintStep4RequestsDraft = ({ nextStep, selectedFacts }: TComplaintStep
     <UnifiedStepShell
       isLoading={isLoading}
       hasFailed={hasFailed}
-      errorMessage={job?.errorMessage || 'تعذّر صياغة الطلبات. أعد المحاولة.'}
+      errorMessage={submission?.errorMessage || job?.errorMessage || 'تعذّر صياغة الطلبات. أعد المحاولة.'}
       onRetry={handleRetry}
       loadingTitle="جاري صياغة طلبات الشكوى..."
       loadingSubtitle="بناءً على المخالفات المحددة، يقوم النظام بصياغة طلبات دقيقة ومقنعة للجهة المعنية."

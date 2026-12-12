@@ -7,17 +7,17 @@ export type ProcessServerPaperType = 1 | 2 | 3 | 4 | 99;
 export type ProcessServerPaperStatus = 1 | 2 | 3 | 4;
 
 export const PSP_TYPE_LABELS: Record<ProcessServerPaperType, string> = {
- 1:'إنذار',
- 2:'إعلان',
- 3:'تكليف بالحضور',
- 4:'تنفيذ',
+ 1:'إعلان',
+ 2:'إنذار',
+ 3:'تنفيذ',
+ 4:'تكليف بالحضور',
  99:'أخرى',
 };
 
 export const PSP_STATUS_LABELS: Record<ProcessServerPaperStatus, string> = {
- 1:'قيد التنفيذ',
- 2:'تم الإعلان',
- 3:'فشل الإعلان',
+ 1:'قيد التجهيز',
+ 2:'قيد التنفيذ',
+ 3:'تم الإعلان',
  4:'معاد',
 };
 
@@ -66,11 +66,31 @@ export type TCreatePSPPayload = {
   servedDate?: string | null;
 };
 
+type PaperResponse<T> = T | { data: T };
+const paperTypes = { Announcement: 1, Warning: 2, Execution: 3, Summons: 4, Other: 99 } as const;
+const paperStatuses = { Pending: 1, InProgress: 2, Served: 3, Failed: 4 } as const;
+type PaperWire = Omit<TProcessServerPaper, 'paperType' | 'status'> & {
+ paperType: ProcessServerPaperType | keyof typeof paperTypes;
+ status: ProcessServerPaperStatus | keyof typeof paperStatuses;
+};
+
+function paperData<T>(payload: PaperResponse<T>): T {
+ return payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload;
+}
+
+function normalizePaper(paper: PaperWire): TProcessServerPaper {
+ return {
+  ...paper,
+  paperType: typeof paper.paperType === 'number' ? paper.paperType : paperTypes[paper.paperType],
+  status: typeof paper.status === 'number' ? paper.status : paperStatuses[paper.status],
+ };
+}
+
 export const thunkGetPapers = createAsyncThunk('processServerPapers/getAll',
  async (filters: TPSPFilters | undefined, thunkAPI) => {
  try {
- const response = await api.get('/ProcessServerPaper', { params: filters });
- return response.data as TProcessServerPaper[];
+ const response = await api.get<PaperResponse<PaperWire[]>>('/ProcessServerPaper', { params: filters, signal: thunkAPI.signal });
+ return paperData(response.data).map(normalizePaper);
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));
  }
@@ -80,8 +100,8 @@ export const thunkGetPapers = createAsyncThunk('processServerPapers/getAll',
 export const thunkCreatePaper = createAsyncThunk('processServerPapers/create',
  async (payload: TCreatePSPPayload, thunkAPI) => {
  try {
- const response = await api.post('/ProcessServerPaper', payload);
- return response.data as TProcessServerPaper;
+ const response = await api.post<PaperResponse<PaperWire>>('/ProcessServerPaper', payload);
+ return normalizePaper(paperData(response.data));
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));
  }
@@ -91,8 +111,8 @@ export const thunkCreatePaper = createAsyncThunk('processServerPapers/create',
 export const thunkUpdatePaper = createAsyncThunk('processServerPapers/update',
  async ({ id, payload }: { id: string; payload: TCreatePSPPayload }, thunkAPI) => {
  try {
- const response = await api.put(`/ProcessServerPaper/${id}`, payload);
- return response.data as TProcessServerPaper;
+ const response = await api.put<PaperResponse<PaperWire>>(`/ProcessServerPaper/${id}`, payload);
+ return normalizePaper(paperData(response.data));
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));
  }
@@ -115,21 +135,10 @@ export const thunkUploadPaperAttachment = createAsyncThunk('processServerPapers/
  try {
  const formData = new FormData();
  formData.append('file', file);
- const response = await api.post(`/ProcessServerPaper/${id}/attachment`, formData, {
+ const response = await api.post<PaperResponse<PaperWire>>(`/ProcessServerPaper/${id}/attachment`, formData, {
  headers: {'Content-Type':'multipart/form-data' },
  });
- return response.data as TProcessServerPaper;
- } catch (error) {
- return thunkAPI.rejectWithValue(axiosErrorHandler(error));
- }
- }
-);
-
-export const thunkMarkPaperServed = createAsyncThunk('processServerPapers/markServed',
- async ({ id, servedDate }: { id: string; servedDate?: string }, thunkAPI) => {
- try {
- const response = await api.post(`/ProcessServerPaper/${id}/mark-served`, { servedDate });
- return response.data as TProcessServerPaper;
+ return normalizePaper(paperData(response.data));
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));
  }
@@ -141,6 +150,7 @@ type TState = {
  loading: TLoading;
  mutationLoading: TLoading;
  error: string | null;
+ listRequestId?: string;
 };
 
 const initialState: TState = {
@@ -165,15 +175,18 @@ const processServerPapersSlice = createSlice({
  };
 
  builder
- .addCase(thunkGetPapers.pending, (state) => {
+ .addCase(thunkGetPapers.pending, (state, action) => {
  state.loading ='pending';
  state.error = null;
+ state.listRequestId = action.meta.requestId;
  })
  .addCase(thunkGetPapers.fulfilled, (state, action) => {
+ if (state.listRequestId !== action.meta.requestId) return;
  state.loading ='succeeded';
  state.items = action.payload;
  })
  .addCase(thunkGetPapers.rejected, (state, action) => {
+ if (state.listRequestId !== action.meta.requestId || action.meta.aborted) return;
  state.loading ='failed';
  state.error = action.payload as string;
  })
@@ -207,17 +220,6 @@ const processServerPapersSlice = createSlice({
  replaceItem(state, action.payload);
  })
  .addCase(thunkUploadPaperAttachment.rejected, (state, action) => {
- state.mutationLoading ='failed';
- state.error = action.payload as string;
- })
- .addCase(thunkMarkPaperServed.pending, (state) => {
- state.mutationLoading ='pending';
- })
- .addCase(thunkMarkPaperServed.fulfilled, (state, action) => {
- state.mutationLoading ='succeeded';
- replaceItem(state, action.payload);
- })
- .addCase(thunkMarkPaperServed.rejected, (state, action) => {
  state.mutationLoading ='failed';
  state.error = action.payload as string;
  })

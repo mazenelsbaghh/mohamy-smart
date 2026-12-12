@@ -1,0 +1,111 @@
+.office-snapshot-history {
+  display: grid;
+  gap: 18px;
+}
+
+.office-history-group .office-panel-head {
+  align-items: baseline;
+}
+
+.office-history-group .office-panel-head > span,
+.office-history-row p,
+.office-history-notice p,
+.office-snapshot-history > [role=status] {
+  color: var(--office-muted);
+}
+
+.office-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--office-line);
+}
+
+.office-history-row[data-current=true] {
+  margin-bottom: 12px;
+  padding-inline: 16px;
+  border: 1px solid var(--office-sage-line);
+  border-radius: 12px;
+  background: var(--office-soft);
+}
+
+.office-history-row h3 {
+  font-size: 19px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.office-history-row p {
+  margin-top: 3px;
+  font-size: 16px;
+}
+
+.office-history-actions,
+.office-history-name,
+.office-history-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-history-actions [data-snapshot-open] { scroll-margin-block: 16px; }
+
+.office-history-rename {
+  align-items: end;
+  margin-bottom: 6px;
+}
+
+.office-history-row > div:first-child,
+.office-history-name > div,
+.office-history-rename .office-field {
+  min-inline-size: 0;
+}
+
+.office-history-rename .office-field {
+  margin: 0;
+  flex: 1 1 15rem;
+}
+
+.office-history-rename [role=alert] {
+  flex-basis: 100%;
+  color: var(--danger-text);
+}
+
+.office-history-icon {
+  display: grid;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid var(--office-line);
+  border-radius: 10px;
+  background: var(--office-surface);
+  color: var(--office-text);
+  cursor: pointer;
+}
+
+.office-history-icon:disabled {
+  opacity: .68;
+  cursor: wait;
+}
+
+.office-history-delete {
+  color: var(--danger-text);
+}
+
+.office-history-notice :is(h2, p) + * {
+  margin-top: 8px;
+}
+
+@media (max-width: 680px) {
+  .office-history-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .office-history-row > div {
+    width: 100%;
+  }
+}

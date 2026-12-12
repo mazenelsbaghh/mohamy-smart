@@ -7,6 +7,7 @@ import thunkGetAllCases from"./thunk/thunkGetAllCases";
 import thunkGetSingleCase from"./thunk/thunkGetSingleCase";
 import thunkSetCaseArchived from"./thunk/thunkSetCaseArchived";
 import thunkUpdateCase from"./thunk/thunkUpdateCase";
+import thunkUpdateCaseFacts from './thunk/thunkUpdateCaseFacts';
 import type { TInternalRegulationSummary } from"../../types/types";
 
 
@@ -40,12 +41,16 @@ type TInitialState = {
  pageNumber: number;
  totalPages: number;
  totalRecords: number;
+ listLoading: TLoading;
+ listError: string | null;
  loading: TLoading;
  error: string | null;
+ listRequestId?: string;
+ detailRequestId?: string;
  lastFetchedAt: number | null;
 }
 
-const normalizePaginatedCases = (payload: unknown) => {
+export const normalizePaginatedCases = (payload: unknown) => {
  const page = payload as {
  data?: unknown;
  items?: unknown;
@@ -77,6 +82,8 @@ const initialState: TInitialState = {
  pageNumber: 1,
  totalPages: 1,
  totalRecords: 0,
+ listLoading:'idle',
+ listError:null,
  loading:'idle',
  error: null,
  lastFetchedAt: null,
@@ -86,10 +93,8 @@ const casesSlice = createSlice({
  name:'cases',
  initialState,
  reducers: {
- setPageNumber(state, action) {
- state.pageNumber = action.payload;
- },
  clearSingleCase(state) {
+ state.detailRequestId = undefined;
  state.singleCase = null;
  state.loading ='idle';
  state.error = null;
@@ -118,14 +123,16 @@ const casesSlice = createSlice({
  }
  })
  // Get All Cases
- .addCase(thunkGetAllCases.pending, (state) => {
- state.loading ='pending';
- state.error = null;
+ .addCase(thunkGetAllCases.pending, (state, action) => {
+ state.listRequestId = action.meta.requestId;
+ state.listLoading ='pending';
+ state.listError = null;
  state.cases = [];
  })
  .addCase(thunkGetAllCases.fulfilled, (state, action) => {
+ if (state.listRequestId && state.listRequestId !== action.meta.requestId) return;
  const result = normalizePaginatedCases(action.payload);
- state.loading ='succeeded';
+ state.listLoading ='succeeded';
  state.cases = result.cases;
  state.pageNumber = result.pageNumber;
  state.totalPages = result.totalPages;
@@ -133,24 +140,33 @@ const casesSlice = createSlice({
  state.lastFetchedAt = Date.now();
  })
  .addCase(thunkGetAllCases.rejected, (state, action) => {
- state.loading ='failed';
+ if (state.listRequestId && state.listRequestId !== action.meta.requestId) return;
+ state.listLoading = action.meta.aborted ? 'idle' : 'failed';
  state.cases = [];
  if (isString(action.payload)) {
- state.error = action.payload;
+ state.listError = action.payload;
  }
  })
  // Get single Cases
- .addCase(thunkGetSingleCase.pending, (state) => {
+ .addCase(thunkGetSingleCase.pending, (state, action) => {
+ state.detailRequestId = action.meta.requestId;
+ if (String(state.singleCase?.id) !== action.meta.arg.id) state.singleCase = null;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetSingleCase.fulfilled, (state, action) => {
+ if (state.detailRequestId !== action.meta.requestId) return;
  state.loading ='succeeded';
  state.singleCase = action.payload;
 
  })
  .addCase(thunkGetSingleCase.rejected, (state, action) => {
- state.loading ='failed';
+ if (state.detailRequestId !== action.meta.requestId) return;
+ if (action.meta.arg.keepCurrentOnFailure && String(state.singleCase?.id) === action.meta.arg.id) {
+ state.loading = 'succeeded';
+ return;
+ }
+ state.loading = action.meta.aborted ? 'idle' : 'failed';
  if (isString(action.payload)) {
  state.error = action.payload;
  }
@@ -169,26 +185,25 @@ const casesSlice = createSlice({
  state.error = action.payload;
  }
  })
- .addCase(thunkUpdateCase.pending, (state) => {
- state.loading ='pending';
- state.error = null;
- })
  .addCase(thunkUpdateCase.fulfilled, (state, action) => {
- const updatedCase = action.payload;
- const updatedCaseId = updatedCase.id.toString();
- state.loading ='succeeded';
- state.singleCase = updatedCase;
- state.cases = state.cases.map((caseItem) => caseItem.id.toString() === updatedCaseId ? updatedCase : caseItem);
- })
- .addCase(thunkUpdateCase.rejected, (state, action) => {
- state.loading ='failed';
- if (isString(action.payload)) {
- state.error = action.payload;
+ const { id, ...details } = action.payload;
+ if (state.singleCase && String(state.singleCase.id) === String(id)) {
+   Object.assign(state.singleCase, details);
  }
+ const listedCase = state.cases.find(item => String(item.id) === String(id));
+ if (listedCase) Object.assign(listedCase, details);
+ })
+ .addCase(thunkUpdateCaseFacts.fulfilled, (state, action) => {
+ const { caseId, facts, expectedFacts } = action.payload;
+ if (state.singleCase && String(state.singleCase.id) === caseId && (state.singleCase.facts ?? '') === expectedFacts) {
+   state.singleCase.facts = facts;
+ }
+ const listedCase = state.cases.find(item => String(item.id) === caseId && (item.facts ?? '') === expectedFacts);
+ if (listedCase) listedCase.facts = facts;
  })
  },
 });
 
-export const { setPageNumber, clearSingleCase, setSingleCase } = casesSlice.actions;
+export const { clearSingleCase, setSingleCase } = casesSlice.actions;
 
 export default casesSlice.reducer;

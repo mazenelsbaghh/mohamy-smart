@@ -1,4 +1,4 @@
-import { createSlice, createAsyncThunk } from'@reduxjs/toolkit';
+import { createSlice, createAsyncThunk, type PayloadAction } from'@reduxjs/toolkit';
 import api from'../../APIs/api';
 import { API_ROUTES } from'../../APIs/routes';
 import { axiosErrorHandler } from"@mohamy/shared-api";
@@ -25,9 +25,12 @@ export interface LegalContractsState {
  // List
  contracts: TLegalContract[];
  totalContracts: number;
+ listRequestId?: string;
  isLoadingContracts: boolean;
  
  // Detail / Create
+ detailRequest?: string;
+ detailError?: string;
  currentContract: TLegalContractDetails | null;
  isGenerating: boolean;
  isFetchingDetail: boolean;
@@ -80,10 +83,11 @@ export const createLegalContract = createAsyncThunk('legalContracts/create',
 
 // Fetch paginated list of contracts
 export const fetchLegalContracts = createAsyncThunk('legalContracts/fetchList',
- async ({ page = 1, pageSize = 10 }: { page?: number; pageSize?: number }, { rejectWithValue }) => {
+ async ({ page = 1, pageSize = 10, searchQuery, status }: { page?: number; pageSize?: number; searchQuery?: string; status?: string }, { rejectWithValue, signal }) => {
  try {
- const url = `${API_ROUTES.GET_LEGAL_CONTRACTS}?pageNumber=${page}&pageSize=${pageSize}`;
- const response = await api.get<{ succeeded: boolean; data: PagedResponse<TLegalContract>; message: string }>(url);
+ const includeFailedDrafts = status === 'DraftingRequested';
+ const url = `${API_ROUTES.GET_LEGAL_CONTRACTS}?pageNumber=${page}&pageSize=${pageSize}&searchQuery=${encodeURIComponent(searchQuery || '')}&status=${encodeURIComponent(status || '')}&includeFailedDrafts=${includeFailedDrafts}`;
+ const response = await api.get<{ succeeded: boolean; data: PagedResponse<TLegalContract>; message: string }>(url, { signal });
  if (response.data.succeeded) {
  return response.data.data;
  }
@@ -96,9 +100,9 @@ export const fetchLegalContracts = createAsyncThunk('legalContracts/fetchList',
 
 // Fetch contract details
 export const fetchContractDetails = createAsyncThunk('legalContracts/fetchDetails',
- async (contractId: string, { rejectWithValue }) => {
+ async (contractId: string, { rejectWithValue, signal }) => {
  try {
- const response = await api.get<{ succeeded: boolean; data: TLegalContractDetails; message: string }>(API_ROUTES.GET_LEGAL_CONTRACT_DETAILS(contractId));
+ const response = await api.get<{ succeeded: boolean; data: TLegalContractDetails; message: string }>(API_ROUTES.GET_LEGAL_CONTRACT_DETAILS(contractId), { signal });
  if (response.data.succeeded) {
  return response.data.data;
  }
@@ -113,7 +117,14 @@ const legalContractsSlice = createSlice({
  name:'legalContracts',
  initialState,
  reducers: {
+ applyContractRevision: (state, action: PayloadAction<TLegalContractDetails>) => {
+  if (state.currentContract?.contractId === action.payload.contractId) state.currentContract = action.payload;
+ },
+
  clearCurrentContract: (state) => {
+ state.detailRequest = undefined;
+ state.detailError = undefined;
+ state.isFetchingDetail = false;
  state.currentContract = null;
  },
  clearErrors: (state) => {
@@ -142,9 +153,16 @@ const legalContractsSlice = createSlice({
  });
  builder.addCase(createLegalContract.fulfilled, (state, action) => {
  state.isGenerating = false;
- state.currentContract = action.payload;
- // Prepend to list if loaded
- state.contracts = [action.payload as unknown as TLegalContract, ...state.contracts];
+ const contract = action.payload;
+ state.contracts = [{
+   contractId: contract.contractId,
+   contractType: contract.contractTypeName,
+   clientName: contract.clientName,
+   status: contract.status,
+   createdAt: contract.createdAtUtc,
+   lastUpdatedAt: null,
+   detailAvailable: contract.status === 'Generated',
+ }, ...state.contracts.filter(item => item.contractId !== contract.contractId)];
  });
  builder.addCase(createLegalContract.rejected, (state, action) => {
  state.isGenerating = false;
@@ -152,35 +170,42 @@ const legalContractsSlice = createSlice({
  });
 
  // fetchLegalContracts
- builder.addCase(fetchLegalContracts.pending, (state) => {
+ builder.addCase(fetchLegalContracts.pending, (state, action) => {
+ state.listRequestId = action.meta.requestId;
  state.isLoadingContracts = true;
  state.error = null;
  });
  builder.addCase(fetchLegalContracts.fulfilled, (state, action) => {
+ if (state.listRequestId && state.listRequestId !== action.meta.requestId) return;
  state.isLoadingContracts = false;
  state.contracts = action.payload.data;
  state.totalContracts = action.payload.totalRecords;
  });
  builder.addCase(fetchLegalContracts.rejected, (state, action) => {
+ if (state.listRequestId && state.listRequestId !== action.meta.requestId) return;
  state.isLoadingContracts = false;
- state.error = action.payload as string;
+ state.error = action.meta.aborted ? null : (action.payload as string) || 'تعذّر تحميل قائمة العقود.';
  });
 
  // fetchContractDetails
- builder.addCase(fetchContractDetails.pending, (state) => {
+ builder.addCase(fetchContractDetails.pending, (state, action) => {
+ state.detailRequest = action.meta.requestId;
+ if (state.currentContract?.contractId !== action.meta.arg) state.currentContract = null;
  state.isFetchingDetail = true;
- state.error = null;
+ state.detailError = undefined;
  });
  builder.addCase(fetchContractDetails.fulfilled, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isFetchingDetail = false;
  state.currentContract = action.payload;
  });
  builder.addCase(fetchContractDetails.rejected, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isFetchingDetail = false;
- state.error = action.payload as string;
+ state.detailError = action.meta.aborted ? undefined : (action.payload as string) || 'تعذّر تحميل العقد.';
  });
  },
 });
 
-export const { clearCurrentContract, clearErrors } = legalContractsSlice.actions;
+export const { applyContractRevision, clearCurrentContract, clearErrors } = legalContractsSlice.actions;
 export default legalContractsSlice.reducer;

@@ -1,6 +1,6 @@
 import { Container } from '@mohamy/shared-ui';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useBeforeUnload, useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { sileo } from 'sileo';
 import { useAppDispatch, useAppSelector } from '../../../../../hooks/reduxHooks';
 import {
@@ -19,24 +19,30 @@ import type { ParallelDefenseTracking } from '../../../../../redux/analysis/smar
 import thunkSubmitAiJob from '../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
 import thunkSubmitParallelDefenseAnalyses from '../../../../../redux/aiJobs/thunk/thunkSubmitParallelDefenseAnalyses';
 import type { DefenseSubmission } from '../../../../../redux/aiJobs/thunk/thunkSubmitParallelDefenseAnalyses';
-import { clearDefenseAnalysisJobs } from '../../../../../redux/aiJobs/aiJobsSlice';
+import { clearDefenseAnalysisJobs, readAiJobSubmission, reconcileDefenseAnalysisJobs, upsertJob, type AiJob } from '../../../../../redux/aiJobs/aiJobsSlice';
 import { parseJobResult, parseWorkflowJobResult } from '@mohamy/shared-utils';
 import type { TDefenses, TFactAnalysis } from '../../../../../redux/shared/workflowTypes';
 
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import LegalAnalysis from './steps/LegalAnalysis';
-import DefensesList from './steps/DefensesList';
+import DefensesList, { type DefenseListView } from './steps/DefensesList';
 import FinalRequirements from './steps/FinalRequirements';
 import FinalNote from './steps/FinalNote';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
-import SmartAnalysisLoader from '../../../../../components/skeleton/SmartAnalysisLoader';
-import { Tabs, Tab } from '@heroui/react';
-import { LuHistory } from 'react-icons/lu';
+import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
+import WorkflowStagePicker from '../../../../../components/analysisWorkflow/WorkflowStagePicker';
+import WorkflowStageTabs from '../../../../../components/analysisWorkflow/WorkflowStageTabs';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
+import { LuArrowLeft, LuHistory } from 'react-icons/lu';
+import { AutoSaveButton } from '../../../../../components/analysisWorkflow/AutoSaveButton';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
 import api from '../../../../../APIs/api';
-import { DEFENSE_MEMO_STEP_DEFS, WORKFLOW_TAB_CLASSNAMES, WORKFLOW_TAB_PROPS } from '../../../../../components/analysisWorkflow/workflowConstants';
+import { DEFENSE_MEMO_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
 import { useWorkflowOrchestrator } from '../../../../../hooks/useWorkflowOrchestrator';
+import { useMemoExclusions } from './useMemoExclusions';
+import { finalRequirementsDefenseSelection, listMemoDefenses, selectMemoDefenses } from './memoDefenses';
+import { caseFileDestination, caseFilePath } from '../../../caseFileNavigation';
+import './DefenseMemoPage.css';
 
 
 const DEFENSE_JOB_STEP_MAP = {
@@ -47,12 +53,12 @@ const DEFENSE_JOB_STEP_MAP = {
   DefenseMemoDraft: 4,
 } as const;
 
-const AUTO_RUN_STEP_MAP: Record<number, string> = {
+const AUTO_RUN_STEP_MAP = {
   1: 'FactAnalysis',
   2: 'GenerateDefenses',
   3: 'FinalRequirements',
   4: 'DefenseMemoDraft',
-};
+} as const;
 
 type DefenseJobKey = keyof typeof DEFENSE_JOB_STEP_MAP;
 type DefenseJobMap = Partial<Record<DefenseJobKey, { status?: string } | undefined>>;
@@ -72,6 +78,13 @@ type DefenseAnalysisJobResult = {
 
 const isRunningDefenseJob = (job: { status?: string } | undefined | null) =>
   job?.status === 'Queued' || job?.status === 'Processing';
+
+const readCaseJobs = async (caseId: string, signal: AbortSignal) => {
+  const response = await api.get<{ data: AiJob[] }>(`/cases/${caseId}/ai-jobs`, { signal });
+  return response.data.data;
+};
+
+const DEFENSE_JOB_REFRESH_MS = 5_000;
 
 const isSettledDefenseJob = (job: { status?: string } | undefined | null) =>
   job?.status === 'Completed' || job?.status === 'Queued' || job?.status === 'Processing';
@@ -98,19 +111,31 @@ const getRunningDefenseTargetStep = (jobs: DefenseJobMap) => {
 const DefenseMemoPage = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const { state, pathname } = useLocation();
+  const { state, pathname, search } = useLocation();
   const parts = pathname.split('/');
   const caseId = parts[2];
+  const caseFile = caseFileDestination(caseId, state);
+  const params = new URLSearchParams(search);
+  const version = params.get('snapshot') ?? 'current';
+  const { exclusions, toggleExclusion } = useMemoExclusions(caseId, version);
 
   const [snapshotCount, setSnapshotCount] = useState(0);
   const [finalFacts, setFinalFacts] = useState<string>('');
-  const freshRunRef = useRef(false);
+  const [showMemoReview, setShowMemoReview] = useState(false);
+  const [checkedDefenseBatch, setCheckedDefenseBatch] = useState<string | null>(null);
+  const [defenseListView, setDefenseListView] = useState<DefenseListView>({
+    activeDefenseId: '', filter: 'all', titleDrafts: {},
+  });
   const autoSubmittedJobsRef = useRef<Set<string>>(new Set());
   const hydratedParallelJobIdsRef = useRef<Set<string>>(new Set());
+  const inProgressMemoJobId = useRef<string | undefined>(undefined);
+  const appliedMemoJobId = useRef<string | undefined>(undefined);
+  const hasSelectedStage = useRef(false);
 
   const aiJobs = useAppSelector((s) => s.aiJobs);
+  const savedMemo = useAppSelector((s) => s.smartAnalysis.savedMemo);
   const { singleCase } = useAppSelector((s) => s.cases);
-  const parallelTracking = useAppSelector(
+  const savedParallelTracking = useAppSelector(
     (s) => (s.smartAnalysis as unknown as { parallelDefenseTracking: ParallelDefenseTracking | null }).parallelDefenseTracking,
   );
 
@@ -123,7 +148,9 @@ const DefenseMemoPage = () => {
   const {
     active,
     setActive,
-    nextStep,
+    openStageFromContent,
+    handleTabChange,
+    stageFocus,
     isClickableTab,
     caseFacts,
     setCaseFacts,
@@ -131,6 +158,8 @@ const DefenseMemoPage = () => {
     setSelectedFacts,
     handleManualSave,
     isLoading,
+    openingFailure,
+    retryOpening,
     isAutoSaving,
     autoSaveError,
     lastSavedAt,
@@ -154,6 +183,7 @@ const DefenseMemoPage = () => {
     maxSteps: 4,
     steps: DEFENSE_MEMO_STEP_DEFS,
     isCaseIdBased: true,
+    getDraftCompletedAt: (outputs) => outputs.approvedAt,
     abandonThunk: abandonSmartAnalysisWorkflow,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
     onAutoRunStepCompleted,
@@ -216,7 +246,20 @@ const DefenseMemoPage = () => {
         return;
       }
 
-      const stepMap: Record<string, number> = { FactAnalysis: 1, GenerateDefenses: 2, FinalRequirements: 4, DefenseMemoDraft: 5 };
+      if (jobKey === 'DefenseMemoDraft') {
+        if (!memoJob || memoJob.id !== job.id || appliedMemoJobId.current === memoJob.id) return;
+        const isNewerThanSaved = savedMemo && Date.parse(memoJob.createdAt) > Date.parse(savedMemo.createdAt);
+        if (outputs[5] && inProgressMemoJobId.current !== memoJob.id && !isNewerThanSaved) return;
+
+        const result = parseWorkflowJobResult<string | { memoHtml?: string }>(job.resultJson!);
+        const html = typeof result === 'string' ? result : result?.memoHtml;
+        if (typeof html !== 'string' || !html.trim()) return;
+        appliedMemoJobId.current = memoJob.id;
+        dispatch(hydrateStep({ stepNumber: 5, result }));
+        return;
+      }
+
+      const stepMap: Record<string, number> = { FactAnalysis: 1, GenerateDefenses: 2, FinalRequirements: 4 };
       const stepNumber = stepMap[jobKey];
       if (!stepNumber || outputs[stepNumber as keyof typeof outputs]) return;
 
@@ -239,6 +282,76 @@ const DefenseMemoPage = () => {
     },
   });
 
+  const runId = orchestratorState.runId;
+  const parallelTracking = savedParallelTracking?.caseId === caseId && savedParallelTracking.runId === runId
+    ? savedParallelTracking : null;
+
+  const latestMemoJob = aiJobs.jobs.DefenseMemoDraft;
+  const memoSubmission = readAiJobSubmission(aiJobs, caseId, 'DefenseMemoDraft');
+  const memoJob = !isReadOnly && orchestratorState.caseId === caseId && latestMemoJob?.caseId === caseId &&
+    (latestMemoJob.runId == null || String(latestMemoJob.runId) === String(orchestratorState.runId))
+    ? latestMemoJob : undefined;
+
+  useEffect(() => {
+    if (memoJob && isRunningDefenseJob(memoJob)) inProgressMemoJobId.current = memoJob.id;
+  }, [memoJob]);
+
+  const savedDefenses = orchestratorState.outputs[2];
+  const savedExplanations = orchestratorState.outputs[3];
+  const unfinishedDefenseIds = useMemo(() => new Set(
+    listMemoDefenses(savedDefenses).filter(defense => !savedExplanations?.[defense.id]).map(defense => defense.id),
+  ), [savedDefenses, savedExplanations]);
+  const defenseBatchScope = `${caseId}:${runId ?? ''}`;
+  const shouldRestoreDefenseBatch = Boolean(caseId && !isReadOnly &&
+    orchestratorState.caseId === caseId && !parallelTracking && unfinishedDefenseIds.size);
+  const isCheckingDefenseBatch = shouldRestoreDefenseBatch && checkedDefenseBatch !== defenseBatchScope;
+
+  useEffect(() => {
+    if (!shouldRestoreDefenseBatch) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const restorePendingDefenses = async () => {
+      try {
+        const jobs = await readCaseJobs(caseId, controller.signal);
+        if (controller.signal.aborted) return;
+        // Parallel submissions use the defense ID as their job run ID.
+        const pendingJobs = jobs.filter(job => job.caseId === caseId && job.stepType === 'AnalysisDefense' &&
+          isRunningDefenseJob(job) && job.runId != null && unfinishedDefenseIds.has(String(job.runId)));
+        if (!pendingJobs.length) return;
+
+        dispatch((dispatch, getState) => {
+          const { smartAnalysis, aiJobs } = getState();
+          const state = smartAnalysis as typeof smartAnalysis & { parallelDefenseTracking?: ParallelDefenseTracking };
+          if (state.caseId !== caseId || state.runId !== runId || state.isReadOnly ||
+              (state.parallelDefenseTracking?.caseId === caseId && state.parallelDefenseTracking.runId === runId)) return;
+
+          const jobsToTrack = pendingJobs.filter(job => {
+            const knownJob = aiJobs.defenseAnalysisJobs[job.id];
+            return !knownJob || isRunningDefenseJob(knownJob);
+          });
+          if (!jobsToTrack.length) return;
+          for (const job of jobsToTrack) {
+            if (!aiJobs.defenseAnalysisJobs[job.id]) dispatch(upsertJob(job));
+          }
+          dispatch(startParallelDefenseTracking({
+            caseId,
+            runId,
+            defenseJobMap: Object.fromEntries(jobsToTrack.map(job => [String(job.runId), job.id])),
+          }));
+        });
+      } catch {
+        if (!controller.signal.aborted) timer = window.setTimeout(restorePendingDefenses, DEFENSE_JOB_REFRESH_MS);
+      } finally {
+        if (!controller.signal.aborted) setCheckedDefenseBatch(defenseBatchScope);
+      }
+    };
+    void restorePendingDefenses();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [caseId, defenseBatchScope, dispatch, runId, shouldRestoreDefenseBatch, unfinishedDefenseIds]);
+
   // ── Trigger parallel defense analysis when step 2 (GenerateDefenses) completes during auto-run ──
   const parallelTriggerRef = useRef(false);
   useEffect(() => {
@@ -247,38 +360,37 @@ const DefenseMemoPage = () => {
       hydratedParallelJobIdsRef.current.clear();
       return;
     }
-    // Only trigger when step 2 output is present and active step is 2
-    const defensesOutput = orchestratorState.outputs[2] as TDefenses;
-    if (!defensesOutput || active !== 2) return;
+    if (!savedDefenses || active !== 2 || isCheckingDefenseBatch) return;
+    if (parallelTracking?.isRunning) {
+      parallelTriggerRef.current = true;
+      return;
+    }
     if (parallelTriggerRef.current) return;
     parallelTriggerRef.current = true;
 
-    // Extract all defenses from step 2 output
-    const allDefenses: DefenseSubmission[] = [];
-    const addDefenses = (items: Array<{ id: string; defenseTitle: string; basisFromCase: string; scope: string; isLocal?: boolean }> | undefined | null) => {
-      (items ?? []).forEach((d) => {
-        allDefenses.push({
-          defenseId: d.id,
-          clientDefenseId: d.id,
-          defenseTitle: d.defenseTitle,
-          basisFromCase: d.basisFromCase,
-          scope: d.scope,
-        });
-      });
-    };
-    addDefenses(defensesOutput.defensesFormal);
-    addDefenses(defensesOutput.defensesSubstantive);
-    addDefenses(defensesOutput.defensesEvidentiary);
+    const defenses = listMemoDefenses(savedDefenses);
+    const pendingDefenses: DefenseSubmission[] = defenses.filter(defense => unfinishedDefenseIds.has(defense.id)).map(defense => ({
+      defenseId: defense.id,
+      clientDefenseId: defense.id,
+      defenseTitle: defense.defenseTitle,
+      basisFromCase: defense.basisFromCase,
+      scope: defense.scope,
+    }));
 
-    if (allDefenses.length === 0) {
+    if (defenses.length === 0) {
       stopAutoRun();
       sileo.error({ title: 'لا توجد دفوع لتحليلها تلقائياً' });
       return;
     }
 
+    if (!pendingDefenses.length) {
+      void handleAdvanceStage(2, 3);
+      return;
+    }
+
     // Clear previous defense analysis jobs and start parallel tracking
     dispatch(clearDefenseAnalysisJobs());
-    dispatch(thunkSubmitParallelDefenseAnalyses({ caseId, defenses: allDefenses }))
+    dispatch(thunkSubmitParallelDefenseAnalyses({ caseId, defenses: pendingDefenses }))
       .unwrap()
       .then((result) => {
         if (result.failed.length > 0) {
@@ -293,7 +405,8 @@ const DefenseMemoPage = () => {
           defenseJobMap[s.defenseId] = s.jobId;
         }
         dispatch(startParallelDefenseTracking({
-          totalDefenses: result.submitted.length,
+          caseId,
+          runId,
           defenseJobMap,
         }));
       })
@@ -301,17 +414,41 @@ const DefenseMemoPage = () => {
         stopAutoRun();
         sileo.error({ title: 'فشل بدء التحليل المتوازي للدفوع' });
       });
-  }, [isAutoRunning, active, orchestratorState.outputs, caseId, dispatch, stopAutoRun]);
+  }, [active, caseId, dispatch, handleAdvanceStage, isAutoRunning, isCheckingDefenseBatch, parallelTracking?.isRunning, runId, savedDefenses, stopAutoRun, unfinishedDefenseIds]);
+
+  const trackedDefenseJobs = !isReadOnly && orchestratorState.caseId === caseId && parallelTracking?.isRunning
+    ? parallelTracking.defenseJobMap : undefined;
+  useEffect(() => {
+    if (!caseId || !trackedDefenseJobs) return;
+    const ids = new Set(Object.values(trackedDefenseJobs));
+    const controller = new AbortController();
+    const poll = async () => {
+      try {
+        const jobs = await readCaseJobs(caseId, controller.signal);
+        if (controller.signal.aborted) return;
+        dispatch(reconcileDefenseAnalysisJobs(jobs.filter(job => job.caseId === caseId && ids.has(job.id))));
+      } catch {
+        // Keep the existing progress while the case connection recovers.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, DEFENSE_JOB_REFRESH_MS);
+      }
+    };
+    let timer = window.setTimeout(poll, DEFENSE_JOB_REFRESH_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [caseId, dispatch, trackedDefenseJobs]);
 
   useEffect(() => {
-    if (!parallelTracking?.defenseJobMap) return;
+    if (!parallelTracking?.defenseJobMap || isReadOnly || orchestratorState.caseId !== caseId) return;
 
     let completedCount = 0;
     let failedCount = 0;
 
     for (const jobId of Object.values(parallelTracking.defenseJobMap)) {
       const job = aiJobs.defenseAnalysisJobs[jobId];
-      if (!job) continue;
+      if (!job || job.caseId !== caseId) continue;
 
       if (job.status === 'Completed') {
         completedCount++;
@@ -332,7 +469,7 @@ const DefenseMemoPage = () => {
             }
           }
         }
-      } else if (job.status === 'Failed') {
+      } else if (job.status === 'Failed' || job.status === 'Conflict') {
         failedCount++;
         if (!hydratedParallelJobIdsRef.current.has(jobId)) {
           hydratedParallelJobIdsRef.current.add(jobId);
@@ -340,19 +477,21 @@ const DefenseMemoPage = () => {
       }
     }
 
-    dispatch(setParallelDefenseCounts({ completedCount, failedCount }));
-  }, [aiJobs.defenseAnalysisJobs, dispatch, orchestratorState.outputs, parallelTracking]);
+    if (completedCount !== parallelTracking.completedCount || failedCount !== parallelTracking.failedCount) {
+      dispatch(setParallelDefenseCounts({ completedCount, failedCount }));
+    }
+  }, [aiJobs.defenseAnalysisJobs, caseId, dispatch, isReadOnly, orchestratorState.caseId, orchestratorState.outputs, parallelTracking]);
 
   // ── Watch parallel tracking: when all defenses are done, advance from step 2 → 3 → 4 ──
   useEffect(() => {
     if (!parallelTracking) return;
     if (parallelTracking.isRunning) return;
-    if (!isAutoRunning) return;
+    if (!isAutoRunning || active !== 2) return;
 
-    if (parallelTracking.failedCount > 0) {
+    if (parallelTracking.failedCount > 0 || unfinishedDefenseIds.size > 0) {
       stopAutoRun();
       dispatch(clearParallelDefenseTracking(undefined));
-      sileo.error({ title: `فشل تحليل ${parallelTracking.failedCount} دفع. أعد المحاولة قبل إكمال المسار.` });
+      sileo.error({ title: 'أكمل تحليل الدفوع المتبقية قبل تشغيل باقي المسار.' });
       return;
     }
 
@@ -364,7 +503,7 @@ const DefenseMemoPage = () => {
       await handleAdvanceStage(2, 3);
     }, 500);
     return () => clearTimeout(timer);
-  }, [parallelTracking, isAutoRunning, handleAdvanceStage, dispatch, stopAutoRun]);
+  }, [active, parallelTracking, isAutoRunning, handleAdvanceStage, dispatch, stopAutoRun, unfinishedDefenseIds]);
 
   // ── Auto-submit step 5 (DefenseMemoDraft) during auto-run ──
   useEffect(() => {
@@ -372,10 +511,10 @@ const DefenseMemoPage = () => {
     if (active !== 4) return; // active === 4 maps to step 5 (DefenseMemoDraft) in stepNumberMapFn
 
     const memoOutput = orchestratorState.outputs[5];
-    if (memoOutput) return; // Already have output, don't submit again
+    if (memoOutput || memoSubmission) return;
 
-    const memoJob = aiJobs.jobs?.DefenseMemoDraft;
     if (memoJob?.status === 'Queued' || memoJob?.status === 'Processing' || memoJob?.status === 'Completed') return;
+    if (autoSubmittedJobsRef.current.has('DefenseMemoDraft')) return;
 
     // Gather all analyzed defenses (those with explanations in step 3 cache)
     const defensesOutput = orchestratorState.outputs[2] as TDefenses;
@@ -383,25 +522,27 @@ const DefenseMemoPage = () => {
     const finalRequirements = orchestratorState.outputs[4] as { finalPrayers?: Array<{ id: string; requestLevel: string; requestText: string }> } | null;
     if (!defensesOutput || !finalRequirements) return;
 
-    const allDefIds: string[] = [];
-    [...(defensesOutput.defensesFormal || []), ...(defensesOutput.defensesSubstantive || []), ...(defensesOutput.defensesEvidentiary || [])].forEach((d) => {
-      if (explanationsCache[d.id]) allDefIds.push(d.id);
-    });
+    const selectedDefenses = selectMemoDefenses(listMemoDefenses(defensesOutput), explanationsCache, exclusions.defenses);
 
-    if (allDefIds.length === 0) return;
+    if (selectedDefenses.length === 0) {
+      stopAutoRun();
+      setActive(2);
+      sileo.error({ title: 'حلّل واختر دفعًا واحدًا على الأقل لإنشاء المذكرة.' });
+      return;
+    }
 
     // Auto-submit the memo draft job with all analyzed defenses approved
-    const allRequestIds = (finalRequirements.finalPrayers || []).map((r) => r.id);
+    const requestPool = (finalRequirements.finalPrayers || []).filter(r => !exclusions.requests.includes(r.id));
+    if (requestPool.length === 0) {
+      stopAutoRun();
+      setActive(3);
+      sileo.error({ title: 'اختر طلبًا واحدًا على الأقل لإنشاء المذكرة.' });
+      return;
+    }
 
     // Build the same inputJson as FinalNote.buildAiInputJson
     const factAnalysis = orchestratorState.outputs[1] as { caseNumber?: string; caseType?: string; courtName?: string; legalFactsSummary?: string[]; defendantsPositions?: Array<{ defendantName: string; relationshipToClient: string; positionSummary: string }> } | null;
-    const allDefenseItems = [
-      ...(defensesOutput.defensesFormal || []).map((d) => ({ ...d, type: 'Formal' })),
-      ...(defensesOutput.defensesSubstantive || []).map((d) => ({ ...d, type: 'Substantive' })),
-      ...(defensesOutput.defensesEvidentiary || []).map((d) => ({ ...d, type: 'Evidentiary' })),
-    ];
-    const approvedDefenses = allDefenseItems
-      .filter((d) => allDefIds.includes(d.id))
+    const approvedDefenses = selectedDefenses
       .map((d) => {
         const exp = explanationsCache[d.id] as Record<string, unknown> | undefined;
         if (!exp) return null;
@@ -432,8 +573,6 @@ const DefenseMemoPage = () => {
       })
       .filter(Boolean);
 
-    const requestPool = (finalRequirements.finalPrayers || []).filter((r) => allRequestIds.includes(r.id));
-
     const inputJson = JSON.stringify({
       caseId,
       caseNumber: factAnalysis?.caseNumber || singleCase?.number || '',
@@ -455,8 +594,12 @@ const DefenseMemoPage = () => {
       })),
     });
 
-    dispatch(thunkSubmitAiJob({ caseId, stepType: 'DefenseMemoDraft', inputJson }));
-  }, [isAutoRunning, active, orchestratorState.outputs, aiJobs.jobs, caseId, dispatch, singleCase]);
+    autoSubmittedJobsRef.current.add('DefenseMemoDraft');
+    dispatch(thunkSubmitAiJob({ caseId, stepType: 'DefenseMemoDraft', inputJson })).unwrap().catch(() => {
+      autoSubmittedJobsRef.current.delete('DefenseMemoDraft');
+      stopAutoRun();
+    });
+  }, [isAutoRunning, active, orchestratorState.outputs, memoJob, memoSubmission, caseId, dispatch, singleCase, exclusions, stopAutoRun, setActive]);
 
 
 
@@ -474,8 +617,13 @@ const DefenseMemoPage = () => {
   }, [caseId]);
 
   const facts = state?.facts ? state.facts : (typeof state === 'string' && state !== '' ? state : (singleCase?.facts || ''));
-  const factAnalysisJob = aiJobs.jobs?.FactAnalysis;
+  const factAnalysisSubmission = readAiJobSubmission(aiJobs, caseId, 'FactAnalysis');
+  const defensesSubmission = readAiJobSubmission(aiJobs, caseId, 'GenerateDefenses');
+  const requestsSubmission = readAiJobSubmission(aiJobs, caseId, 'FinalRequirements');
+  const factAnalysisJob = aiJobs.jobs.FactAnalysis?.caseId === caseId ? aiJobs.jobs.FactAnalysis : undefined;
   const isFactJobActive = factAnalysisJob?.status === 'Queued' || factAnalysisJob?.status === 'Processing';
+  const hasSavedAnalysis = Boolean(orchestratorState.outputs[1]) || factAnalysisJob?.status === 'Completed';
+  const canOpenAnalysis = hasSavedAnalysis || isFactJobActive || factAnalysisJob?.status === 'Failed' || Boolean(factAnalysisSubmission);
 
   const normalizedFacts = useMemo(() => facts ? [facts] : [], [facts]);
   const buildFactsText = useCallback(() => (
@@ -483,16 +631,24 @@ const DefenseMemoPage = () => {
   ), [caseFacts, facts, finalFacts, selectedFacts]);
 
   const defensesOutput = orchestratorState.outputs[2] as TDefenses;
-  const allDefenseItems = useMemo(() => ([
-    ...(defensesOutput?.defensesFormal || []),
-    ...(defensesOutput?.defensesSubstantive || []),
-    ...(defensesOutput?.defensesEvidentiary || []),
-  ]), [defensesOutput]);
+  const allDefenseItems = useMemo(() => listMemoDefenses(defensesOutput), [defensesOutput]);
+  const hasUnsavedDefenseTitles = !isReadOnly && allDefenseItems.some(defense => {
+    const draft = defenseListView.titleDrafts[defense.id];
+    return draft !== undefined && draft !== defense.defenseTitle;
+  });
+  useBeforeUnload(useCallback((event) => {
+    if (!hasUnsavedDefenseTitles) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }, [hasUnsavedDefenseTitles]));
   const explanationsCache = useMemo(
     () => (orchestratorState.outputs[3] || {}) as Record<string, unknown>,
     [orchestratorState.outputs],
   );
   const analyzedDefenseCount = allDefenseItems.filter((defense) => explanationsCache[defense.id]).length;
+  const selectedDefensesForRequests = useMemo(() => finalRequirementsDefenseSelection(
+    selectMemoDefenses(allDefenseItems, explanationsCache, exclusions.defenses)
+  ), [allDefenseItems, explanationsCache, exclusions.defenses]);
 
   useEffect(() => {
     if (normalizedFacts.length > 0 && !finalFacts) {
@@ -508,7 +664,7 @@ const DefenseMemoPage = () => {
 
   useEffect(() => {
     if (!isAutoRunning || active !== 1 || !caseId) return;
-    if (orchestratorState.outputs[1]) return;
+    if (orchestratorState.outputs[1] || factAnalysisSubmission) return;
     if (isSettledDefenseJob(aiJobs.jobs.FactAnalysis as DefenseMemoJob | undefined)) return;
     if (autoSubmittedJobsRef.current.has('FactAnalysis')) return;
 
@@ -529,13 +685,13 @@ const DefenseMemoPage = () => {
       .catch(() => {
         autoSubmittedJobsRef.current.delete('FactAnalysis');
       });
-  }, [active, aiJobs.jobs.FactAnalysis, buildFactsText, caseId, dispatch, isAutoRunning, orchestratorState.outputs, stopAutoRun]);
+  }, [active, aiJobs.jobs.FactAnalysis, buildFactsText, caseId, dispatch, factAnalysisSubmission, isAutoRunning, orchestratorState.outputs, stopAutoRun]);
 
   useEffect(() => {
     if (!isAutoRunning || !caseId) return;
     if (active !== 1 && active !== 2) return;
     const factAnalysis = orchestratorState.outputs[1] as TFactAnalysis;
-    if (!factAnalysis || orchestratorState.outputs[2]) return;
+    if (!factAnalysis || orchestratorState.outputs[2] || defensesSubmission) return;
     if (isSettledDefenseJob(aiJobs.jobs.GenerateDefenses as DefenseMemoJob | undefined)) return;
     if (autoSubmittedJobsRef.current.has('GenerateDefenses')) return;
 
@@ -555,12 +711,17 @@ const DefenseMemoPage = () => {
       .then(() => { void handleAdvanceStage(1, 2); })
       .catch(() => {
         autoSubmittedJobsRef.current.delete('GenerateDefenses');
+        if (active === 1) {
+          stopAutoRun();
+          openStageFromContent(1);
+        }
       });
-  }, [active, aiJobs.jobs.GenerateDefenses, buildFactsText, caseId, dispatch, handleAdvanceStage, isAutoRunning, orchestratorState.outputs, stopAutoRun]);
+  }, [active, aiJobs.jobs.GenerateDefenses, buildFactsText, caseId, defensesSubmission, dispatch,
+    handleAdvanceStage, isAutoRunning, openStageFromContent, orchestratorState.outputs, stopAutoRun]);
 
   useEffect(() => {
     if (!isAutoRunning || active !== 3 || !caseId) return;
-    if (!defensesOutput || orchestratorState.outputs[4]) return;
+    if (!defensesOutput || orchestratorState.outputs[4] || requestsSubmission) return;
     if (parallelTracking?.isRunning) return;
     if (allDefenseItems.length === 0) {
       stopAutoRun();
@@ -570,22 +731,25 @@ const DefenseMemoPage = () => {
     if (analyzedDefenseCount < allDefenseItems.length) return;
     if (isSettledDefenseJob(aiJobs.jobs.FinalRequirements as DefenseMemoJob | undefined)) return;
     if (autoSubmittedJobsRef.current.has('FinalRequirements')) return;
+    if (!selectedDefensesForRequests.length) {
+      stopAutoRun();
+      openStageFromContent(2);
+      sileo.error({ title: 'اختر دفعًا جاهزًا على الأقل لتجهيز الطلبات.' });
+      return;
+    }
 
     autoSubmittedJobsRef.current.add('FinalRequirements');
     dispatch(thunkSubmitAiJob({
       caseId,
       stepType: 'FinalRequirements',
-      inputJson: JSON.stringify({
-        caseId,
-        defensesFormal: defensesOutput.defensesFormal,
-        defensesSubstantive: defensesOutput.defensesSubstantive,
-        defensesEvidentiary: defensesOutput.defensesEvidentiary,
-      }),
+      inputJson: JSON.stringify({ caseId, selectedDefenses: selectedDefensesForRequests }),
     })).unwrap()
       .catch(() => {
         autoSubmittedJobsRef.current.delete('FinalRequirements');
       });
-  }, [active, aiJobs.jobs.FinalRequirements, allDefenseItems.length, analyzedDefenseCount, caseId, defensesOutput, dispatch, isAutoRunning, orchestratorState.outputs, parallelTracking?.isRunning, stopAutoRun]);
+  }, [active, aiJobs.jobs.FinalRequirements, allDefenseItems.length, analyzedDefenseCount, caseId, defensesOutput,
+    dispatch, isAutoRunning, openStageFromContent, orchestratorState.outputs, parallelTracking?.isRunning, requestsSubmission,
+    selectedDefensesForRequests, stopAutoRun]);
 
   useEffect(() => {
     if (!isAutoRunning || active !== 3) return;
@@ -596,39 +760,25 @@ const DefenseMemoPage = () => {
 
   const handleStartFactAnalysis = useCallback(() => {
     const factsText = selectedFacts.join('\n\n');
-
-    if (isFactJobActive) {
-      setFinalFacts(factsText || finalFacts || caseFacts.join('\n\n') || facts);
-      setActive(1);
-      return;
-    }
-
-    if (factAnalysisJob?.status === 'Completed' && !freshRunRef.current) {
-      setFinalFacts(factsText);
-      setActive(1);
-      return;
-    }
-
-    freshRunRef.current = false;
-
+    if (!caseId || isReadOnly || !factsText.trim()) return;
     setFinalFacts(factsText);
+    openStageFromContent(1);
+    if (canOpenAnalysis) return;
+    void dispatch(thunkSubmitAiJob({
+      caseId,
+      stepType: 'FactAnalysis',
+      inputJson: JSON.stringify({ caseId, caseFacts: factsText, runId: orchestratorState.runId }),
+    }));
+  }, [canOpenAnalysis, caseId, dispatch, isReadOnly, openStageFromContent, orchestratorState.runId, selectedFacts]);
 
-    if (caseId) {
-      dispatch(thunkSubmitAiJob({
-        caseId,
-        stepType: 'FactAnalysis',
-        inputJson: JSON.stringify({ caseId, caseFacts: factsText, runId: orchestratorState.runId })
-      })).unwrap().then(() => {
-        setActive(1);
-      }).catch((error: unknown) => {
-        sileo.error({ title: `حدث خطأ: ${typeof error === 'string' ? error : 'مشكلة بالاتصال'}` });
-      });
-    }
-  }, [caseFacts, caseId, dispatch, factAnalysisJob?.status, finalFacts, facts, isFactJobActive, orchestratorState.runId, selectedFacts, setActive]);
+  const runningTarget = isReadOnly ? 0 : getRunningDefenseTargetStep({ ...aiJobs.jobs, DefenseMemoDraft: memoJob });
+  const visibleStage = useRef(active);
+  useLayoutEffect(() => {
+    visibleStage.current = active;
+  }, [active]);
 
   useEffect(() => {
-    const runningTarget = getRunningDefenseTargetStep(aiJobs.jobs as DefenseJobMap);
-    if (!runningTarget || active >= runningTarget) return;
+    if (!runningTarget || active >= runningTarget || hasSelectedStage.current) return;
 
     if (runningTarget === 1 && !finalFacts) {
       const factsText = selectedFacts.length
@@ -640,10 +790,11 @@ const DefenseMemoPage = () => {
     }
 
     setActive(runningTarget);
-  }, [active, aiJobs.jobs, caseFacts, facts, finalFacts, selectedFacts, setActive]);
+  }, [active, caseFacts, facts, finalFacts, runningTarget, selectedFacts, setActive]);
 
   useEffect(() => {
-    const { FactAnalysis, GenerateDefenses, FinalRequirements, DefenseMemoDraft } = aiJobs.jobs;
+    if (isReadOnly) return;
+    const { FactAnalysis, GenerateDefenses, FinalRequirements } = aiJobs.jobs;
 
     if (isRunningDefenseJob(FactAnalysis) && orchestratorState.outputs[1])
       dispatch(hydrateStep({ stepNumber: 1, result: null }));
@@ -651,9 +802,7 @@ const DefenseMemoPage = () => {
       dispatch(hydrateStep({ stepNumber: 2, result: null }));
     if (isRunningDefenseJob(FinalRequirements) && orchestratorState.outputs[4])
       dispatch(hydrateStep({ stepNumber: 4, result: null }));
-    if (isRunningDefenseJob(DefenseMemoDraft) && orchestratorState.outputs[5])
-      dispatch(hydrateStep({ stepNumber: 5, result: null }));
-  }, [aiJobs.jobs, orchestratorState.outputs, dispatch]);
+  }, [aiJobs.jobs, orchestratorState.outputs, dispatch, isReadOnly]);
 
   const saveDefensesStep = useCallback(async () => {
     const saveCaseId = orchestratorState.caseId ?? caseId;
@@ -671,8 +820,20 @@ const DefenseMemoPage = () => {
   const goToDefenses = useCallback(() => {
     dispatch(setCurrentAccessibleStep(Math.max(orchestratorState.currentAccessibleStep ?? 0, 2)));
     dispatch(setLastCompletedStep(Math.max(orchestratorState.lastCompletedStep ?? 0, 2)));
-    setActive(2);
-  }, [dispatch, orchestratorState.currentAccessibleStep, orchestratorState.lastCompletedStep, setActive]);
+    if (visibleStage.current === 1) openStageFromContent(2);
+  }, [dispatch, orchestratorState.currentAccessibleStep, orchestratorState.lastCompletedStep, openStageFromContent]);
+
+  const handleRunAll = () => {
+    if (orchestratorState.outputs[5]) {
+      openStageFromContent(4);
+      return;
+    }
+    if (parallelTracking && !parallelTracking.isRunning) dispatch(clearParallelDefenseTracking(undefined));
+    if (parallelTracking?.isRunning || (savedDefenses && unfinishedDefenseIds.size)) startAutoRun(2);
+    else if (orchestratorState.outputs[4]) startAutoRun(4);
+    else if (savedDefenses) startAutoRun(3);
+    else startAutoRun(0);
+  };
 
   const renderedStep = [
     <AnalysisFactsSelectionStep
@@ -684,116 +845,129 @@ const DefenseMemoPage = () => {
       setSelectedFacts={setSelectedFacts}
       sidebarDescription="اختر الوقائع المستخرجة من المستندات ليتم استخدامها كمرجع ثابت أثناء التوليد."
       startLabel="بدء التحليل القانوني"
-      continueLabel={factAnalysisJob?.status === 'Completed' ? 'الانتقال إلى التحليل القانوني' : 'بدء التحليل القانوني'}
+      continueLabel={canOpenAnalysis ? 'الانتقال إلى التحليل القانوني' : 'بدء التحليل القانوني'}
       onStart={handleStartFactAnalysis}
-      isStarting={isFactJobActive}
-      onRunAll={() => startAutoRun(0)}
+      isStarting={isFactJobActive || Boolean(factAnalysisSubmission && !factAnalysisSubmission.errorMessage)}
+      onRunAll={handleRunAll}
       isAutoRunning={isAutoRunning}
+      readOnly={isReadOnly}
     />,
-    <LegalAnalysis key="analysis" finalFacts={finalFacts} caseFacts={facts} goToDefenses={goToDefenses} caseId={caseId} />,
+    <LegalAnalysis key="analysis" finalFacts={finalFacts} caseFacts={facts} goToDefenses={goToDefenses}
+      caseId={caseId} readOnly={isReadOnly} />,
     <DefensesList
       key="defenses"
       caseId={caseId}
       finalFacts={finalFacts}
-      nextStep={nextStep}
+      isCheckingDefenseBatch={isCheckingDefenseBatch}
+      goToRequests={() => openStageFromContent(3)}
       onDefensesMutated={saveDefensesStep}
+      excludedIds={exclusions.defenses}
+      selectedDefensesForRequests={selectedDefensesForRequests}
+      onToggleDefense={id => toggleExclusion('defenses', id)}
+      view={defenseListView}
+      setView={setDefenseListView}
+      readOnly={isReadOnly}
     />,
-    <FinalRequirements key="final-req" caseId={caseId} finalFacts={finalFacts} nextStep={nextStep} />,
-    <FinalNote key="final-note" caseId={caseId} isActiveTab={active === 4 && !isAutoRunning} />,
+    <FinalRequirements key="final-req" caseId={caseId} backToDefenses={() => openStageFromContent(2)} nextStep={() => {
+      setShowMemoReview(true);
+      openStageFromContent(4);
+    }}
+      excludedIds={exclusions.requests} selectedDefenses={selectedDefensesForRequests}
+      onToggleRequest={id => toggleExclusion('requests', id)} readOnly={isReadOnly} />,
+    <FinalNote key="final-note" caseId={caseId} aiJob={memoJob}
+      onMemoSubmitted={jobId => { inProgressMemoJobId.current = jobId; }}
+      excludedDefenseIds={exclusions.defenses} excludedRequestIds={exclusions.requests}
+      showReview={showMemoReview} setShowReview={setShowMemoReview}
+      onEditDefenses={() => openStageFromContent(2)} onEditRequests={() => openStageFromContent(3)} />,
   ];
 
+  const selectMemoStage = (step: number) => {
+    if (!isClickableTab(step)) return;
+    hasSelectedStage.current = true;
+    setShowMemoReview(false);
+    handleTabChange(step);
+  };
+
   const maxSteps = 4;
+  const isReviewingFacts = active === 0;
   const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
+  const backgroundStage = runningTarget > 0 && active !== runningTarget && !showAutoRunOverlay
+    ? DEFENSE_MEMO_STEP_DEFS[runningTarget]
+    : undefined;
 
   return (
-    <section className="py-8 min-h-screen" dir="rtl">
+    <section className="office-defense-workflow pb-8 min-h-screen" data-facts-review={isReviewingFacts} dir="rtl">
       <Container>
         <div className="flex flex-col gap-6">
-          {isLoading ? (
-            <div className="w-full min-h-[300px] flex items-center justify-center bg-white dark:bg-[var(--white-color)] border app-border dark:app-border-strong shadow-sm rounded-xl">
-              <SmartAnalysisLoader
-                title="جاري تجهيز مساحة العمل"
-                subtitle="يرجى الانتظار بينما نقوم باسترجاع بيانات القضية..."
-                steps={DEFENSE_MEMO_STEP_DEFS.map(s => s.label)}
-                activeStepIndex={0}
-              />
-            </div>
+          {isLoading || openingFailure ? (
+            <WorkflowOpeningLoader failure={openingFailure} onRetry={retryOpening} />
           ) : (
             <>
-              {snapshotCount > 0 && (
-                <button
-                  onClick={() => navigate(`/cases/${caseId}`, { state: { activeTab: 'history' } })}
-                  className="inline-flex items-center gap-1.5 self-start text-xs font-bold text-[var(--main-color)] hover:text-[var(--main-color)] bg-[var(--accent-soft)] hover:bg-orange-100 px-3 py-1 rounded-full border border-[var(--accent-soft-strong)] transition-colors cursor-pointer mt-1"
-                >
-                  <LuHistory className="text-sm" />
-                  {snapshotCount} نسخة سابقة
-                </button>
-              )}
-
               {singleCase && (
                 <CaseHeaderBanner
                   caseId={singleCase.id.toString()}
+                  caseNumber={singleCase.number}
                   title={singleCase.title}
                   status={singleCase.status}
                   facts={singleCase.facts}
                   hideDocsButton={true}
-                  versionLabel={isReadOnly ? (orchestratorState.snapshotLabel ?? 'نسخة سابقة — مذكرة دفاع') : null}
+                  versionLabel={orchestratorState.outputs.approvedAt ? 'نسخة معتمدة' :
+                    version !== 'current' ? (orchestratorState.snapshotLabel || 'نسخة مستعادة') :
+                    isReadOnly ? 'نسخة سابقة — مذكرة دفاع' : null}
                 />
               )}
 
-              <WorkflowStepBar
-                steps={DEFENSE_MEMO_STEP_DEFS}
-                active={active}
-                workflowTitle="مذكرة الدفاع"
-                isAutoSaving={isAutoSaving}
-                autoSaveError={autoSaveError}
-                lastSavedAt={lastSavedAt}
-                onManualSave={handleManualSave}
-                isSavingStep={isSavingStep}
-                currentAccessibleStep={orchestratorState.currentAccessibleStep}
-                lastCompletedStep={orchestratorState.lastCompletedStep}
-                isAutoRunning={isAutoRunning}
-                onStopAutoRun={stopAutoRun}
-              />
+              {isReviewingFacts && (
+                <WorkflowStepBar steps={DEFENSE_MEMO_STEP_DEFS} active={active}
+                  isAutoSaving={isAutoSaving} autoSaveError={autoSaveError} lastSavedAt={lastSavedAt}
+                  isSavingStep={isSavingStep} currentAccessibleStep={orchestratorState.currentAccessibleStep}
+                  lastCompletedStep={orchestratorState.lastCompletedStep} />
+              )}
+              {(!isReviewingFacts || snapshotCount > 0) && (
+                <div className="office-workflow-actions">
+                  {!isReviewingFacts && (
+                    <button type="button" className="office-link" onClick={() => navigate(caseFile.to, { state: caseFile.state })}>العودة لملف القضية</button>
+                  )}
+                  {snapshotCount > 0 && (
+                    <button type="button" className="office-link"
+                      onClick={() => navigate(caseFilePath(caseId, 'history'), { state: caseFile.state })}>
+                      <LuHistory aria-hidden /> النسخ السابقة
+                    </button>
+                  )}
+                  {!isReadOnly && !isAutoRunning && !isReviewingFacts && (
+                    <AutoSaveButton isAutoSaving={isAutoSaving} autoSaveError={autoSaveError} lastSavedAt={lastSavedAt}
+                      onManualSave={() => { void handleManualSave(); }} isSavingStep={isSavingStep} />
+                  )}
+                </div>
+              )}
 
               <div className="w-full">
                 {showAutoRunOverlay && (
                   <AutoRunProgressOverlay
                     steps={DEFENSE_MEMO_STEP_DEFS}
                     activeStep={active}
-                    maxSteps={maxSteps}
                     completedSteps={autoRunCompletedSteps}
                     failedStep={autoRunFailedStep}
                     onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
                     isComplete={autoRunJustCompleted}
-                    onViewResults={() => { dismissAutoRunOverlay(); setActive(maxSteps); }}
+                    onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
                     stepSubLabels={parallelTracking ? {
                       2: `تحليل الدفوع (${parallelTracking.completedCount + parallelTracking.failedCount}/${parallelTracking.totalDefenses})`,
                     } : undefined}
                   />
                 )}
-                <div style={{ display: showAutoRunOverlay ? 'none' : undefined }}>
-                  <Tabs
-                    aria-label="مراحل التحليل الذكي"
-                    selectedKey={active.toString()}
-                    onSelectionChange={(key) => {
-                      const step = Number(key);
-                      if (isClickableTab(step)) setActive(step);
-                    }}
-                    classNames={WORKFLOW_TAB_CLASSNAMES}
-                    {...WORKFLOW_TAB_PROPS}
-                  >
-                    {DEFENSE_MEMO_STEP_DEFS.map((step, index) => (
-                      <Tab key={index.toString()} title={
-                        <div className="flex items-center gap-2">
-                          <span className="text-lg">{step.icon}</span>
-                          <span className="hidden md:inline text-nowrap">{step.label}</span>
-                        </div>
-                      } isDisabled={active !== index && !isClickableTab(index)}>
-                        {renderedStep[index]}
-                      </Tab>
-                    ))}
-                  </Tabs>
+                <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
+                  <WorkflowStagePicker steps={DEFENSE_MEMO_STEP_DEFS} active={active}
+                    canSelect={isClickableTab} onSelect={selectMemoStage} />
+                  {backgroundStage && (
+                    <button type="button" className="office-link office-memo-background-stage"
+                      aria-label={`عرض تقدم ${backgroundStage.label}`}
+                      onClick={() => openStageFromContent(runningTarget)}>
+                      جارٍ تجهيز {backgroundStage.label} <LuArrowLeft aria-hidden />
+                    </button>
+                  )}
+                  <WorkflowStageTabs label="مراحل التحليل الذكي" steps={DEFENSE_MEMO_STEP_DEFS} active={active}
+                    content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={selectMemoStage} />
                 </div>
               </div>
             </>
@@ -804,4 +978,7 @@ const DefenseMemoPage = () => {
   );
 };
 
-export default DefenseMemoPage;
+export default function DefenseMemoRoute() {
+  const { pathname, search } = useLocation();
+  return <DefenseMemoPage key={pathname + search} />;
+}

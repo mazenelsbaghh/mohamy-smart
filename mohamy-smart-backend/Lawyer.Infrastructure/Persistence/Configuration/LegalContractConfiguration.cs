@@ -32,7 +32,8 @@ namespace Lawyer.Infrastructure.Persistence.Configuration
                 .HasMaxLength(3000);
 
             builder.Property(e => e.GeneratedContent)
-                .HasMaxLength(50000);
+                .HasMaxLength(50000)
+                .IsConcurrencyToken();
 
             builder.Property(e => e.LastErrorMessage)
                 .HasMaxLength(2000);

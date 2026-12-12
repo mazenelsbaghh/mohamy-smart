@@ -1,0 +1,33 @@
+.office-record-picker {
+    display: grid;
+    min-inline-size: 0;
+    gap: 8px;
+    color: var(--office-text);
+}
+.office-record-picker-label { font-size: 17px; font-weight: 700; }
+.office-record-picker > select { inline-size: 100%; min-inline-size: 0; }
+.office-record-picker .office-search {
+    min-block-size: 54px;
+    border-color: var(--office-control-line);
+    border-radius: 9px;
+    background: var(--office-control-surface);
+    font: 400 17px/1.55 Tajawal, sans-serif;
+}
+.office-record-picker-status { color: var(--office-muted); font-size: 15px; }
+.office-record-picker-details { overflow-wrap: anywhere; }
+.office-record-picker-pages {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: var(--office-muted);
+    font-size: 15px;
+}
+.office-record-picker .office-record-picker-retry,
+.office-record-picker-pages .office-secondary {
+    width: fit-content;
+    min-height: 44px;
+    padding: 7px 12px;
+    font-size: 15px;
+}
+.office-record-picker-pages button[aria-disabled='true'] { opacity: .55; cursor: not-allowed; }

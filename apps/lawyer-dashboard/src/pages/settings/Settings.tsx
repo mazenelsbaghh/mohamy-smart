@@ -1,8 +1,9 @@
+import { UserRound, ShieldCheck, Wallet } from 'lucide-react';
+import { OfficeHeader } from '../../components/office/OfficeUI';
 import usePageTitle from '../../hooks/usePageTitle';
-import { CustomCard, Container } from'@mohamy/shared-ui';
+import { Container } from'@mohamy/shared-ui';
 import { useEffect } from'react';
-
-import HeadTitle from'../../components/headTitle/HeadTitle';
+import './subPagesSettings/Settings.css';
 
 import ChangePassword from'./subPagesSettings/ChangePassword';
 import Subscription from'./subPagesSettings/Subscription';
@@ -21,10 +22,14 @@ const Settings = () => {
 
  const [searchParams, setSearchParams] = useSearchParams();
 
- const currentTab = searchParams.get("tab") ||"1";
+ const requestedTab = searchParams.get('tab');
+ const currentTab = requestedTab === '2' || requestedTab === '3' ? requestedTab : '1';
 
  const handleTabChange = (key: React.Key) => {
- setSearchParams({ tab: String(key) });
+ setSearchParams(params => {
+   params.set('tab', String(key));
+   return params;
+ });
  };
 
  useEffect(() => {
@@ -32,32 +37,33 @@ const Settings = () => {
  }, [dispatch]);
 
  return (
- <section className='settings'>
+ <section className="settings office-reference-frame">
  <Container>
- <HeadTitle title='الإعدادات' />
+ <OfficeHeader title="إعدادات الحساب" trail="الحساب والدخول"/>
  <AsyncState 
  isLoading={loading ==='pending' || loading ==='idle'} 
  isError={loading ==='failed'} 
  errorMessage={error || undefined}
  >
- <CustomCard>
+ <div className="office-panel settings-panel">
  {user && profile && (
- <Tabs disableAnimation={true} aria-label="Options" variant='underlined' color='primary'
+ <Tabs disableAnimation aria-label="إعدادات الحساب" variant="underlined" fullWidth
+ classNames={{ tabList: 'settings-tabs', tab: 'settings-tab', panel: 'settings-tab-panel', cursor: 'settings-tab-cursor' }}
  selectedKey={currentTab}
  onSelectionChange={handleTabChange}
  >
- <Tab key="1" title="الملف الشخصى">
+ <Tab key="1" title={<span className="settings-tab-label"><UserRound size={19} aria-hidden/>الملف الشخصي</span>}>
  <ProfileComponent profile={profile} />
  </Tab>
- <Tab key="2" title="الامان">
+ <Tab key="2" title={<span className="settings-tab-label"><ShieldCheck size={19} aria-hidden/>الأمان</span>}>
  <ChangePassword />
  </Tab>
- <Tab key="3" title="الاشتراك">
+ <Tab key="3" title={<span className="settings-tab-label"><Wallet size={19} aria-hidden/>الاشتراك</span>}>
  <Subscription user={user} />
  </Tab>
  </Tabs>
  )}
- </CustomCard>
+ </div>
  </AsyncState>
  </Container>
  </section>

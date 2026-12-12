@@ -1,0 +1,64 @@
+.office-image-preview-dialog header { overflow-wrap: anywhere; }
+.office-image-preview-content {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    padding: clamp(12px, 3vw, 24px);
+}
+.office-image-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+    gap: 12px;
+}
+.office-image-preview-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+.office-image-preview-controls .office-secondary { min-height: 44px; }
+.office-image-preview-controls output { color: var(--office-muted); font-variant-numeric: tabular-nums; }
+.office-image-preview-hint { margin: 0; color: var(--office-muted); font-size: 16px; }
+.office-image-preview-viewport {
+    overflow: auto;
+    overscroll-behavior: contain;
+    max-height: 62dvh;
+    border: 1px solid var(--office-line);
+    border-radius: 10px;
+    background: var(--office-surface);
+}
+.office-image-preview :is(button, .office-image-preview-viewport):focus-visible {
+    outline: 2px solid var(--office-muted);
+    outline-offset: 2px;
+}
+.office-image-preview-viewport img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+/* Resize the scrollable area on the same frame as the image. */
+.office-image-preview-page,
+.office-image-preview-page img {
+    transition-property: none;
+}
+.office-image-preview-page[data-rotated=true] {
+    position: relative;
+    overflow: clip;
+}
+.office-image-preview-page[data-rotated=true] img {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    max-width: none;
+}
+
+@media (max-width: 540px) {
+    .office-image-preview-controls { gap: 6px; }
+    .office-image-preview-controls .office-secondary {
+        padding-inline: 8px;
+        gap: 6px;
+        font-size: 16px;
+    }
+}

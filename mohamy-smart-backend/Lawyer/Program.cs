@@ -223,6 +223,7 @@ if (!builder.Environment.IsEnvironment("Testing") && builder.Configuration.GetCo
             }));
     var hangfireWorkerCount = builder.Configuration.GetValue<int?>("Hangfire:WorkerCount") ?? 4;
     hangfireWorkerCount = Math.Clamp(hangfireWorkerCount, 1, 8);
+    builder.Services.AddHealthChecks().AddCheck<Lawyer.API.Extensions.OfficeReadiness>("office", tags: new[] { "ready" });
     builder.Services.AddHangfireServer(options =>
     {
         options.WorkerCount = hangfireWorkerCount;
@@ -480,7 +481,15 @@ app.UseAuthorization();
 app.UseStaticFiles();
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = (context, report) => context.Response.WriteAsJsonAsync(new {
+        status = report.Status.ToString(),
+        checks = report.Entries.ToDictionary(entry => entry.Key, entry => new { status = entry.Value.Status.ToString(), entry.Value.Data })
+    })
+});
 
 app.MapHub<AiJobHub>("/hubs/ai-jobs");
 

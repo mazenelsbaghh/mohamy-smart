@@ -1,3 +1,56 @@
+section.home {
+    font-size: 19px;
+    line-height: 1.55;
+    --home-trail: #686b60;
+    --home-link: #444b42;
+    --home-icon: #747b6c;
+}
+section.home .office-heading .office-search {
+    min-height: 52px;
+    padding: 12px 16px;
+    border-color: var(--home-search-line, #d8dad2);
+    background: var(--office-surface);
+    color: var(--home-search-ink, #686d63);
+    font-size: 17px;
+}
+
+section.home .office-heading p { color: var(--home-trail); }
+section.home .office-search input::placeholder { color: var(--home-search-ink, #686d63); opacity: 1; }
+section.home .office-heading .office-search-submit > svg { width: 20px; height: 20px; }
+.office-workspace section.home .office-folio { padding-block: 29px; background-color: #262925; }
+section.home .office-folio-label { display: flex; width: fit-content; }
+section.home .office-folio h2 { font-size: 43px; font-weight: 700; margin-block-start: 20px; }
+section.home .office-folio p { margin-bottom: 0; font-size: 19px; line-height: 1.55; }
+.office-folio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 18px; }
+.office-folio-actions > span { color: #ecebe4; font-size: 15px; }
+section.home .office-folio p { color: #ecebe4; }
+.office-home-case-number { margin-inline-start: .75px; }
+section.home .office-today .office-panel-head { margin-bottom: 0; }
+section.home .office-panel-head > svg { color: var(--home-icon); }
+section.home .office-event { align-items: flex-start; gap: 16px; padding-block: 22px; }
+section.home .office-event time { padding: 5px 9px; }
+section.home .office-today-link { display: flex; border-color: var(--home-event-line, #ecece6); }
+section.home .office-today-link .office-link { gap: 10px; font-size: 16px; color: var(--home-link); }
+section.home .office-recent-cases .office-panel-head { margin-bottom: 18px; }
+section.home .office-recent-cases .office-secondary {
+    border-color: var(--home-action-line, #d4d7cf);
+    color: var(--home-action-ink, #303930);
+}
+.dark section.home {
+    --home-trail: var(--office-muted);
+    --home-icon: var(--office-muted);
+    --home-link: var(--office-text);
+    --home-search-line: var(--office-line);
+    --home-search-ink: var(--office-muted);
+    --home-event-line: var(--office-line);
+    --home-action-line: var(--office-line);
+    --home-action-ink: var(--office-text);
+}
+
+@media (min-width: 1100px) {
+    .home .office-home-main { min-block-size: calc(100dvh - 10rem); }
+}
+
 section.home .head {
     display: flex;
     justify-content: space-between;
@@ -165,7 +218,7 @@ section.home .today-appointments .appointment-card .text p {
     color: var(--text-color);
 }
 
-section.home .today-appointments .appointment-card span {
+section.home .today-appointments .appointment-card > span:empty {
     width: 25px;
     height: 25px;
     background-color: var(--opacity-color);
@@ -236,266 +289,71 @@ section.home .home-training-video__player iframe {
     border: 0;
 }
 
-/* ══════════════════════════════════════════════
-   Quick Start Section — Guided Workflow
-══════════════════════════════════════════════ */
 section.home .quick-start-section {
-    margin-top: 1.5rem;
-    margin-bottom: 0.5rem;
-    background: linear-gradient(135deg, var(--white-color) 0%, var(--second-color) 100%);
-    border: 1.5px solid var(--border-color);
-    border-radius: var(--lg-radius);
-    padding: 0;
-    overflow: hidden;
-    position: relative;
-}
-
-/* Subtle accent bar on the right (RTL) */
-section.home .quick-start-section::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 5px;
-    height: 100%;
-    background: linear-gradient(to bottom, var(--main-color), #f5c14d, var(--main-color));
-    border-radius: 0 var(--lg-radius) var(--lg-radius) 0;
-}
-
-/* ── Header ── */
-section.home .quick-start-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: 1rem;
-    padding: 1.5rem 2rem 1.25rem;
-    border-bottom: 1px dashed var(--border-color);
-    flex-wrap: wrap;
-}
-
-section.home .quick-start-header-text h3 {
-    font-size: 1.4rem;
-    font-weight: 800;
-    color: var(--title-color);
-    margin: 0 0 0.3rem 0;
-}
-
-section.home .quick-start-header-text p {
-    font-size: 0.92rem;
-    color: var(--text-color);
-    margin: 0;
-    opacity: 0.75;
-}
-
-/* ── Steps Container ── */
-section.home .quick-start-steps {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0;
-    padding: 1.5rem 2rem 1.75rem;
-    position: relative;
-}
-
-/* Connecting line behind the steps */
-section.home .quick-start-connector {
-    display: none;
-}
-
-/* ── Individual Step Card ── */
-section.home .quick-start-step {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 0.75rem;
-    padding: 1.25rem 1rem;
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+    border: 1px solid var(--border-color);
     border-radius: var(--sm-radius);
-    cursor: pointer;
-    position: relative;
-    transition: all 0.3s cubic-bezier(0.25, 1, 0.5, 1);
-    border: 1.5px solid transparent;
+    background: var(--white-color);
 }
 
-section.home .quick-start-step:hover {
-    background-color: var(--white-color);
-    border-color: var(--border-color);
-    transform: translateY(-4px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
-}
-
-/* Step number badge */
-section.home .quick-start-step .step-number {
-    position: absolute;
-    top: 8px;
-    right: 12px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background-color: var(--main-color);
-    color: #fff;
-    font-size: 0.75rem;
-    font-weight: 800;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 2px 8px rgba(239, 149, 10, 0.3);
-}
-
-/* Icon wrapper */
-section.home .quick-start-step .step-icon-wrapper {
-    width: 64px;
-    height: 64px;
-    border-radius: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.3s ease;
-    border: 1.5px solid var(--border-color);
-}
-
-section.home .quick-start-step:hover .step-icon-wrapper {
-    transform: scale(1.08);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-}
-
-/* Upload icon variant */
-section.home .step-icon--upload {
-    background-color: var(--accent-soft);
-    color: var(--main-color);
-    border-color: var(--accent-soft-strong) !important;
-}
-
-section.home .quick-start-step:hover .step-icon--upload {
-    background-color: var(--main-color);
-    color: #fff;
-}
-
-/* Case icon variant */
-section.home .step-icon--case {
-    background-color: var(--success-soft);
-    color: var(--success-color);
-    border-color: rgba(52, 191, 73, 0.2) !important;
-}
-
-section.home .quick-start-step:hover .step-icon--case {
-    background-color: var(--success-color);
-    color: #fff;
-}
-
-/* AI icon variant */
-section.home .step-icon--ai {
-    background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(139, 92, 246, 0.12));
-    color: #6366f1;
-    border-color: rgba(99, 102, 241, 0.2) !important;
-}
-
-section.home .quick-start-step:hover .step-icon--ai {
-    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-    color: #fff;
-}
-
-/* Step text content */
-section.home .quick-start-step .step-content h4 {
-    font-size: 1.05rem;
+section.home .quick-start-section h2 {
+    font-size: 1.35rem;
     font-weight: 700;
     color: var(--title-color);
-    margin: 0 0 0.2rem 0;
 }
 
-section.home .quick-start-step .step-content p {
-    font-size: 0.82rem;
-    color: var(--text-color);
-    margin: 0;
-    opacity: 0.65;
-    line-height: 1.5;
+section.home .home-upload-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+    padding: .75rem 1.2rem;
+    border-radius: var(--sm-radius);
+    background: var(--main-color);
+    color: #1b1b1b;
+    font-weight: 700;
 }
 
-/* Arrow */
-section.home .quick-start-step .step-arrow {
-    color: var(--main-color);
-    font-size: 1.1rem;
-    opacity: 0;
-    transform: translateX(6px);
-    transition: all 0.3s ease;
-}
+section.home .custom-list li { position: relative; }
+section.home .home-record-link::after { content: ""; position: absolute; inset: 0; }
+section.home .custom-list li:focus-within { outline: 2px solid var(--main-color); outline-offset: -2px; }
 
-section.home .quick-start-step:hover .step-arrow {
-    opacity: 1;
-    transform: translateX(0);
-}
-
-/* Step separator lines between cards */
-section.home .quick-start-step:not(:last-child)::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 20%;
-    height: 60%;
-    width: 1px;
-    background: linear-gradient(to bottom, transparent, var(--border-color), transparent);
-}
-
-/* ── Responsive ── */
 @media (max-width: 768px) {
-    section.home .home-training-video {
-        grid-template-columns: 1fr;
-        padding: 1rem;
-    }
+    section.home .home-training-video { grid-template-columns: 1fr; padding: 1rem; }
+    section.home .home-upload-link { width: 100%; }
+}
 
-    section.home .quick-start-steps {
-        grid-template-columns: 1fr;
-        gap: 0.75rem;
-        padding: 1rem 1.25rem 1.25rem;
-    }
+.office-shortcuts { margin: -6px 0 22px; font-size: 16px; }
+.office-shortcuts :is(nav,div), .office-shortcuts div span {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px;
+}
+.office-shortcuts div span { gap: 2px; }
+.office-shortcuts a, .office-shortcuts summary {
+    min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; overflow-wrap: anywhere;
+}
+.office-shortcuts a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.office-shortcuts nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:8px; }
+.office-shortcuts nav a {
+    color: var(--home-link); border: 1px solid var(--office-line); border-radius: 10px;
+    display:flex; align-items:center; justify-content:center; gap:9px; min-height:50px;
+    padding-inline:8px; text-align:center; background:var(--office-surface);
+}
+.office-shortcuts nav a:hover { background: var(--office-soft); text-decoration: none; }
+.office-shortcuts summary { color: var(--office-muted); }
+.office-shortcuts details a { display: block; padding-inline: 12px; border-bottom: 1px solid var(--office-line); }
+.office-shortcuts details a:hover { background: var(--office-soft); }
+@media(max-width: 740px) {
+    .office-shortcuts nav { display: grid; grid-template-columns: 1fr 1fr; }
+}
 
-    section.home .quick-start-header {
-        padding: 1.25rem 1.25rem 1rem;
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    section.home .quick-start-step {
-        flex-direction: row;
-        text-align: start;
-        gap: 1rem;
-        padding: 1rem;
-    }
-
-    section.home .quick-start-step .step-content {
-        flex: 1;
-    }
-
-    section.home .quick-start-step .step-number {
-        position: static;
-        width: 22px;
-        height: 22px;
-        font-size: 0.7rem;
-        flex-shrink: 0;
-    }
-
-    section.home .quick-start-step .step-icon-wrapper {
-        width: 48px;
-        height: 48px;
-        border-radius: 14px;
-        flex-shrink: 0;
-    }
-
-    section.home .quick-start-step .step-icon-wrapper svg {
-        width: 20px;
-        height: 20px;
-    }
-
-    section.home .quick-start-step .step-arrow {
-        opacity: 0.5;
-        transform: none;
-    }
-
-    /* Replace vertical separators with horizontal */
-    section.home .quick-start-step:not(:last-child)::after {
-        left: 15%;
-        top: auto;
-        bottom: 0;
-        height: 1px;
-        width: 70%;
-    }
+@media(max-width:740px) {
+  section.home .office-today[data-upcoming=true] { order:-1; }
+  section.home .office-today .office-event { padding-block:14px; }
+  section.home .office-today .office-panel-head h2 { font-size:21px; }
 }

@@ -4,12 +4,12 @@ using System.Collections.Generic;
 namespace Lawyer.Application.Dtos.Case
 {
     /// <summary>
-    /// Request DTO sent by the frontend when the lawyer clicks "Start Analysis".
-    /// Contains the case ID whose facts should be evaluated for gaps.
+    /// Request to check the facts selected for a case workflow.
     /// </summary>
     public class ClarifyFactsRequestDto
     {
         public Guid CaseId { get; set; }
+        public List<string>? SelectedFacts { get; set; }
     }
 
     /// <summary>

@@ -3,7 +3,7 @@ import { passwordSchema, emailSchema, phoneSchema } from "./common";
 
 export const lawyerLoginSchema = z.object({
     phone: phoneSchema,
-    password: passwordSchema
+    password: z.string().refine(password => password.trim().length > 0, 'كلمة المرور مطلوبة')
 });
 
 export const adminLoginSchema = z.object({
@@ -17,7 +17,7 @@ export const signupSchema = z.object({
     email: emailSchema,
     password: passwordSchema,
     passwordConfirmation: z.string().min(1, "تأكيد كلمة المرور مطلوب"),
-    governorate: z.string().min(1, "المحافظة مطلوبة"),
+    governorate: z.string().max(50).optional(),
     agreeToTerms: z.boolean().refine((val: boolean) => val === true, {
         message: "يجب الموافقة على الشروط والأحكام",
     }),

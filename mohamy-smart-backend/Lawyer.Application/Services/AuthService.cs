@@ -146,7 +146,7 @@ namespace Lawyer.Application.Services
         {
             var rateLimitResult = await EnforceOtpRateLimitAsync(user.Id, OtpType.register, cancellationToken);
             if (!rateLimitResult.Succeeded)
-                return ApiExceptionResponse.BadRequest<string>(rateLimitResult.Errors.FirstOrDefault() ?? "تم تجاوز الحد الأقصى.");
+                return rateLimitResult;
 
             await InvalidateActiveOtpsAsync(user.Id, OtpType.register, "SupersededByNewOtp", cancellationToken);
 
@@ -182,10 +182,12 @@ namespace Lawyer.Application.Services
                 otp.FailureReason = "SmsDeliveryFailed";
                 await _unitOfWork.Repository<Otp>().Update(otp);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
-                return ApiExceptionResponse.Success("تم إنشاء الحساب، لكن تعذر إرسال رمز التأكيد حاليًا. يمكنك إعادة المحاولة بعد لحظات.");
             }
 
-            return ApiExceptionResponse.Success($"تم إرسال رمز تأكيد الرقم إلى {otp.MaskedDestination}.");
+            var message = sent
+                ? $"تم إرسال رمز تأكيد الرقم إلى {otp.MaskedDestination}."
+                : "تعذّر إرسال رمز التأكيد حاليًا. يمكنك إعادة المحاولة بعد لحظات.";
+            return Result<string>.Success(message, message, new Dictionary<string, object> { ["verificationCodeSent"] = sent });
         }
 
         public async Task<Result<AuthResponseDto>> Login(LoginDto request, CancellationToken cancellationToken)
@@ -392,19 +394,25 @@ namespace Lawyer.Application.Services
 					return Result<AuthResponseDto>.Error(System.Net.HttpStatusCode.Conflict, "البريد الإلكتروني مستخدم بالفعل. جرّب بريدًا آخر أو قم بتسجيل الدخول.");
 				}
 
-				existingByEmail.FullName = fullName;
-				existingByEmail.Governorate = governorate;
-				existingByEmail.AgreedToTerms = request.AgreeToTerms;
-				existingByEmail.UserName = phone;
-				existingByEmail.PhoneNumber = phone;
-				existingByEmail.NormalizedUserName = phone.ToUpperInvariant();
+				using (var transaction = await _unitOfWork.BeginTransactionAsync())
+				{
+					existingByEmail.FullName = fullName;
+					existingByEmail.Governorate = governorate;
+					existingByEmail.AgreedToTerms = request.AgreeToTerms;
+					existingByEmail.UserName = phone;
+					existingByEmail.PhoneNumber = phone;
+					existingByEmail.NormalizedUserName = phone.ToUpperInvariant();
 
-				var resetToken = await _userManager.GeneratePasswordResetTokenAsync(existingByEmail);
-				var resetResult = await _userManager.ResetPasswordAsync(existingByEmail, resetToken, request.Password);
-				if (!resetResult.Succeeded)
-					return ApiExceptionResponse.BadRequest<AuthResponseDto>(resetResult.Errors.First().Description);
+					var resetToken = await _userManager.GeneratePasswordResetTokenAsync(existingByEmail);
+					var resetResult = await _userManager.ResetPasswordAsync(existingByEmail, resetToken, request.Password);
+					if (!resetResult.Succeeded)
+						return ApiExceptionResponse.BadRequest<AuthResponseDto>(resetResult.Errors.First().Description);
 
-				await _unitOfWork.SaveChangesAsync(cancellationToken);
+					// The old number's code must expire even if resend is still throttled.
+					await InvalidateActiveOtpsAsync(existingByEmail.Id, OtpType.register, "PhoneNumberChanged", cancellationToken);
+					await _unitOfWork.SaveChangesAsync(cancellationToken);
+					await transaction.CommitAsync(cancellationToken);
+				}
 
 				return await CompleteRegistrationAsync(existingByEmail, "تم تحديث رقم الهاتف وإرسال رمز تأكيد جديد.", cancellationToken);
 			}
@@ -475,7 +483,7 @@ namespace Lawyer.Application.Services
 				RequiresPhoneVerification = true,
 				Roles = roles.ToList(),
 				ProfileId = lawyer.Id.ToString(),
-			}, otpResult.Message ?? successMessage);
+			}, otpResult.Message ?? successMessage, otpResult.Meta ?? new Dictionary<string, object> { ["verificationCodeSent"] = false });
 		}
 
         public async Task<Result<string>> RequestPhoneVerificationAsync(RequestPhoneVerificationDto request, CancellationToken cancellationToken)
@@ -492,7 +500,10 @@ namespace Lawyer.Application.Services
                 return ApiExceptionResponse.BadRequest<string>(PhoneNotRegisteredMessage);
 
             if (user.PhoneNumberConfirmed)
-                return ApiExceptionResponse.Success("رقم الهاتف مؤكد بالفعل. يمكنك تسجيل الدخول.");
+            {
+                const string message = "رقم الهاتف مؤكد بالفعل. يمكنك تسجيل الدخول.";
+                return Result<string>.Success(message, message, new Dictionary<string, object> { ["verificationCodeSent"] = false });
+            }
 
             return await SendRegistrationOtpAsync(user, cancellationToken);
         }

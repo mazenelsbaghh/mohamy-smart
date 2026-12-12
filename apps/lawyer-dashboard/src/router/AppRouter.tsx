@@ -1,12 +1,12 @@
-import { BrowserRouter, Route, Routes } from"react-router-dom";
+import { BrowserRouter, Outlet, Route, Routes, useLocation, useSearchParams } from"react-router-dom";
 import React, { Suspense } from"react";
-import { Spinner } from"@heroui/react";
+import { FullPageLoading, OfficeOpening, RouteLoading } from '../components/loading/RouteLoading';
 import ProtectedRoute from"./ProtectedRoute";
 import PublicOnlyRoute from"./PublicOnlyRoute";
+import AuthLayout from '../pages/auth/AuthLayout';
 
 const CaseDetails = React.lazy(() => import("../pages/cases/CaseDetails"));
 
-const AuthLayout = React.lazy(() => import("../pages/auth/AuthLayout"));
 const Layout = React.lazy(() => import("../layout/Layout"));
 const SignUp = React.lazy(() => import("../pages/auth/SignUp"));
 const Login = React.lazy(() => import("../pages/auth/Login"));
@@ -25,6 +25,7 @@ const ContractDetails = React.lazy(() => import("../pages/legalContracts/Contrac
 const Chat = React.lazy(() => import("../pages/chat/Chat"));
 const Settings = React.lazy(() => import("../pages/settings/Settings"));
 const DocumentSelection = React.lazy(() => import("../pages/cases/subPagesCases/analysis/DocumentSelection"));
+const WorkflowSnapshotPreview = React.lazy(() => import("../pages/cases/subPagesCases/analysis/WorkflowSnapshotPreview"));
 const DefenseMemoPage = React.lazy(() => import("../pages/cases/subPagesCases/analysis/defenseMemoPage/DefenseMemoPage"));
 const PreparingStatementOfClaims = React.lazy(() => import("../pages/cases/subPagesCases/analysis/preparingStatementOfClaims/PreparingStatementOfClaims"));
 const AgendaPage = React.lazy(() => import("../pages/agenda/AgendaPage"));
@@ -44,74 +45,90 @@ const NotFoundPage = React.lazy(() => import("../components/notFound/NotFoundPag
 
 const SkeletonPreview = React.lazy(() => import("../pages/dev/SkeletonPreview"));
 
-const PageLoader = () => (
- <div className="flex items-center justify-center min-h-screen">
- <Spinner size="lg" color="primary" />
- </div>
-);
+function WorkflowDocumentOutlet() {
+ const { pathname } = useLocation();
+ const [searchParams] = useSearchParams();
+ const snapshotId = searchParams.get('snapshot');
+ if (snapshotId === null) return <Outlet />;
+ if (searchParams.get('editable') === '1') return <Outlet key={pathname + '?snapshot=' + snapshotId} />;
+ return <WorkflowSnapshotPreview key={pathname + '?' + snapshotId} snapshotId={snapshotId} />;
+}
 
 const AppRouter = () => {
+ React.useLayoutEffect(() => {
+   document.documentElement.removeAttribute('data-office-starting');
+   document.documentElement.removeAttribute('data-account-starting');
+ }, []);
+
  return (
  <BrowserRouter>
- <Suspense fallback={<PageLoader />}>
+ <Suspense fallback={<FullPageLoading />}>
  <Routes>
  <Route element={<PublicOnlyRoute />}>
- <Route path="/auth" element={<Suspense fallback={<PageLoader />}><AuthLayout /></Suspense>}>
- <Route index element={<Suspense fallback={<PageLoader />}><SignUp /></Suspense>} />
- <Route path="sign-up" element={<Suspense fallback={<PageLoader />}><SignUp /></Suspense>} />
- <Route path="login" element={<Suspense fallback={<PageLoader />}><Login /></Suspense>} />
- <Route path="verify-phone" element={<Suspense fallback={<PageLoader />}><VerifyPhone /></Suspense>} />
- <Route path="forgot-password" element={<Suspense fallback={<PageLoader />}><ForgotPassword /></Suspense>} />
+ <Route path="/auth">
+  <Route element={<AuthLayout variant="signup" />}>
+   <Route index element={<Suspense fallback={<RouteLoading />}><SignUp /></Suspense>} />
+   <Route path="sign-up" element={<Suspense fallback={<RouteLoading />}><SignUp /></Suspense>} />
+  </Route>
+  <Route element={<AuthLayout variant="login" />}>
+   <Route path="login" element={<Suspense fallback={<RouteLoading />}><Login /></Suspense>} />
+  </Route>
+  <Route element={<AuthLayout variant="recovery" />}>
+   <Route path="verify-phone" element={<Suspense fallback={<RouteLoading />}><VerifyPhone /></Suspense>} />
+   <Route path="forgot-password" element={<Suspense fallback={<RouteLoading />}><ForgotPassword /></Suspense>} />
+  </Route>
  </Route>
- <Route path="/privacy-policy" element={<Suspense fallback={<PageLoader />}><PrivacyPolicy /></Suspense>} />
- <Route path="/terms-conditions" element={<Suspense fallback={<PageLoader />}><TermsConditions /></Suspense>} />
+ <Route path="/privacy-policy" element={<Suspense fallback={<FullPageLoading />}><PrivacyPolicy /></Suspense>} />
+ <Route path="/terms-conditions" element={<Suspense fallback={<FullPageLoading />}><TermsConditions /></Suspense>} />
  </Route>
 
  {/* Dev-only skeleton preview for Boneyard CLI */}
  {import.meta.env.DEV && (
- <Route path="/dev/skeletons" element={<Suspense fallback={<PageLoader />}><SkeletonPreview /></Suspense>} />
+ <Route path="/dev/skeletons" element={<Suspense fallback={<FullPageLoading />}><SkeletonPreview /></Suspense>} />
  )}
 
  <Route element={<ProtectedRoute />}>
- <Route element={<Suspense fallback={<PageLoader />}><Layout /></Suspense>}>
- <Route path="/" element={<Suspense fallback={<PageLoader />}><Home /></Suspense>} />
- <Route path="/cases" element={<Suspense fallback={<PageLoader />}><Cases /></Suspense>} />
- <Route path="/cases/:id" element={<Suspense fallback={<PageLoader />}><CaseDetails /></Suspense>} />
- <Route path="/cases/:id/document-selection" element={<Suspense fallback={<PageLoader />}><DocumentSelection /></Suspense>} />
- <Route path="/cases/:id/document-selection/defense-memo" element={<Suspense fallback={<PageLoader />}><DefenseMemoPage /></Suspense>} />
- <Route path="/cases/:id/document-selection/preparing-statement-of-claims" element={<Suspense fallback={<PageLoader />}><PreparingStatementOfClaims /></Suspense>} />
- <Route path="/cases/:id/document-selection/appeal-brief" element={<Suspense fallback={<PageLoader />}><AppealBriefPage /></Suspense>} />
- <Route path="/cases/:id/document-selection/admin-complaint" element={<Suspense fallback={<PageLoader />}><AdminComplaintPage /></Suspense>} />
- <Route path="/cases/:id/document-selection/ruling-analysis" element={<Suspense fallback={<PageLoader />}><RulingAnalysisPage /></Suspense>} />
- <Route path="/cases/:id/document-selection/legal-warning" element={<Suspense fallback={<PageLoader />}><LegalWarningPage /></Suspense>} />
- <Route path="/cases/:id/document-selection/exec-request" element={<Suspense fallback={<PageLoader />}><ExecRequestPage /></Suspense>} />
+ <Route element={<Suspense fallback={<OfficeOpening />}><Layout /></Suspense>}>
+ <Route path="/" element={<Suspense fallback={<RouteLoading />}><Home /></Suspense>} />
+ <Route path="/cases" element={<Suspense fallback={<RouteLoading />}><Cases /></Suspense>} />
+ <Route path="/cases/:id" element={<Suspense fallback={<RouteLoading />}><CaseDetails /></Suspense>} />
+ <Route path="/cases/:id/document-selection" element={<Suspense fallback={<RouteLoading />}><DocumentSelection /></Suspense>} />
+ <Route element={<WorkflowDocumentOutlet />}>
+ <Route path="/cases/:id/document-selection/defense-memo" element={<Suspense fallback={<RouteLoading />}><DefenseMemoPage /></Suspense>} />
+ <Route path="/cases/:id/document-selection/preparing-statement-of-claims" element={<Suspense fallback={<RouteLoading />}><PreparingStatementOfClaims /></Suspense>} />
+ <Route path="/cases/:id/document-selection/appeal-brief" element={<Suspense fallback={<RouteLoading />}><AppealBriefPage /></Suspense>} />
+ <Route path="/cases/:id/document-selection/admin-complaint" element={<Suspense fallback={<RouteLoading />}><AdminComplaintPage /></Suspense>} />
+ <Route path="/cases/:id/document-selection/ruling-analysis" element={<Suspense fallback={<RouteLoading />}><RulingAnalysisPage /></Suspense>} />
+ <Route path="/cases/:id/document-selection/legal-warning" element={<Suspense fallback={<RouteLoading />}><LegalWarningPage /></Suspense>} />
+ <Route path="/cases/:id/document-selection/exec-request" element={<Suspense fallback={<RouteLoading />}><ExecRequestPage /></Suspense>} />
+ </Route>
 
- <Route path="/clients" element={<Suspense fallback={<PageLoader />}><Clients /></Suspense>} />
- <Route path="/clients/:id" element={<Suspense fallback={<PageLoader />}><ClientDetails /></Suspense>} />
+ <Route path="/clients" element={<Suspense fallback={<RouteLoading />}><Clients /></Suspense>} />
+ <Route path="/clients/:id" element={<Suspense fallback={<RouteLoading />}><ClientDetails /></Suspense>} />
 
- <Route path="/documents" element={<Suspense fallback={<PageLoader />}><Documents /></Suspense>} />
+ <Route path="/documents" element={<Suspense fallback={<RouteLoading />}><Documents /></Suspense>} />
 
- <Route path="/legal-contracts" element={<Suspense fallback={<PageLoader />}><LegalContractsList /></Suspense>} />
- <Route path="/legal-contracts/new" element={<Suspense fallback={<PageLoader />}><AddNewContractsForm /></Suspense>} />
- <Route path="/legal-contracts/:id" element={<Suspense fallback={<PageLoader />}><ContractDetails /></Suspense>} />
+ <Route path="/legal-contracts" element={<Suspense fallback={<RouteLoading />}><LegalContractsList /></Suspense>} />
+ <Route path="/legal-contracts/new" element={<Suspense fallback={<RouteLoading />}><AddNewContractsForm /></Suspense>} />
+ <Route path="/legal-contracts/:id" element={<Suspense fallback={<RouteLoading />}><ContractDetails /></Suspense>} />
 
- <Route path="/legal-library" element={<Suspense fallback={<PageLoader />}><LegalLibrary /></Suspense>} />
- <Route path="/legal-library/inheritance" element={<Suspense fallback={<PageLoader />}><InheritanceCalculator /></Suspense>} />
- <Route path="/legal-library/court-fees" element={<Suspense fallback={<PageLoader />}><CourtFeesCalculator /></Suspense>} />
- <Route path="/legal-library/power-of-attorneys" element={<Suspense fallback={<PageLoader />}><PowerOfAttorneysPage /></Suspense>} />
- <Route path="/legal-library/internal-regulations" element={<Suspense fallback={<PageLoader />}><InternalRegulationsPage /></Suspense>} />
- <Route path="/process-server-papers" element={<Suspense fallback={<PageLoader />}><ProcessServerPapersPage /></Suspense>} />
+ <Route path="/legal-library" element={<Suspense fallback={<RouteLoading />}><LegalLibrary /></Suspense>} />
+ <Route path="/legal-library/inheritance" element={<Suspense fallback={<RouteLoading />}><InheritanceCalculator /></Suspense>} />
+ <Route path="/legal-library/court-fees" element={<Suspense fallback={<RouteLoading />}><CourtFeesCalculator /></Suspense>} />
+ <Route path="/legal-library/power-of-attorneys" element={<Suspense fallback={<RouteLoading />}><PowerOfAttorneysPage /></Suspense>} />
+ <Route path="/legal-library/internal-regulations" element={<Suspense fallback={<RouteLoading />}><InternalRegulationsPage /></Suspense>} />
+ <Route path="/process-server-papers" element={<Suspense fallback={<RouteLoading />}><ProcessServerPapersPage /></Suspense>} />
 
- <Route path="/agenda" element={<Suspense fallback={<PageLoader />}><AgendaPage /></Suspense>} />
- <Route path="/agenda/:id" element={<Suspense fallback={<PageLoader />}><AgendaPage /></Suspense>} />
+ <Route path="/agenda" element={<Suspense fallback={<RouteLoading />}><AgendaPage /></Suspense>} />
+ <Route path="/agenda/:id" element={<Suspense fallback={<RouteLoading />}><AgendaPage /></Suspense>} />
 
- <Route path="/chat" element={<Suspense fallback={<PageLoader />}><Chat /></Suspense>} />
+ <Route path="/chat" element={<Suspense fallback={<RouteLoading />}><Chat /></Suspense>} />
 
- <Route path="/settings" element={<Suspense fallback={<PageLoader />}><Settings /></Suspense>} />
+ <Route path="/settings" element={<Suspense fallback={<RouteLoading />}><Settings /></Suspense>} />
 
- <Route path="/subscription" element={<Suspense fallback={<PageLoader />}><Subscription /></Suspense>} />
+ <Route path="/subscription" element={<Suspense fallback={<RouteLoading />}><Subscription /></Suspense>} />
 
- <Route path="*" element={<Suspense fallback={<PageLoader />}><NotFoundPage /></Suspense>} />
+ <Route path="*" element={<Suspense fallback={<RouteLoading />}><NotFoundPage /></Suspense>} />
  </Route>
  </Route>
 

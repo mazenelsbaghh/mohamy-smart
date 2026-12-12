@@ -54,6 +54,8 @@ export const thunkCreateClientTransaction = createAsyncThunk<TClientTransaction,
 );
 
 type TState = {
+ clientId?: string;
+ requestId?: string;
  transactions: TClientTransaction[];
  loading: TLoading;
  error: string | null;
@@ -71,28 +73,30 @@ const clientTransactionSlice = createSlice({
  reducers: {},
  extraReducers(builder) {
  builder
- .addCase(thunkGetClientTransactions.pending, (state) => {
+ .addCase(thunkGetClientTransactions.pending, (state, action) => {
+ state.clientId = action.meta.arg.clientId;
+ state.requestId = action.meta.requestId;
+ state.transactions = [];
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetClientTransactions.fulfilled, (state, action) => {
+ if (state.requestId !== action.meta.requestId) return;
  state.loading ='succeeded';
  state.transactions = Array.isArray(action.payload) ? action.payload : [];
  })
  .addCase(thunkGetClientTransactions.rejected, (state, action) => {
+ if (state.requestId !== action.meta.requestId) return;
  state.loading ='failed';
  state.error = action.payload as string;
  })
- .addCase(thunkCreateClientTransaction.pending, (state) => {
- state.loading ='pending';
- })
+
  .addCase(thunkCreateClientTransaction.fulfilled, (state, action) => {
- state.loading ='succeeded';
- if (!action.payload?.id) return;
+ if (state.clientId !== action.meta.arg.clientId || !action.payload?.id) return;
  state.transactions.unshift(action.payload);
  })
  .addCase(thunkCreateClientTransaction.rejected, (state, action) => {
- state.loading ='failed';
+ if (state.clientId !== action.meta.arg.clientId) return;
  state.error = action.payload as string;
  });
  },

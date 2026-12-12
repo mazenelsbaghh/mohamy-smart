@@ -37,12 +37,13 @@ const arabicDigitMap: Record<string, string> = {
  '۹':'9',
 };
 
+export const isOpenCase = (status: number | string) => status === 0 || status === 'Open';
+
 const normalizeCaseStatus = (status: number | string, isActive?: boolean) => {
- const open = status === 0 || status ==='Open';
  return [
  String(status),
  isActive === false ?'مؤرشفة' :'نشطة',
- open ?'متداولة' :'منتهية',
+ isOpenCase(status) ?'متداولة' :'منتهية',
  ];
 };
 

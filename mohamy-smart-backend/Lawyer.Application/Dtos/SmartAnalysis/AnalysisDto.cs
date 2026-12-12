@@ -200,6 +200,12 @@ namespace Lawyer.Application.Dtos.SmartAnalysis
     {
         public Guid CaseId { get; set; }
         public string? RunId { get; set; }
+        public List<SelectedFinalRequirementsDefenseDto>? SelectedDefenses { get; set; }
+    }
+
+    public class SelectedFinalRequirementsDefenseDto : DefenseDetailDto
+    {
+        public string? Type { get; set; }
     }
 
     public class FinalPrayerItemDto
@@ -249,6 +255,8 @@ namespace Lawyer.Application.Dtos.SmartAnalysis
 
         [JsonPropertyName("lastSavedAt")]
         public DateTime? LastSavedAt { get; set; }
+
+        public DateTime? LatestContentSavedAt { get; set; }
     }
 
     public class DefenseAnalysisSummaryItemDto

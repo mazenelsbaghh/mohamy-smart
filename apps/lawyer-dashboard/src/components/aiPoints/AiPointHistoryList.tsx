@@ -1,5 +1,15 @@
-import { Card, CardBody } from '@heroui/react';
-import type { AiPointTransaction } from '../../redux/aiJobs/aiPointTypes';
+import './AiPointHistoryList.css';
+import type { AiPointTransaction, AiPointTransactionType } from '../../redux/aiJobs/aiPointTypes';
+
+const transactionLabels: Record<AiPointTransactionType, string> = {
+  Hold: 'حجز نقاط',
+  Charge: 'خصم نقاط',
+  Restore: 'إرجاع نقاط',
+  NoCharge: 'بدون خصم',
+};
+
+const numberFormat = new Intl.NumberFormat('ar-EG');
+const dateFormat = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' });
 
 type AiPointHistoryListProps = {
   items: AiPointTransaction[];
@@ -9,20 +19,30 @@ export function AiPointHistoryList({ items }: AiPointHistoryListProps) {
   if (items.length === 0) return null;
 
   return (
-    <div className="space-y-3" dir="rtl">
-      {items.map((item) => (
-        <Card key={item.id} className="shadow-sm">
-          <CardBody className="font-tajawal text-right">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>{item.messageAr}</span>
-              <span className="text-sm text-[var(--text-muted)]">{new Date(item.createdAt).toLocaleString('ar-EG')}</span>
+    <ul className="ai-point-history" dir="rtl" role="list" aria-label="عمليات النقاط">
+      {items.map(item => {
+        const createdAt = Date.parse(item.createdAt);
+        return (
+          <li key={item.id}>
+            <div className="ai-point-history-heading">
+              <strong>{item.messageAr}</strong>
+              {Number.isFinite(createdAt)
+                ? <time dateTime={item.createdAt}>{dateFormat.format(createdAt)}</time>
+                : <span>التاريخ غير متاح</span>}
             </div>
-            <div className="mt-2 text-sm text-[var(--text-muted)]">
-              {item.transactionType} - {item.points} نقطة - الرصيد بعد العملية: {item.balanceAfter}
-            </div>
-          </CardBody>
-        </Card>
-      ))}
-    </div>
+            <dl className="ai-point-history-values">
+              <div>
+                <dt>{transactionLabels[item.transactionType]}</dt>
+                <dd>{numberFormat.format(item.points)} نقطة</dd>
+              </div>
+              <div>
+                <dt>المستخدم والمحجوز وقت العملية</dt>
+                <dd>{numberFormat.format(item.balanceAfter)}</dd>
+              </div>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

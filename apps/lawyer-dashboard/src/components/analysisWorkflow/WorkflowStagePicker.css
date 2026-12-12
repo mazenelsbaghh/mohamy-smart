@@ -1,0 +1,128 @@
+.office-workflow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-block-start: -16px;
+  color: var(--office-muted);
+}
+.office-workflow-actions .office-link { min-height: 36px; }
+.office-workflow-actions > :last-child:not(.office-link) { margin-inline-start: auto; }
+.office-workspace :has(> .office-workflow-actions) > .office-heading { margin-block-end: 0; }
+
+.office-numbered-step-tabs { display: flex; margin-block-end: 14px; }
+.office-numbered-step-list {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--office-line);
+  border-radius: 12px;
+  background: var(--office-surface);
+}
+.office-numbered-step-list [role="tab"] {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  white-space: normal;
+}
+.office-numbered-step-list [data-slot="tabContent"] {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-inline-size: 100%;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--office-text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.office-numbered-step-list [data-slot="tabContent"] > span:last-child { min-width: 0; }
+.office-numbered-step-list [role="tab"][aria-disabled="true"] { opacity: 1; }
+.office-numbered-step-list [role="tab"][aria-disabled="true"] [data-slot="tabContent"] { color: var(--office-muted); }
+.office-numbered-step-list [role="tab"]:focus-visible {
+  outline: 2px solid var(--office-muted);
+  outline-offset: -2px;
+}
+.office-numbered-step-list [role="tab"][aria-selected="true"] { background: #213c32; }
+.office-numbered-step-list [role="tab"][aria-selected="true"] [data-slot="tabContent"] { color:#fffaf0; }
+.office-numbered-step-list [data-slot="cursor"] { display: none; }
+.office-numbered-step-number {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 25px;
+  block-size: 25px;
+  border: 1px solid var(--office-line);
+  border-radius: 50%;
+  font-size: 14px;
+}
+.office-numbered-step-list [aria-selected="true"] .office-numbered-step-number {
+  background: var(--office-accent);
+  border-color: transparent;
+  color: #221a0e;
+}
+.office-numbered-step-panel { padding: 0; min-width: 0; }
+
+.office-stage-picker { display: none; }
+.office-workflow-stage-region { scroll-margin-block-start: 16px; }
+.office-workflow-stage-content:focus-visible {
+  outline: 2px solid var(--office-muted);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+@media (max-width: 1099px) {
+  .office-workflow-actions > button { min-block-size: 44px; }
+
+  .office-stage-picker {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    margin-block-end: 14px;
+    color: var(--office-muted);
+    font-size: 15px;
+  }
+
+  .office-stage-picker select {
+    min-inline-size: 0;
+    min-block-size: 44px;
+    padding: 6px 10px;
+    border: 1px solid var(--office-line);
+    border-radius: 9px;
+    background: var(--office-surface);
+    color: var(--office-text);
+    font: 700 16px/1.4 Tajawal, sans-serif;
+  }
+
+  .office-stage-picker select:focus-visible {
+    outline: 2px solid var(--office-muted);
+    outline-offset: 3px;
+  }
+
+  .office-stage-picker ~ .office-numbered-step-tabs {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .office-workflow-status[data-opening='true']:not(:has(button:not(.office-workflow-back))) {
+    display: none;
+  }
+}
+
+.office-workspace div:has(> .office-workflow-actions) { row-gap:14px; }
+.office-workspace .office-workflow-actions { margin:0; }
+.office-workflow-actions .office-step-position { font-weight:700; }
+.office-workflow-stage-region:has(.office-facts-layout) { width:min(1060px,100%); margin-inline:auto; }
+@media(max-width: 767px) {
+  .office-workflow-actions .office-step-position { display:none; }
+}

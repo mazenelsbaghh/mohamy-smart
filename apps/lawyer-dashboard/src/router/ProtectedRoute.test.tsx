@@ -5,6 +5,11 @@ import { Provider } from'react-redux';
 import { configureStore } from'@reduxjs/toolkit';
 import ProtectedRoute from'./ProtectedRoute';
 
+// Keep the session check pending without sending a real HTTP request in jsdom.
+vi.mock('../redux/auth/thunk/thunkAuthMe', () => ({
+ default: () => ({ type: 'auth/me/pending' }),
+}));
+
 function makeStore(authState: Record<string, unknown>) {
  return configureStore({
  reducer: {
@@ -34,11 +39,15 @@ describe('ProtectedRoute', () => {
  vi.clearAllMocks();
  });
 
- it('renders nothing while auth status is unknown (loading)', () => {
+ it('shows the saved office theme while the session is checked', () => {
+ localStorage.setItem('theme', 'dark');
  const store = makeStore({ user: null, status:'unknown' });
- const { container } = renderWithRouter(store);
- expect(container.querySelector('[data-testid="dashboard-content"]')).toBeNull();
- expect(container.querySelector('[data-testid="login-page"]')).toBeNull();
+ renderWithRouter(store);
+ const loading = screen.getByRole('status');
+ expect(loading).toHaveTextContent('جارٍ فتح المكتب…');
+ expect(loading.closest('.office-opening')).toHaveClass('dark');
+ expect(screen.queryByTestId('dashboard-content')).not.toBeInTheDocument();
+ expect(screen.queryByTestId('login-page')).not.toBeInTheDocument();
  });
 
  it('redirects to login when unauthenticated', () => {

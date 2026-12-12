@@ -12,6 +12,14 @@ namespace Lawyer.Core.Models.Agenda
         
         [JsonIgnore]
         public Case Case { get; set; } = null!;
+
+        [NotMapped]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? CaseTitle { get; set; }
+
+        [NotMapped]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? CaseNumber { get; set; }
         
         public string Title { get; set; } = string.Empty;
         public DateTimeOffset Date { get; set; }

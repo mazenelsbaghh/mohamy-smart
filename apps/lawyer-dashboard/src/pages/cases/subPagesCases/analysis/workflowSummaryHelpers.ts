@@ -1,3 +1,8 @@
+import { deepCamelize } from '@mohamy/shared-utils';
+import type { TAppealBriefOutputs } from '../../../../redux/shared/workflowTypes';
+import { firstAppealText, readAppealFindings, readAppealItems, readAppealJudgment, readAppealRequests, readAppealSources } from './appealBrief/appealResults';
+import { readRulingAppealResult, readRulingDefects, rulingResultLines, rulingResultText } from './rulingAnalysis/rulingResults';
+
 // Shared helpers for workflow stages display (used by CaseSummary and CaseAnalysis)
 
 export const WORKFLOW_STAGES: Record<string, Array<{ outputKey: number; label: string }>> = {"defense-memo": [
@@ -85,27 +90,7 @@ export function extractSnippet(workflowKey: string, outputKey: number, output: u
  if (outputKey === 7 && typeof output ==='string') return (output as string).slice(0, 200);
  }
 
- if (workflowKey ==='appeal-brief') {
- if (outputKey === 1) {
- const jd = obj.judgmentData as Record<string, string> | undefined;
- if (jd?.courtName) return `${jd.courtName}${jd.caseNumber ?' —' + jd.caseNumber :''}`;
- return ((obj.courtInformation as string) ||'').slice(0, 150);
- }
- if (outputKey === 2) return ((obj.analysis as string) ||'').slice(0, 200);
- if (outputKey === 3) {
- const g = obj.grounds as string[] | undefined;
- if (g?.length) return g.slice(0, 2).join(' •');
- }
- if (outputKey === 4) {
- const r = (obj.substantiveRequests as string[] | undefined) || (obj.requests as string[] | undefined);
- if (r?.length) return r.slice(0, 2).join(' •');
- }
- if (outputKey === 5) {
- const l = obj.laws as string[] | undefined;
- if (l?.length) return l.slice(0, 2).join(' •');
- }
- if (outputKey === 6) return ((obj.fullAppealText as string) ||'').slice(0, 200);
- }
+ if (workflowKey ==='appeal-brief') return extractAppealSnippet(outputKey, output);
 
  if (workflowKey ==='admin-complaint') {
  if (outputKey === 1) return `${obj.complaintType ||''} — ${obj.targetAuthority ||''}`;
@@ -123,21 +108,22 @@ export function extractSnippet(workflowKey: string, outputKey: number, output: u
 
  if (workflowKey ==='ruling-analysis') {
  if (outputKey === 1) {
- const pts = obj.verdictPoints as string[] | undefined;
- if (pts?.length) return pts.slice(0, 2).join(' •');
- return ((obj.verdictSummary as string) ||'').slice(0, 200);
+ const points = rulingResultLines(obj.verdictPoints);
+ if (points.length) return points.slice(0, 2).join(' •');
+ return rulingResultText(obj.verdictSummary).slice(0, 200);
  }
  if (outputKey === 2) {
- const pts = obj.reasoningPoints as string[] | undefined;
- if (pts?.length) return pts.slice(0, 2).join(' •');
+ const reasons = rulingResultLines(obj.reasoningPoints);
+ return (reasons.length ? reasons : rulingResultLines(obj.keyFindings)).slice(0, 2).join(' •');
  }
  if (outputKey === 3) {
- const d = obj.defects as { description: string }[] | undefined;
- if (d?.length) return d.slice(0, 2).map(x => x.description).join(' •');
+ const { findings, emptyText } = readRulingDefects(obj.defects);
+ if (findings.length) return findings.slice(0, 2).map(finding => finding.description).join(' •');
+ return emptyText;
  }
  if (outputKey === 4) {
- const viable = obj.isAppealViable as boolean | undefined;
- return `${viable !== undefined ? (viable ?'الطعن مجدي' :'الطعن غير مجدي') :''} — ${(obj.conclusion as string) ||''}`.slice(0, 200);
+ const { assessment, conclusion } = readRulingAppealResult(output);
+ return [assessment, conclusion].filter(Boolean).join(' · ').slice(0, 200);
  }
  }
 
@@ -167,4 +153,25 @@ export function extractSnippet(workflowKey: string, outputKey: number, output: u
  if (Array.isArray(val) && val.length > 0 && typeof val[0] ==='string') return (val as string[]).slice(0, 2).join(' •');
  }
  return'تم الحفظ';
+}
+
+function extractAppealSnippet(step: number, rawOutput: unknown): string {
+  const output = deepCamelize(rawOutput);
+  switch (step) {
+    case 1: {
+      const { courtInformation } = readAppealJudgment((output as TAppealBriefOutputs[1]) ?? null);
+      return courtInformation?.slice(0, 150) ?? '';
+    }
+    case 2: {
+      const reasoning = output as TAppealBriefOutputs[2];
+      const findings = readAppealFindings(reasoning ?? null);
+      return firstAppealText(reasoning?.analysis, reasoning?.reasoningAnalysis, reasoning?.defectsSummary, findings[0]?.text)?.slice(0, 200) ?? '';
+    }
+    case 3: return readAppealItems((output as TAppealBriefOutputs[3])?.grounds).slice(0, 2).map(item => item.text).join(' • ');
+    case 4: return readAppealRequests((output as TAppealBriefOutputs[4]) ?? null).slice(0, 2).map(item => item.text).join(' • ');
+    case 5: return readAppealSources((output as TAppealBriefOutputs[5]) ?? null)
+      .flatMap(section => [...section.articles, ...section.principles]).slice(0, 2).map(item => item.text).join(' • ');
+    case 6: return firstAppealText((output as TAppealBriefOutputs[6])?.fullAppealText)?.slice(0, 200) ?? '';
+    default: return '';
+  }
 }

@@ -5,6 +5,7 @@ import { axiosErrorHandler } from"@mohamy/shared-api";
 type GenerateCaseArgs = {
  revisedText: string;
  availableCaseTypes?: { id: number; title: string }[];
+ inputFingerprint?: string;
 };
 
 const thunkGenerateCase = createAsyncThunk('ocr/thunkGenerateCase', async (args: GenerateCaseArgs | string, thunkAPI) => {

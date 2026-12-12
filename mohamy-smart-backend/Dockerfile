@@ -39,7 +39,7 @@ RUN ARCH_LIB_DIR="$(dirname "$(find /usr/lib -name 'libtesseract.so.5' | head -n
        done
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+    CMD curl -f http://localhost:8080/health/ready || exit 1
 
 EXPOSE 8080
 

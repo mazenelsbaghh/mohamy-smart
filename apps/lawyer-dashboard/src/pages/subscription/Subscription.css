@@ -8,3 +8,82 @@
     position: relative;
     z-index: 1;
 }
+
+.subscription-page .office-heading p { line-height: 1.55; color: var(--subscription-trail, #686b60); }
+.dark .subscription-page { --subscription-trail: var(--office-muted); }
+.subscription-overview { font-size: 19px; line-height: 1.55; }
+.subscription-overview-section { padding-block: 18px; }
+.subscription-overview-section + .subscription-overview-section {
+    border-block-start: 1px solid var(--subscription-section-line, #ddd);
+}
+
+.office-split.subscription-overview { grid-template-columns:minmax(292px, 1fr) minmax(0,2fr); }
+.subscription-account { min-width:0; background:var(--office-surface); border-radius:16px; border:1px solid var(--office-line); }
+.subscription-account .subscription-overview-section { padding:22px; }
+.subscription-account h2 { font-size:22px; font-weight:800; }
+.subscription-credit {
+  background:#213c32; border-radius:16px 16px 0 0; color:#fdf9ef; padding:24px;
+  display:grid; gap:12px;
+}
+.subscription-credit h2 { display:flex; align-items:center; gap:10px; }
+.subscription-credit p, .subscription-credit dl { font-size:16px; color:#dce8dc; }
+.subscription-credit dl:empty { display:none; }
+.subscription-credit dl div { display:flex; justify-content:space-between; }
+.subscription-credit progress {
+  width:100%; height:9px; border-radius:8px; overflow:hidden; appearance:none; background:#52675a; border:none;
+}
+.subscription-credit progress::-webkit-progress-bar { background:#52675a; }
+.subscription-credit progress::-webkit-progress-value { background:#efb552; }
+.subscription-credit progress::-moz-progress-bar { background:#efb552; }
+.subscription-points { font-size:34px; font-weight:800; }
+.subscription-overview .office-panel .subscription-overview-section { padding:0; }
+@media(max-width:850px){ .office-split.subscription-overview { grid-template-columns:minmax(0,1fr); } }
+.subscription-overview .office-secondary {
+    color: var(--subscription-action-ink, #303930);
+    border-color: var(--subscription-action-line, #d4d7cf);
+}
+
+.subscription-overview .subscription-costs { margin-top: 14px; line-height: normal; }
+.subscription-overview .subscription-costs :is(th, td) {
+    padding: 12px 8px;
+    border-color: var(--subscription-row-line, #e8e9e3);
+}
+.subscription-overview .subscription-costs thead th {
+    background: var(--subscription-table-head, #f6f7f3);
+    color: var(--subscription-table-ink, #5b6158);
+    border-color: var(--subscription-header-line, #e5e5dc);
+    font-size: 16px;
+    font-weight: 400;
+}
+.subscription-overview .subscription-costs tbody :is(th, td) { color: var(--subscription-body-ink, #242a28); }
+.subscription-overview .subscription-costs tbody th {
+    background: transparent;
+    font-weight: 700;
+}
+.subscription-overview .subscription-costs tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+
+.subscription-plan-line {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    padding-block: 6px;
+}
+.subscription-plan-line small { display: block; color: var(--subscription-caption, #595e57); font-size: 16px; }
+
+.subscription-history-body { padding: 0 clamp(18px, 5vw, 36px) 28px; color: var(--office-text); }
+.subscription-history-body .office-secondary { margin-top: 14px; }
+
+.dark .subscription-overview {
+    --subscription-action-line: var(--office-line);
+    --subscription-action-ink: var(--office-text);
+    --subscription-section-line: var(--office-line);
+    --subscription-row-line: var(--office-line);
+    --subscription-table-head: var(--office-soft);
+    --subscription-table-ink: var(--office-muted);
+    --subscription-header-line: var(--office-line);
+    --subscription-body-ink: var(--office-text);
+    --subscription-caption: var(--office-muted);
+}

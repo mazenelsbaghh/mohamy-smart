@@ -1,12 +1,12 @@
-import { CustomCard } from'@mohamy/shared-ui';
+import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
 import { useState, useEffect, useMemo } from 'react';
 
 import { Link, useNavigate } from'react-router-dom';
 import {
- IoArrowBackOutline, IoWarningOutline, IoDocumentTextOutline,
- IoCheckmarkCircle, IoFlash, IoList, IoBriefcaseOutline, IoPeopleOutline, IoAddOutline, IoTimeOutline,
+ IoDocumentTextOutline, IoFlash, IoList, IoBriefcaseOutline, IoPeopleOutline,
 } from'react-icons/io5';
 
+import { OfficeButton, OfficeContext } from '../../../components/office/OfficeUI';
 import { useAppDispatch, useAppSelector } from'../../../hooks/reduxHooks';
 import { WORKFLOW_CATALOG } from'./analysis/workflowCatalog';
 import { resetAiJobs } from '../../../redux/aiJobs/aiJobsSlice';
@@ -18,6 +18,7 @@ import { buildWorkflowSnapshotPayload } from '../../../redux/shared/workflowSnap
 
 import api from '../../../APIs/api';
 import type { DraftWorkflowState } from'../../../redux/shared/workflowTypes';
+import { caseFilePath, type CaseWorkflowState } from '../caseFileNavigation';
 
 type DbSnapshot = {
  id: number;
@@ -42,9 +43,11 @@ async function createSnapshotInDb(workflowKey: string, caseId: string, state: Dr
 
 
 
-const CaseAnalysis = ({ caseId, facts }: { caseId: string; facts: string }) => {
+const CaseAnalysis = ({ caseId, workflowState }: { caseId: string; workflowState: CaseWorkflowState }) => {
  const dispatch = useAppDispatch();
  const navigate = useNavigate();
+ const { facts, caseDirectorySearch, caseClientOrigin } = workflowState;
+ const caseState = { caseDirectorySearch, caseClientOrigin };
 
  const [dbSnapshots, setDbSnapshots] = useState<DbSnapshot[]>([]);
  const aiJobsState = useAppSelector((s) => s.aiJobs);
@@ -99,9 +102,7 @@ const CaseAnalysis = ({ caseId, facts }: { caseId: string; facts: string }) => {
  { key:"ruling-analysis", state: rulingAnalysis, isSaved: Boolean(rulingAnalysis.workflowId || rulingAnalysis.outputs[1] || rulingAnalysis.outputs[4]) },
  { key:"legal-warning", state: legalWarning, isSaved: Boolean(legalWarning.workflowId || legalWarning.outputs[1] || legalWarning.outputs[3]) },
  { key:"exec-request", state: execRequest, isSaved: Boolean(execRequest.workflowId || execRequest.outputs[1] || execRequest.outputs[3]) },
- ].filter(d => d.isSaved);
-
-  const hasExistingAnalysis = drafts.length > 0;
+ ].filter(d => d.isSaved && d.state.caseId === caseId);
 
   const isWorkflowCompletedLocal = (draftKey: string, draftState: DraftWorkflowState) => {
   return sharedIsWorkflowCompleted(draftState.outputs, draftKey) || draftState.status === 'Completed';
@@ -160,11 +161,8 @@ const CaseAnalysis = ({ caseId, facts }: { caseId: string; facts: string }) => {
  return { label:'قيد التقدم', icon: <IoDocumentTextOutline className="text-lg" /> };
  };
 
- const hasCompleted = drafts.some(d => isWorkflowCompletedLocal(d.key, d.state));
-
  const factsCount = facts?.split(/\n+/).map(i => i.trim()).filter(Boolean).length ?? 0;
  const hasFacts = factsCount > 0;
- const formattedFactsCount = new Intl.NumberFormat('en-US').format(factsCount);
  const canStartAnalysis = Boolean(caseId && hasFacts);
 
   const buildHref = (route: string, workflowId?: number | null) => sharedBuildHref(route, workflowId ?? null, caseId);
@@ -188,242 +186,104 @@ const CaseAnalysis = ({ caseId, facts }: { caseId: string; facts: string }) => {
   }
 
   if (workflowKey === 'defense-memo' || workflowKey === 'preparing-statement-of-claims') {
-  navigate(`/cases/${caseId}/document-selection/${route}?fresh=1`, { state: facts });
+  navigate(`/cases/${caseId}/document-selection/${route}?fresh=1`, { state: workflowState });
   return;
   }
 
  const thunks = workflowThunks[workflowKey as keyof typeof workflowThunks];
  if (!thunks) {
- navigate(`/cases/${caseId}/document-selection/${route}`, { state: facts });
+ navigate(`/cases/${caseId}/document-selection/${route}`, { state: workflowState });
  return;
  }
 
  try {
  const created = await dispatch(thunks.startNewRun({ caseId })).unwrap();
- navigate(`/cases/${caseId}/document-selection/${route}?workflowId=${created.id}`, { state: facts });
+ navigate(`/cases/${caseId}/document-selection/${route}?workflowId=${created.id}`, { state: workflowState });
  } catch (error) {
  import('sileo').then(({ sileo }) => sileo.error({ title: typeof error === 'string' ? error : 'تعذر بدء نسخة جديدة من المسار' }));
  }
  };
 
  if (!caseId) {
- return (
- <div className='flex flex-col gap-6 mt-2'>
- <CustomCard className="border shadow-sm text-center py-10 px-4" style={{ borderColor:"var(--danger-soft)", backgroundColor:"color-mix(in srgb, var(--danger-soft) 65%, var(--surface-color) 35%)" }}>
- <IoWarningOutline className="mx-auto text-4xl text-[var(--danger-color)] mb-4" />
- <h3 className="text-lg font-bold text-[var(--title-color)] mb-2">تعذر فتح مسار التحليل لهذه القضية.</h3>
- <p className="app-text-muted text-sm">أعد تحميل الصفحة ثم حاول مرة أخرى.</p>
- </CustomCard>
- </div>
- );
+   return <section className="office-panel office-case-workflow-empty" role="alert">
+     <h2>تعذّر فتح مسارات هذه القضية.</h2>
+     <p>أعد تحميل الصفحة ثم حاول مرة أخرى.</p>
+   </section>;
  }
 
  return (
- <div className='flex flex-col gap-6 mt-2'>
- {/* Header */}
- <CustomCard className="border app-border shadow-sm">
- <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
- <div>
- <span className="text-xs font-semibold text-[var(--main-color)] bg-[var(--accent-soft)] px-2 py-1 rounded-md mb-2 inline-block border border-[var(--accent-soft-strong)]">التحليل القانوني الذكي</span>
- <h2 className="text-xl font-bold text-[var(--title-color)] mb-2">
- {hasCompleted ?'تم إنجاز مسارات في هذه القضية' : hasExistingAnalysis ?'يوجد تحليل محفوظ لهذه القضية' :'ابدأ مساراً جديداً من الوقائع الحالية'}
- </h2>
- <p className="text-sm app-text-muted max-w-2xl leading-relaxed">
- {hasCompleted
- ?'تم إنجاز مسار واحد أو أكثر بالكامل. يمكنك مراجعة تفاصيل المراحل من تبويب ملخص القضية.'
- : hasExistingAnalysis
- ?'تم حفظ بيانات التحليل السابق. يمكنك استكمال من حيث توقفت أو بدء تحليل جديد.'
- :'اختر نوع المسار، وسنحمّل الوقائع المسجلة إلى الخطوات التالية تلقائيًا.'}
- </p>
- </div>
- <div className="app-surface-soft px-4 py-3 rounded-lg text-center min-w-[140px] border app-border">
- <span className="block text-xs app-text-muted mb-1">عدد الوقائع المسجلة</span>
- <strong className="block text-2xl text-[var(--main-color)]">{formattedFactsCount}</strong>
- </div>
- </div>
- </CustomCard>
+   <div className="office-split office-case-workflow-split">
+     <section className="office-panel" aria-labelledby="case-analysis-heading">
+       <header className="office-case-workflow-head">
+         <div className="office-case-workflow-details">
+           <h2 id="case-analysis-heading">مسارات العمل</h2>
+           {!hasFacts && <p className="office-case-workflow-meta">أضف الوقائع قبل بدء مسار جديد.</p>}
+         </div>
+         {canStartAnalysis ? <Link className="office-primary" to={`/cases/${caseId}/document-selection`} state={workflowState}>
+           <Plus size={18} strokeWidth={1.65} aria-hidden />
+           بدء مسار جديد
+         </Link> : <Link className="office-primary" to={caseFilePath(caseId, 'facts')} state={caseState}>
+           <ArrowLeft size={18} strokeWidth={1.65} aria-hidden />
+           فتح الوقائع
+         </Link>}
+       </header>
 
- {!hasFacts && (
- <CustomCard className="border shadow-sm text-center py-10 px-4" style={{ borderColor:"var(--accent-soft-strong)", backgroundColor:"var(--accent-soft)" }}>
- <IoWarningOutline className="mx-auto text-4xl text-orange-500 mb-4" />
- <h3 className="text-lg font-bold text-[var(--title-color)] mb-2">لا توجد وقائع مسجلة يمكن البدء منها.</h3>
- <p className="text-[var(--main-color)] text-sm">أكمل الوقائع أولًا من تبويب التفاصيل، ثم ارجع هنا لبدء التحليل.</p>
- </CustomCard>
- )}
+       <ul className="office-case-workflow-list">
+         {WORKFLOW_CATALOG.map(catalogItem => {
+           const draft = drafts.find(entry => entry.key === catalogItem.id);
+           const stage = draft ? getAnalysisStage(draft.key, draft.state) : null;
+           const activeJob = activeJobByWorkflow[catalogItem.id];
+           const activeJobLabel = activeJob ? getAiJobProgressLabel(activeJob) : null;
+           const completed = draft ? isWorkflowCompletedLocal(draft.key, draft.state) : false;
+           const inProgress = Boolean(draft && !completed);
+           const snapshotCount = dbSnapshots.filter(snapshot =>
+             snapshot.workflowType === catalogItem.id && snapshot.caseId === caseId).length;
+           const versionCount = snapshotCount + (draft ? 1 : 0);
+           const status = activeJob ? 'جارٍ التنفيذ' : completed ? 'منجزة' : inProgress ? 'مسودة' : 'لم تبدأ';
+           const actionLabel = activeJob ? activeJobLabel ?? 'جاري التنفيذ'
+             : completed ? 'مراجعة النسخة الحالية' : inProgress ? 'استكمال النسخة الحالية' : 'ابدأ';
 
- {/* Workflow table */}
- <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
- <CustomCard className="col-span-1 lg:col-span-2 border app-border shadow-sm overflow-hidden p-0">
- <div className="px-6 pt-5 pb-4 border-b app-border">
- <h3 className="text-lg font-bold text-[var(--title-color)] mb-1">مسارات العمل</h3>
- <p className="text-sm app-text-muted leading-relaxed">
- {hasExistingAnalysis
- ?'اختر مساراً لاستكماله أو بدء مسار جديد.'
- :'اختر مسار العمل (Workflow) المناسب للبدء. سيتم حفظ المسودة تلقائياً خلال كل مرحلة.'}
- </p>
- </div>
-
- <div className="hidden sm:grid grid-cols-[2fr_1fr_1.5fr_auto] gap-3 px-6 py-2 app-surface-soft border-b app-border text-xs font-semibold app-text-muted text-end">
- <span>المسار</span>
- <span>الحالة</span>
- <span>المرحلة الحالية</span>
- <span />
- </div>
-
- <div className="divide-y app-border">
- {WORKFLOW_CATALOG.map((catalogItem, idx) => {
- const draft = drafts.find(d => d.key === catalogItem.id);
- const stage = draft ? getAnalysisStage(draft.key, draft.state) : null;
- const activeJob = activeJobByWorkflow[catalogItem.id];
- const activeJobLabel = activeJob ? getAiJobProgressLabel(activeJob) : null;
- const isCompleted = draft ? isWorkflowCompletedLocal(draft.key, draft.state) : false;
- const isRunning = Boolean(activeJob);
- const isInProgress = Boolean((draft && !isCompleted) || isRunning);
- // All 7 workflows now use the unified WorkflowSnapshots system on the backend.
- const workflowDbSnapshots = dbSnapshots.filter(s => s.workflowType === catalogItem.id);
- const archivedVersions: Array<{ id: number | string; createdAt: string; label?: string | null }> =
- workflowDbSnapshots.map(s => ({ id: s.id, createdAt: s.createdAt, label: s.label }));
- const versionCount = workflowDbSnapshots.length + (draft ? 1 : 0);
- const rowBg = idx % 2 === 0 ?'app-surface' :'app-surface-soft';
-
- return (
- <div
- key={catalogItem.id}
- className={`${rowBg} grid grid-cols-1 sm:grid-cols-[2fr_1fr_1.5fr_auto] gap-2 sm:gap-3 px-6 py-3.5 items-center transition-colors hover:bg-[var(--accent-soft)] cursor-pointer`}
- >
- <div className="flex items-center gap-2.5">
- <div
- className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isRunning ?'text-[var(--main-color)]' : isCompleted ?'text-[var(--blue-color)]' : isInProgress ?'text-[var(--success-color)]' :'app-text-muted'}`}
- style={{ backgroundColor: isRunning ?'var(--accent-soft)' : isCompleted ?'var(--info-soft)' : isInProgress ?'var(--success-soft)' :'var(--surface-soft)' }}
- >
- <catalogItem.icon className="text-base" />
- </div>
- <span className="font-semibold text-sm text-[var(--title-color)]">{catalogItem.label}</span>
- </div>
-
- <div>
- {isRunning ? (
- <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--main-color)] border border-[var(--accent-soft-strong)]">
- <IoTimeOutline className="text-xs" /> جاري التنفيذ
- </span>
- ) : isCompleted ? (
- <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--info-soft)] text-[var(--blue-color)] border border-[var(--info-soft)]">
- <IoCheckmarkCircle className="text-xs" /> منجزة
- </span>
- ) : isInProgress ? (
- <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--success-soft)] text-[var(--success-color)] border border-[var(--success-soft)]">
- <IoFlash className="text-xs" /> مسودة
- </span>
- ) : (
- <span className="text-xs app-text-muted">لم تبدأ</span>
- )}
- </div>
-
- <div className="text-xs app-text-muted">
- {isRunning && activeJobLabel ? (
- <span className="flex items-center gap-1 text-[var(--main-color)] font-bold"><IoTimeOutline />{activeJobLabel}</span>
- ) : stage ? (
- <div className="flex flex-col gap-1">
- <span className="flex items-center gap-1">{stage.icon}{stage.label}</span>
- {versionCount > 1 && (
- <span className="text-[11px] app-text-subtle">{versionCount} نسخة</span>
- )}
- </div>
- ) : (
- <span className="app-text-muted">—</span>
- )}
- </div>
-
- <div className="flex flex-col sm:items-end gap-2">
- <div className="flex flex-wrap justify-end gap-2">
-            <Link
-               to={buildHref(catalogItem.route, draft?.state.workflowId)}
-              state={facts}
-              className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors
-                ${isRunning
-                  ? "bg-[var(--main-color)] text-white hover:brightness-95 shadow-sm"
-                  : isCompleted
-                  ? "bg-[var(--main-color)] text-white hover:brightness-95 shadow-sm" 
-                  : isInProgress 
-                    ? "bg-blue-600 text-white hover:bg-blue-700 shadow-sm" 
-                    : canStartAnalysis 
-                      ? "border border-[var(--main-color)] text-[var(--main-color)] hover:bg-[var(--accent-soft)]" 
-                      : "border app-border text-[var(--text-color)] cursor-not-allowed pointer-events-none opacity-60"}`}
-              onClick={(e) => { if (!canStartAnalysis && !draft && !activeJob) e.preventDefault(); }}
-            >
-              {isRunning ? activeJobLabel ?? "جاري التنفيذ" : isCompleted ? "مراجعة النسخة الحالية" : isInProgress ? "استكمال النسخة الحالية" : "ابدأ"}
-              <IoArrowBackOutline />
-            </Link>
-            {(isInProgress || isCompleted) && (
-            <button
-              type="button"
-              onClick={() => void handleStartNewVersion(catalogItem.id, catalogItem.route)}
-              disabled={!canStartAnalysis}
-              className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
-                canStartAnalysis 
-                  ? "border border-[var(--main-color)] text-[var(--main-color)] hover:bg-[var(--accent-soft)] bg-white dark:bg-transparent" 
-                  : "border app-border text-[var(--text-color)] cursor-not-allowed opacity-60"
-              }`}
-            >
-              بدء واحدة جديدة
-              <IoAddOutline />
-            </button>
-            )}
-          </div>
-
-           {archivedVersions.length > 0 && (
-             <button
-               type="button"
-               onClick={() => navigate(`/cases/${caseId}`, { state: { activeTab: 'history' } })}
-               className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--main-color)] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-strong)] px-3 py-1 rounded-full border border-[var(--accent-soft-strong)] transition-colors cursor-pointer mt-1"
-             >
-               <IoArrowBackOutline className="text-[10px]" />
-               {archivedVersions.length} نسخة سابقة
-             </button>
-           )}
-        </div>
-      </div>
-    );
-  })}
- </div>
- <div className="px-6 py-3 border-t app-border app-surface-soft flex items-center justify-between gap-3">
- <small className="text-xs app-text-muted">يمكنك تعديل الوقائع لاحقًا قبل اعتماد النتيجة النهائية.</small>
- <Link
- to={`/cases/${caseId}/document-selection`}
- state={facts}
- aria-disabled={!canStartAnalysis}
- tabIndex={canStartAnalysis ? 0 : -1}
- className={`inline-flex items-center gap-2 px-5 py-2 rounded-full font-bold text-sm text-white transition-colors shrink-0
- ${!canStartAnalysis ?'cursor-not-allowed opacity-70' :'bg-[var(--main-color)] hover:bg-opacity-90 hover:shadow-md'}`}
- style={!canStartAnalysis ? { backgroundColor:"var(--border-strong)" } : undefined}
- onClick={(e) => { if (!canStartAnalysis) e.preventDefault(); }}
- >
- بدء مسار جديد
- <IoArrowBackOutline />
- </Link>
- </div>
- </CustomCard>
-
- {/* Side notes */}
- <div className="col-span-1 flex flex-col gap-4">
- <CustomCard className="border shadow-sm" style={{ borderColor:"var(--info-soft)", backgroundColor:"color-mix(in srgb, var(--info-soft) 70%, var(--surface-color) 30%)" }}>
- <span className="text-xs font-semibold text-[var(--blue-color)] mb-1 block">ملاحظة 1</span>
- <strong className="block text-[var(--title-color)] text-sm mb-2">سيتم استخدام الوقائع الحالية</strong>
- <p className="text-xs app-text-subtle leading-relaxed">
- <span className="font-bold">{formattedFactsCount} واقعة جاهزة للانتقال</span>. لن تحتاج إلى إعادة إدخالها مرة أخرى عند بدء الإعداد.
- </p>
- </CustomCard>
-
- <CustomCard className="border shadow-sm" style={{ borderColor:"var(--accent-soft-strong)", backgroundColor:"color-mix(in srgb, var(--accent-soft) 70%, var(--surface-color) 30%)" }}>
- <span className="text-xs font-semibold text-[var(--main-color)] mb-1 block">ملاحظة 2</span>
- <strong className="block text-[var(--title-color)] text-sm mb-2">المخرجات المتاحة</strong>
- <p className="text-xs app-text-subtle leading-relaxed">
- <span className="font-bold">مذكرة دفاع أو صحيفة دعوى</span>. اختر المسار الأنسب الآن، ويمكنك الرجوع وتغييره في أي وقت.
- </p>
- </CustomCard>
- </div>
- </div>
- </div>
+           return (
+             <li key={catalogItem.id} className="office-case-workflow-head office-case-workflow-row">
+               <div className="office-case-workflow-details">
+                 <div className="office-case-workflow-title">
+                   <span className="office-record-icon"><catalogItem.icon aria-hidden /></span>
+                   <h3>{catalogItem.label}</h3>
+                   <span className="office-status" data-status={draft || activeJob ? undefined : 'inactive'}>{status}</span>
+                 </div>
+                 {(stage || versionCount > 1) && <div className="office-case-workflow-meta">
+                   {stage && <span>{stage.icon}{stage.label}</span>}
+                   {versionCount > 1 && <span>{versionCount.toLocaleString('ar-EG')} نسخة</span>}
+                 </div>}
+               </div>
+               <div className="office-case-workflow-actions">
+                 {canStartAnalysis || draft || activeJob
+                   ? <Link className="office-secondary" to={buildHref(catalogItem.route, draft?.state.workflowId)} state={workflowState}>
+                     {actionLabel}<ArrowLeft size={17} strokeWidth={1.65} aria-hidden />
+                   </Link>
+                   : <OfficeButton secondary disabled>{actionLabel}</OfficeButton>}
+                 {(inProgress || completed) && <button type="button" className="office-link"
+                   onClick={() => void handleStartNewVersion(catalogItem.id, catalogItem.route)} disabled={!canStartAnalysis}>
+                   بدء واحدة جديدة
+                 </button>}
+                 {snapshotCount > 0 && <Link className="office-link" to={caseFilePath(caseId, 'history')}
+                   replace state={caseState}>
+                   {snapshotCount.toLocaleString('ar-EG')} نسخة سابقة
+                 </Link>}
+               </div>
+             </li>
+           );
+         })}
+       </ul>
+     </section>
+     <OfficeContext title="وقائع القضية" icon={ListChecks} rows={[
+       ['الوقائع المسجلة', factsCount.toLocaleString('ar-EG')],
+     ]}>
+       {hasFacts && <Link className="office-link min-h-11" to={caseFilePath(caseId, 'facts')} state={caseState}>
+         مراجعة الوقائع<ArrowLeft size={16} strokeWidth={1.65} aria-hidden />
+       </Link>}
+     </OfficeContext>
+   </div>
  );
 };
 

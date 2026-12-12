@@ -20,8 +20,18 @@ namespace Lawyer.Tests.Services;
 
 public class ClarifyFactsServiceTests
 {
-    [Fact]
-    public async Task EvaluateFactsGapsAsync_ShouldChargePoint_AfterQuestionsAreParsed()
+    private const string SelectedFact = "تسلّم الموكل الخطاب";
+    private const string UnselectedFact = "واقعة من ملف آخر";
+
+    [Theory]
+    [InlineData("{\"questions\":[\"هل يوجد عقد؟\"]}", true, 1, null, true)]
+    [InlineData("{\"questions\":[]}", true, 0, null, true)]
+    [InlineData("{}", false, 0, null, true)]
+    [InlineData("{\"questions\":[{}]}", false, 0, null, true)]
+    [InlineData("{\"questions\":[]}", true, 0, SelectedFact, true)]
+    [InlineData("{\"questions\":[]}", false, 0, "واقعة غير محفوظة", false)]
+    public async Task EvaluateFactsGapsAsync_UsesTheRequestedFactsAndChargesOnlyForValidResponses(
+        string json, bool successful, int count, string? selectedFact, bool invokesProvider)
     {
         var root = Path.Combine(Path.GetTempPath(), $"clarify-{Guid.NewGuid():N}");
         var promptsDir = Path.Combine(root, "wwwroot", "prompts", "Global");
@@ -36,7 +46,8 @@ public class ClarifyFactsServiceTests
             Id = caseId,
             LawyerId = lawyerId,
             CaseType = new CaseType { Id = 1, Title = "مدني" },
-            Facts = "وقائع مكتوبة",
+            Facts = "تسلّم الموكل\nالخطاب\n\n" + UnselectedFact,
+            Description = UnselectedFact,
             ClientName = "المدعي",
             ApponentName = "المدعى عليه"
         };
@@ -60,16 +71,16 @@ public class ClarifyFactsServiceTests
                 StatusCode = System.Net.HttpStatusCode.OK
             });
 
+        string? providerPrompt = null;
         var aiProvider = new Mock<IAIProvider>();
         aiProvider.Setup(x => x.SendChatCompletionAsync(
                 It.IsAny<string>(),
                 It.IsAny<string>(),
                 It.Is<AIRequestOptions>(o => o.MaxTokens == AIRequestOptions.GeminiMaxOutputTokens),
                 It.IsAny<CancellationToken>()))
+            .Callback<string, string, AIRequestOptions, CancellationToken>((prompt, _, _, _) => providerPrompt = prompt)
             .ReturnsAsync(Result<AIResponse>.Success(new AIResponse(
-                """
-                {"questions":[{"questionText":"هل يوجد عقد؟","suggestedOptions":["نعم","لا"]}]}
-                """,
+                json,
                 new AIUsageMetadata(10, 20, 30))));
 
         var aiFactory = new Mock<IAIProviderFactory>();
@@ -108,10 +119,27 @@ public class ClarifyFactsServiceTests
                 pointAccounting.Object,
                 new PromptTemplateCache(root));
 
-            var result = await sut.EvaluateFactsGapsAsync(new ClarifyFactsRequestDto { CaseId = caseId }, userId, CancellationToken.None);
+            var result = await sut.EvaluateFactsGapsAsync(new ClarifyFactsRequestDto
+            {
+                CaseId = caseId,
+                SelectedFacts = selectedFact == null ? null : new List<string> { selectedFact }
+            }, userId, CancellationToken.None);
 
-            result.Succeeded.Should().BeTrue();
-            result.Data!.Questions.Should().ContainSingle();
+            result.Succeeded.Should().Be(successful);
+            if (successful) result.Data!.Questions.Should().HaveCount(count);
+            if (!invokesProvider)
+            {
+                providerPrompt.Should().BeNull();
+                result.StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
+            }
+            else if (selectedFact != null)
+            {
+                providerPrompt.Should().Contain(selectedFact).And.NotContain(UnselectedFact);
+            }
+            else
+            {
+                providerPrompt.Should().Contain(UnselectedFact);
+            }
             pointAccounting.Verify(x => x.ChargeSuccessfulDirectActionAsync(
                 lawyerId,
                 AiStepType.ClarifyFacts,
@@ -120,7 +148,7 @@ public class ClarifyFactsServiceTests
                 "clarify-facts",
                 null,
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>()), Times.Once);
+                It.IsAny<CancellationToken>()), successful ? Times.Once() : Times.Never());
         }
         finally
         {

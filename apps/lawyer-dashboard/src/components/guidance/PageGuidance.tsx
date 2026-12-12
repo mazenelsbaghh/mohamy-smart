@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from'react';
 import { createPortal } from'react-dom';
 import {
  BookOpenCheck,
@@ -15,11 +15,13 @@ import {
 import type { GuidedTourStep, PageGuidanceContent } from'./guidanceContent';
 import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
 import thunkDismissGuidance from '../../redux/auth/thunk/thunkDismissGuidance';
+
 import'./PageGuidance.css';
 
 const YOUTUBE_VIDEO_ID = 'RLO_qRNAu0s';
 
 type PageGuidanceProps = {
+ autoOpen?: boolean;
  content: PageGuidanceContent;
  className?: string;
 };
@@ -103,11 +105,15 @@ const buildFallbackSteps = (content: PageGuidanceContent): GuidedTourStep[] => [
  } satisfies GuidedTourStep,
 ];
 
-const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
+const PageGuidance = ({ content, className ='', autoOpen = true }: PageGuidanceProps) => {
  const dispatch = useAppDispatch();
  const user = useAppSelector((state) => state.auth.user);
  const titleId = useId();
  const descriptionId = useId();
+ const launcherRef = useRef<HTMLButtonElement>(null);
+ const dialogRef = useRef<HTMLDialogElement>(null);
+ const closeRef = useRef<HTMLButtonElement>(null);
+ const openedFromLauncher = useRef(false);
  const dismissStorageKey = useMemo(() => `mohamy:page-guidance:${content.key}:dismissed`, [content.key]);
  const sessionClosedKey = useMemo(() => `${dismissStorageKey}:closed`, [dismissStorageKey]);
  const steps = useMemo(() => content.tourSteps?.length ? content.tourSteps : buildFallbackSteps(content), [content]);
@@ -125,7 +131,7 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  const [isOpen, setIsOpen] = useState(() => {
    const local = getDismissedValue(dismissStorageKey);
    const server = user?.dismissedGuidanceKeys?.includes(content.key) ?? false;
-   return !local && !server && !getSessionClosedValue(sessionClosedKey);
+   return autoOpen && !local && !server && !getSessionClosedValue(sessionClosedKey);
  });
  
  const [activeStepIndex, setActiveStepIndex] = useState(0);
@@ -134,13 +140,26 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  const isFirstStep = activeStepIndex <= 0;
  const isLastStep = activeStepIndex >= steps.length - 1;
 
+ useLayoutEffect(() => {
+   if (isOpen && !isDismissed) {
+     const dialog = dialogRef.current;
+     if (!dialog) return;
+     dialog.showModal();
+     closeRef.current?.focus({ preventScroll: true });
+     return () => dialog.close();
+   } else if (openedFromLauncher.current) {
+     launcherRef.current?.focus({ preventScroll: true });
+     openedFromLauncher.current = false;
+   }
+ }, [isDismissed, isOpen]);
+
  useEffect(() => {
  const dismissed = getDismissedValue(dismissStorageKey) || (user?.dismissedGuidanceKeys?.includes(content.key) ?? false);
  const sessionClosed = getSessionClosedValue(sessionClosedKey);
  setIsDismissed(dismissed);
- setIsOpen(!dismissed && !sessionClosed);
+ setIsOpen(autoOpen && !dismissed && !sessionClosed);
  setActiveStepIndex(0);
- }, [dismissStorageKey, sessionClosedKey, user?.dismissedGuidanceKeys, content.key]);
+ }, [autoOpen, dismissStorageKey, sessionClosedKey, user?.dismissedGuidanceKeys, content.key]);
 
  const closeForNow = useCallback(() => {
  setSessionClosedValue(sessionClosedKey, true);
@@ -156,24 +175,16 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  }
  }, [dismissStorageKey, user, content.key, dispatch]);
 
- useEffect(() => {
- if (!isOpen) return;
-
- const handleKeyDown = (event: KeyboardEvent) => {
- if (event.key ==='Escape') {
- closeForNow();
- }
+ const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
  if (event.key ==='ArrowLeft') {
+ event.preventDefault();
  setActiveStepIndex((current) => Math.min(current + 1, steps.length - 1));
  }
  if (event.key ==='ArrowRight') {
+ event.preventDefault();
  setActiveStepIndex((current) => Math.max(current - 1, 0));
  }
  };
-
- window.addEventListener('keydown', handleKeyDown);
- return () => window.removeEventListener('keydown', handleKeyDown);
- }, [isOpen, steps.length, closeForNow]);
 
  const goPrevious = () => {
  setActiveStepIndex((current) => Math.max(current - 1, 0));
@@ -190,22 +201,27 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  if (typeof document ==='undefined') return null;
 
  if (isDismissed || !isOpen) {
- return createPortal(
+ const label = content.video ? 'فيديو الصفحة' : 'إرشاد الصفحة';
+ const launcher = (
  <button
+ ref={launcherRef}
  type="button"
- className="page-guidance-launcher"
+ className="page-guidance-launcher page-guidance-launcher--compact"
  onClick={() => {
+ openedFromLauncher.current = true;
  setSessionClosedValue(sessionClosedKey, false);
  setIsDismissed(false);
  setIsOpen(true);
  }}
  aria-label={content.video ?'فتح فيديو شرح الصفحة' :'فتح إرشاد الصفحة'}
+ title={label}
+ aria-haspopup="dialog"
  >
  <CirclePlay size={18} aria-hidden="true" />
- <span>{content.video ?'فيديو الصفحة' :'إرشاد الصفحة'}</span>
- </button>,
- document.body
+ <span>شرح<span className="hidden lg:inline"> الصفحة</span></span>
+ </button>
  );
+ return launcher;
  }
 
  if (!activeStep) return null;
@@ -217,13 +233,13 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  const aiGuidance = activeStep.tone ==='ai' ? content.ai : undefined;
 
  return createPortal(
- <div className={rootClassName} role="presentation" onClick={closeForNow}>
+ <dialog ref={dialogRef} className={rootClassName} aria-labelledby={titleId} aria-describedby={descriptionId}
+  onClick={closeForNow} onKeyDown={handleKeyDown} onCancel={event => {
+    event.preventDefault();
+    closeForNow();
+  }}>
  <div
  className="page-guidance-dialog"
- role="dialog"
- aria-modal="true"
- aria-labelledby={titleId}
- aria-describedby={descriptionId}
  onClick={(event) => event.stopPropagation()}
  >
  <div className="page-guidance-dialog__header">
@@ -241,6 +257,7 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  </div>
 
  <button
+ ref={closeRef}
  type="button"
  className="page-guidance-dialog__icon-button"
  onClick={closeForNow}
@@ -359,7 +376,7 @@ const PageGuidance = ({ content, className ='' }: PageGuidanceProps) => {
  </div>
  </div>
  </div>
- </div>
+ </dialog>
  , document.body);
 };
 

@@ -961,6 +961,56 @@ namespace Lawyer.Infrastructure.Migrations
                     b.ToTable("CaseInternalRegulations", (string)null);
                 });
 
+            modelBuilder.Entity("Lawyer.Core.Models.CaseSourceDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Content")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FileType")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("PageNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReviewedText")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(220)
+                        .HasColumnType("nvarchar(220)");
+
+                    b.Property<int?>("TotalPages")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseId", "CreatedAtUtc");
+
+                    b.ToTable("CaseSourceDocuments", (string)null);
+                });
+
             modelBuilder.Entity("Lawyer.Core.Models.CaseType", b =>
                 {
                     b.Property<int>("Id")
@@ -2804,6 +2854,7 @@ namespace Lawyer.Infrastructure.Migrations
                         .HasColumnType("nvarchar(3000)");
 
                     b.Property<string>("GeneratedContent")
+                        .IsConcurrencyToken()
                         .HasMaxLength(50000)
                         .HasColumnType("nvarchar(max)");
 
@@ -3028,6 +3079,37 @@ namespace Lawyer.Infrastructure.Migrations
                     b.HasIndex("ReceiverId");
 
                     b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("Lawyer.Core.Models.OfficeContractTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Clauses")
+                        .IsRequired()
+                        .HasMaxLength(3000)
+                        .HasColumnType("nvarchar(3000)");
+
+                    b.Property<string>("ContractTypeCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("LawyerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LawyerId", "Title");
+
+                    b.ToTable("OfficeContractTemplates", (string)null);
                 });
 
             modelBuilder.Entity("Lawyer.Core.Models.Otp", b =>
@@ -3967,6 +4049,17 @@ namespace Lawyer.Infrastructure.Migrations
                     b.Navigation("InternalRegulation");
                 });
 
+            modelBuilder.Entity("Lawyer.Core.Models.CaseSourceDocument", b =>
+                {
+                    b.HasOne("Lawyer.Core.Models.Case", "Case")
+                        .WithMany()
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Case");
+                });
+
             modelBuilder.Entity("Lawyer.Core.Models.Client", b =>
                 {
                     b.HasOne("Lawyer.Core.Models.Lawyer", "Lawyer")
@@ -4253,6 +4346,17 @@ namespace Lawyer.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Receiver");
+                });
+
+            modelBuilder.Entity("Lawyer.Core.Models.OfficeContractTemplate", b =>
+                {
+                    b.HasOne("Lawyer.Core.Models.Lawyer", "Lawyer")
+                        .WithMany()
+                        .HasForeignKey("LawyerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Lawyer");
                 });
 
             modelBuilder.Entity("Lawyer.Core.Models.Otp", b =>

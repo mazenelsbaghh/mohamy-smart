@@ -1,13 +1,15 @@
+import { OfficeButton } from '../office/OfficeUI';
 import type { ReactNode } from'react';
 import type { IconType } from'react-icons';
-import SubTitle from'../subTitle/SubTitle';
 import { CustomCard } from'@mohamy/shared-ui';
+import './AnalysisStageLayout.css';
 
 type AnalysisStageLayoutProps = {
  title: string;
  actions?: ReactNode;
  children: ReactNode;
  sidebar: ReactNode;
+ factsReview?:boolean;
 };
 
 type AnalysisStageSectionCardProps = {
@@ -19,7 +21,7 @@ type AnalysisStageSectionCardProps = {
 type AnalysisStageSidebarCardProps = {
  label: string;
  value: ReactNode;
- description: string;
+ description?: string;
  tone?:'accent' |'success' |'danger';
  icon?: ReactNode;
  valueClassName?: string;
@@ -33,6 +35,7 @@ type AnalysisStageActionButtonProps = {
  variant?:'primary' |'secondary';
  iconClassName?: string;
  isBusy?: boolean;
+ title?: string;
 };
 
 type AnalysisStageDocumentCardProps = {
@@ -56,33 +59,24 @@ type AnalysisStageNumberedListProps = {
 
 const toneClasses = {
  accent: {
- rail:'via-[var(--main-color)]',
- iconWrap:'bg-orange-50 dark:bg-orange-950/40 border-orange-200 dark:border-orange-800/50',
  icon:'text-[var(--main-color)]',
- value:'text-[var(--title-color)]',
  badge:'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-orange-100 dark:border-orange-800/50',
  banner:'bg-orange-50 dark:bg-orange-950/30 border-orange-200 dark:border-orange-800/50',
- bannerLabel:'text-orange-600 dark:text-orange-400',
+ bannerLabel:'text-orange-700 dark:text-orange-400',
  bannerText:'text-orange-800 dark:text-orange-200',
  },
  success: {
- rail:'via-green-400',
- iconWrap:'bg-[var(--success-soft)] dark:bg-green-950/40 border-[var(--success-soft)] dark:border-green-800/50',
  icon:'text-[var(--success-color)] dark:text-green-400',
- value:'text-[var(--success-color)] dark:text-green-400',
- badge:'bg-[var(--success-soft)] dark:bg-green-950/40 text-[var(--success-color)] dark:text-green-300 border-green-100 dark:border-green-800/50',
+ badge:'bg-[var(--success-soft)] dark:bg-green-950/40 text-[var(--success-text)] border-green-100 dark:border-green-800/50',
  banner:'bg-[var(--success-soft)] dark:bg-green-950/30 border-[var(--success-soft)] dark:border-green-800/50',
- bannerLabel:'text-[var(--success-color)] dark:text-green-400',
+ bannerLabel:'text-[var(--success-text)]',
  bannerText:'text-green-800 dark:text-green-200',
  },
  danger: {
- rail:'via-red-400',
- iconWrap:'bg-[var(--danger-soft)] dark:bg-red-950/40 border-[var(--danger-soft)] dark:border-red-800/50',
- icon:'text-[var(--danger-color)] dark:text-[var(--danger-color)]',
- value:'text-[var(--danger-color)] dark:text-[var(--danger-color)]',
- badge:'bg-[var(--danger-soft)] dark:bg-red-950/40 text-[var(--danger-color)] dark:text-red-300 border-red-100 dark:border-red-800/50',
+ icon:'text-[var(--danger-text)]',
+ badge:'bg-[var(--danger-soft)] dark:bg-red-950/40 text-[var(--danger-text)] dark:text-red-300 border-red-100 dark:border-red-800/50',
  banner:'bg-[var(--danger-soft)] dark:bg-red-950/30 border-[var(--danger-soft)] dark:border-red-800/50',
- bannerLabel:'text-[var(--danger-color)] dark:text-[var(--danger-color)]',
+ bannerLabel:'text-[var(--danger-text)]',
  bannerText:'text-red-800 dark:text-red-200',
  },
 };
@@ -92,18 +86,21 @@ export const AnalysisStageLayout = ({
  actions,
  children,
  sidebar,
-}: AnalysisStageLayoutProps) => (
- <div className="w-full mt-4 pb-12">
-  <SubTitle
-  title={title}
-  components={actions ? <div className="w-full flex justify-end">{actions}</div> : undefined}
-  />
-
- <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-6 items-start">
- <div className="lg:col-span-1 flex flex-col gap-4 lg:sticky lg:top-6">{sidebar}</div>
- <div className="lg:col-span-2 flex flex-col gap-5">{children}</div>
- </div>
- </div>
+ factsReview,
+}: AnalysisStageLayoutProps) => factsReview ? (
+ <div className="office-facts-layout"><section className="office-panel"><div className="office-panel-head"><h2>{title}</h2>{actions}</div>{children}
+ {sidebar && <div className="office-before-next">{sidebar}</div>}</section></div>
+) : (
+ <section className="office-analysis-stage">
+  <header className="office-panel-head">
+   <h2>{title}</h2>
+   {actions}
+  </header>
+  <div className="office-analysis-stage-columns">
+   <div className="office-analysis-stage-content">{children}</div>
+   <aside className="office-analysis-stage-summary" aria-label="ملخص المرحلة وإجراءاتها">{sidebar}</aside>
+  </div>
+ </section>
 );
 
 export const AnalysisStageSectionCard = ({
@@ -111,11 +108,43 @@ export const AnalysisStageSectionCard = ({
  children,
  className ='',
 }: AnalysisStageSectionCardProps) => (
- <CustomCard className={`border app-border dark:app-border-strong shadow-sm p-6 ${className}`.trim()}>
- <span className="block text-xs font-bold app-text-subtle dark:app-text-subtle mb-4 tracking-wider">{label}</span>
+ <section className={`office-panel office-analysis-stage-section ${className}`.trim()}>
+ <h3>{label}</h3>
  {children}
- </CustomCard>
+ </section>
 );
+
+export function AnalysisStageDataList({ rows }: { rows: readonly (readonly [string, string | number | undefined])[] }) {
+ return <dl className="office-data-pair office-analysis-stage-data">
+   {rows.map(([label, value]) => {
+     const text = typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
+     return <div key={label}>
+       <dt>{label}</dt>
+       <dd>{text || '—'}</dd>
+     </div>;
+   })}
+ </dl>;
+}
+
+export function AnalysisStageTextEditor({ label, value, readOnly, saveFailed, onChange, retrySave }: {
+ label: string;
+ value: string;
+ readOnly: boolean;
+ saveFailed: boolean;
+ onChange: (text: string) => void;
+ retrySave: () => void;
+}) {
+ return <AnalysisStageSectionCard label={label} className="office-reference-fields office-analysis-editor">
+   <div className="office-field">
+     <textarea aria-label={label} value={value} readOnly={readOnly} rows={6}
+       onChange={event => onChange(event.target.value)} />
+   </div>
+   {!readOnly && saveFailed && <div className="office-analysis-editor-save">
+     <p role="alert">تعذّر حفظ التعديل. النص لسه موجود.</p>
+     <OfficeButton secondary onClick={retrySave}>إعادة محاولة الحفظ</OfficeButton>
+   </div>}
+ </AnalysisStageSectionCard>;
+}
 
 export const AnalysisStageSidebarCard = ({
  label,
@@ -124,26 +153,14 @@ export const AnalysisStageSidebarCard = ({
  tone ='accent',
  icon,
  valueClassName ='',
-}: AnalysisStageSidebarCardProps) => {
- const palette = toneClasses[tone];
-
- return (
- <CustomCard className="border app-border dark:app-border-strong shadow-sm p-6 text-center relative overflow-hidden">
- <div className={`absolute top-0 start-0 w-full h-1 bg-gradient-to-r from-gray-100 dark:from-gray-800 ${palette.rail} to-gray-100 dark:to-gray-800 opacity-60`} />
- <span className="block text-sm font-bold app-text-subtle dark:app-text-subtle mb-2">{label}</span>
- {icon && (
- <div className={`w-12 h-12 rounded-full border flex items-center justify-center mx-auto mb-3 ${palette.iconWrap}`}>
- <span className={`text-2xl ${palette.icon}`}>{icon}</span>
- </div>
- )}
- <strong className={`block font-extrabold mb-3 leading-tight ${palette.value} ${valueClassName}`.trim()}>
- {value}
- </strong>
- <div className="w-12 h-1 app-surface-soft dark:bg-gray-700 mx-auto mb-4 rounded-full" />
- <p className="text-xs app-text-subtle dark:app-text-subtle leading-relaxed">{description}</p>
- </CustomCard>
- );
-};
+}: AnalysisStageSidebarCardProps) => (
+ <section className="office-context office-analysis-stage-metric" data-tone={tone}>
+  {icon && <div className="context-icon" aria-hidden="true">{icon}</div>}
+  <h3>{label}</h3>
+  <strong className={valueClassName}>{value ?? '—'}</strong>
+  {description && <p>{description}</p>}
+ </section>
+);
 
 export const AnalysisStageActionButton = ({
  label,
@@ -153,24 +170,14 @@ export const AnalysisStageActionButton = ({
  variant ='primary',
  iconClassName ='',
  isBusy = false,
+ title,
 }: AnalysisStageActionButtonProps) => {
- const classes = variant ==='primary'
- ? disabled
- ?'app-surface-soft dark:app-surface-soft app-text-subtle dark:app-text-muted cursor-not-allowed border app-border-strong dark:app-border-strong'
- :'bg-[var(--main-color)] text-white hover:bg-opacity-90 hover:shadow-md border border-transparent'
- :'border border-[var(--main-color)] text-[var(--main-color)] hover:bg-orange-50 dark:hover:bg-orange-950/30 app-surface dark:app-surface-muted';
-
  return (
- <button
- type="button"
- onClick={onClick}
- disabled={disabled}
- aria-busy={isBusy || undefined}
- className={`w-full flex items-center justify-center gap-3 px-6 py-4 rounded-xl font-bold transition-all duration-200 shadow-sm active:scale-[0.99] motion-reduce:transition-none motion-reduce:transform-none ${classes}`}
- >
- <span>{label}</span>
- <Icon className={`text-lg ${iconClassName}`.trim()} />
- </button>
+   <OfficeButton secondary={variant === 'secondary'} onClick={onClick} disabled={disabled}
+     aria-busy={isBusy || undefined} title={title} className="office-stage-action">
+     <Icon aria-hidden className={iconClassName}/>
+     {label}
+   </OfficeButton>
  );
 };
 
@@ -216,11 +223,9 @@ export const AnalysisStageBanner = ({
 };
 
 export const AnalysisStageListItem = ({ index, children }: { index: number | string, children: ReactNode }) => (
- <li className="flex gap-3 rounded-[18px] border app-border dark:app-border-strong bg-[rgba(251,250,232,0.45)] dark:bg-[rgba(251,250,232,0.04)] px-4 py-3">
- <span className="w-6 h-6 rounded-full bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
- {index}
- </span>
- <div className="text-sm leading-relaxed app-text-muted w-full">
+ <li className="office-analysis-stage-item">
+ <span>{typeof index === 'number' ? index.toLocaleString('ar-EG') : index}</span>
+ <div>
  {children}
  </div>
  </li>

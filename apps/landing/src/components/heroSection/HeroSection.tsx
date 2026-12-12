@@ -53,12 +53,9 @@ const HeroSection = () => {
                         </Chip>
                     </motion.div>
                     <motion.h1 variants={itemVariants}>
-                        <span>المحاماة برؤية عصرية…</span>
-                        والمستقبل تحت سيطرتك
+                        من مستند القضية إلى مسودة مذكرة دفاع
                     </motion.h1>
-                    <motion.p variants={itemVariants}>
-                        منصة قانونية متكاملة تدعم المحامين والمكاتب القانونية بأحدث تقنيات الذكاء الاصطناعي، لإدارة القضايا والاستشارات بكفاءة واحترافية، كل ذلك في مكان واحد آمن وسهل الاستخدام
-                    </motion.p>
+                    <motion.p variants={itemVariants}>ارفع المستند، راجع الوقائع، وجهّز نسخة Word من ملف القضية.</motion.p>
 
                     <motion.div className='hero-btns' variants={itemVariants}>
                         <a href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/sign-up`} className='main-btn'>

@@ -1,3 +1,4 @@
+using Lawyer.Application.Common;
 using Lawyer.Application.Common.Interface;
 using Lawyer.Core.Enum;
 using Lawyer.Core.Models;
@@ -73,6 +74,8 @@ namespace Lawyer.Infrastructure.Persistence
 		{
 
 			base.OnModelCreating(builder);
+			builder.HasDbFunction(() => ClientPhoneSearch.Translate(default!, default!, default!))
+				.HasName("TRANSLATE").IsBuiltIn();
 
 			builder.Entity<AiJob>(entity =>
 			{

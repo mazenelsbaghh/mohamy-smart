@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from'@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from'vitest';
 import PageGuidance from'./PageGuidance';
 import { guidanceContent } from'./guidanceContent';
 
@@ -10,6 +10,20 @@ vi.mock('../../hooks/reduxHooks', () => ({
 }));
 
 describe('PageGuidance', () => {
+ // jsdom has the dialog element but lacks the native modal methods.
+ if (!HTMLDialogElement.prototype.showModal) {
+   beforeAll(() => {
+     Object.defineProperties(HTMLDialogElement.prototype, {
+       showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+       close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+     });
+   });
+   afterAll(() => {
+     Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+     Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+   });
+ }
+
  beforeEach(() => {
  localStorage.clear();
  sessionStorage.clear();

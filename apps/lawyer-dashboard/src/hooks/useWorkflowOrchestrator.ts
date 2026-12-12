@@ -1,18 +1,21 @@
+import { forgetCompletedWorkflow, rememberWorkflow } from './recentWorkflow';
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { ActionCreatorWithoutPayload, ActionCreatorWithPayload } from '@reduxjs/toolkit';
 import { useAppDispatch, useAppSelector } from './reduxHooks';
 import thunkGetSingleCase from '../redux/cases/thunk/thunkGetSingleCase';
 import type { IWorkflowThunks } from '../redux/shared/createWorkflowThunks';
+import type { DraftExitGuard, WorkflowDraftExit } from '../components/analysisWorkflow/workflowDraftExit';
 import { useWorkflowSnapshotLoader } from './useWorkflowSnapshotLoader';
 import { useAiJobSignalR } from './useAiJobSignalR';
 import { useWorkflowFacts } from './useWorkflowFacts';
 import { useWorkflowAutoSave } from './useWorkflowAutoSave';
-import { WORKFLOW_TAB_CLASSNAMES, WORKFLOW_TAB_PROPS } from '../components/analysisWorkflow/workflowConstants';
-import { resetAiJobs, setActiveRunId } from '../redux/aiJobs/aiJobsSlice';
+import { useWorkflowStageFocus } from './useWorkflowStageFocus';
+import { readAiJobSubmission, resetAiJobs, setActiveRunId, type AiStepType } from '../redux/aiJobs/aiJobsSlice';
 import thunkGetAllAiJobs from '../redux/aiJobs/thunk/thunkGetAllAiJobs';
 import type { TCase } from '../redux/cases/casesSlice';
 import type { AppDispatch, RootState } from '../redux/store';
+import { getWorkflowCatalogItem } from '../pages/cases/subPagesCases/analysis/workflowCatalog';
 
 export type { IWorkflowThunks } from '../redux/shared/createWorkflowThunks';
 
@@ -47,6 +50,9 @@ export interface UseWorkflowOrchestratorConfig<
   workflowPrefix: string;
   maxSteps: number;
   steps: StepMeta[];
+  editorSavesFinalDraft?: boolean;
+  draftEditorStep?: number;
+  getDraftCompletedAt?: (outputs: TOutputs) => string | null | undefined;
   isCaseIdBased?: boolean;
   abandonThunk?: unknown;
   stepNumberMapFn?: (activeStep: number) => number | null;
@@ -57,7 +63,7 @@ export interface UseWorkflowOrchestratorConfig<
   onError?: (error: unknown, context: string) => void;
   computeAutoResumeTarget?: (outputs: TOutputs, jobs: Record<string, { status?: string } | undefined>) => number;
   /** Maps step number (1-based) → AiStepType for auto-run tracking */
-  autoRunStepMap?: Record<number, string>;
+  autoRunStepMap?: Record<number, AiStepType>;
   /** Called when auto-run completes all steps successfully */
   onAutoRunComplete?: () => void;
   /** Called when auto-run encounters a failure */
@@ -68,9 +74,14 @@ export interface UseWorkflowOrchestratorConfig<
   autoRunSkipSteps?: number[];
 }
 
+export type WorkflowOpeningFailure = 'restore' | 'start' | 'snapshot-load' | 'snapshot-unavailable';
+
 export interface UseWorkflowOrchestratorReturn<TOutputs extends Record<number, unknown>> {
   active: number;
   setActive: (step: number) => void;
+  openStageFromContent: (step: number) => void;
+  draftExit: WorkflowDraftExit;
+  stageFocus: ReturnType<typeof useWorkflowStageFocus>;
   nextStep: () => void;
   prevStep: () => void;
   maxStepAllowed: number;
@@ -78,7 +89,6 @@ export interface UseWorkflowOrchestratorReturn<TOutputs extends Record<number, u
   caseId: string | undefined;
   isFreshRun: boolean;
   isReadOnly: boolean;
-  snapshotModeRef: React.MutableRefObject<boolean>;
   workflowState: ReturnType<UseWorkflowOrchestratorConfig<TOutputs>['sliceSelector']> extends infer S ? S : never;
   singleCase: TCase | null;
   caseFacts: string[];
@@ -87,12 +97,12 @@ export interface UseWorkflowOrchestratorReturn<TOutputs extends Record<number, u
   setSelectedFacts: React.Dispatch<React.SetStateAction<string[]>>;
   handleManualSave: () => Promise<void>;
   isLoading: boolean;
+  openingFailure: WorkflowOpeningFailure | null;
+  retryOpening: () => void;
   isSavingStep: boolean;
   isAutoSaving: boolean;
   autoSaveError: string | null;
   lastSavedAt: string | null;
-  tabsClassNames: typeof WORKFLOW_TAB_CLASSNAMES;
-  tabProps: typeof WORKFLOW_TAB_PROPS;
   isClickableTab: (index: number) => boolean;
   handleAdvanceStage: (fromStep: number, toStep: number) => Promise<void>;
   isAdvancingStage: boolean;
@@ -109,11 +119,11 @@ const WORKFLOW_NOT_FOUND_ERROR = 'Workflow not found';
 
 const workflowResultToOutputs = <TOutputs extends Record<number, unknown>>(
   result: { [key: string]: unknown },
-  maxSteps: number,
 ): TOutputs => {
   const outputs: Record<number, unknown> = {};
-  for (let step = 1; step <= maxSteps; step += 1) {
-    outputs[step] = result[`step${step}Output`];
+  for (const [key, value] of Object.entries(result)) {
+    const step = /^step([1-9]\d*)Output$/.exec(key);
+    if (step) outputs[Number(step[1])] = value;
   }
   return outputs as TOutputs;
 };
@@ -139,6 +149,8 @@ export function useWorkflowOrchestrator<
     resetWorkflow,
     workflowPrefix,
     maxSteps,
+    editorSavesFinalDraft = false,
+    draftEditorStep,
     isCaseIdBased = false,
     abandonThunk,
     stepNumberMapFn,
@@ -156,7 +168,7 @@ export function useWorkflowOrchestrator<
 
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, state: locationState } = useLocation();
   const { id: caseIdParam } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
 
@@ -164,9 +176,13 @@ export function useWorkflowOrchestrator<
   const caseIdFromPath = parts[2] || parts[3];
   const caseId = caseIdParam || caseIdFromPath;
 
+  const userId = useAppSelector(state => state.auth?.user?.userId);
+  const resumeRun = searchParams.get('resumeRun');
+  const resumeStep = Number(searchParams.get('resumeStep') ?? -1);
   const workflowIdParam = Number(searchParams.get('workflowId') || '');
   const selectedWorkflowId = Number.isFinite(workflowIdParam) && workflowIdParam > 0 ? workflowIdParam : null;
   const snapshotIdParam = searchParams.get('snapshot');
+  const hasSnapshot = snapshotIdParam !== null;
   const isFreshRun = searchParams.get('fresh') === '1';
   const isEditableSnapshot = searchParams.get('editable') === '1';
 
@@ -174,16 +190,19 @@ export function useWorkflowOrchestrator<
   const { singleCase } = useAppSelector((rootState) => rootState.cases);
   const aiJobs = useAppSelector((state) => state.aiJobs);
 
-  const { snapshotModeRef } = useWorkflowSnapshotLoader<TOutputs>({
+  const snapshotWorkflow = hasSnapshot ? getWorkflowCatalogItem(pathname.split('/').filter(Boolean).at(-1) ?? '') : undefined;
+  const { snapshotStatus, retrySnapshot } = useWorkflowSnapshotLoader<TOutputs>({
     snapshotId: snapshotIdParam,
+    caseId,
+    workflowType: snapshotWorkflow?.id,
     restoreSnapshot,
-    resetWorkflow: typeof resetWorkflow === 'function' ? resetWorkflow : undefined,
-    fallbackStep: maxSteps,
-    onLoaded: (step: number) => setActive(Math.min(step, maxSteps)),
+    resetWorkflow,
+    onLoaded: (step, outputs) => setActive(Math.min(computeAutoResumeTarget?.(outputs, {}) ?? step, maxSteps)),
     readOnly: !isEditableSnapshot,
   });
 
-  useAiJobSignalR(caseId, isFreshRun, workflowState.createdAt, workflowState.runId);
+  const snapshotPending = hasSnapshot && snapshotStatus !== 'ready';
+  useAiJobSignalR(snapshotPending ? null : caseId, isFreshRun, workflowState.createdAt, workflowState.runId);
 
   const { caseFacts, setCaseFacts, selectedFacts, setSelectedFacts, resetForNewRun } = useWorkflowFacts({
     workflowPrefix,
@@ -192,24 +211,57 @@ export function useWorkflowOrchestrator<
   });
 
   const [active, setActive] = useState(0);
-  const nextStep = useCallback(() => setActive((c) => (c < maxSteps ? c + 1 : c)), [maxSteps]);
-  const prevStep = useCallback(() => setActive((c) => (c > 0 ? c - 1 : c)), []);
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoRunCompletedSteps, setAutoRunCompletedSteps] = useState<number[]>([]);
   const [autoRunJustCompleted, setAutoRunJustCompleted] = useState(false);
   const [autoRunFailedStep, setAutoRunFailedStep] = useState<number | null>(null);
   const autoRunAdvancedSteps = useRef<Set<number>>(new Set());
+  const autoRunAdvanceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelPendingAutoRunAdvance = useCallback(() => {
+    clearTimeout(autoRunAdvanceTimer.current);
+    autoRunAdvanceTimer.current = undefined;
+  }, []);
 
   // ── Auto-run: localStorage persistence key ────────────────────────────
   const autoRunStorageKey = useMemo(
-    () => caseId ? `autoRun_${workflowPrefix}_${caseId}` : null,
-    [workflowPrefix, caseId],
+    () => caseId && !hasSnapshot ? `autoRun_${workflowPrefix}_${caseId}` : null,
+    [workflowPrefix, caseId, hasSnapshot],
   );
+  useEffect(() => cancelPendingAutoRunAdvance, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
   const [initialAutoJumpDone, setInitialAutoJumpDone] = useState(false);
   const [freshRunInProgress, setFreshRunInProgress] = useState(false);
   const freshRunInProgressRef = useRef(false);
   const freshSessionRef = useRef(false);
-  const initDoneRef = useRef<string | null>(null);
+  const initDoneRef = useRef<{ key: string } | null>(null);
+  const [openingAttempt, setOpeningAttempt] = useState(0);
+  const [failedOpening, setFailedOpening] = useState<{ key: string; action: WorkflowOpeningFailure } | null>(null);
+  const openingKey = `${caseId}-${selectedWorkflowId ?? ''}-${openingAttempt}`;
+  const workflowOpeningFailure = failedOpening?.key === openingKey ? failedOpening.action : null;
+  const snapshotOpeningFailure = snapshotStatus === 'failed' ? 'snapshot-load'
+    : snapshotStatus === 'unavailable' ? 'snapshot-unavailable' : null;
+  const openingFailure = hasSnapshot ? snapshotOpeningFailure : workflowOpeningFailure;
+  const retryOpening = useCallback(() => setOpeningAttempt(attempt => attempt + 1), []);
+
+  const stepName = config.steps[active]?.label;
+  const draftCompletedAt = config.getDraftCompletedAt?.(workflowState.outputs);
+  useEffect(() => {
+    if (!userId || !caseId || !stepName || !workflowState.runId || !initialAutoJumpDone ||
+        workflowState.isReadOnly || snapshotIdParam || workflowState.caseId !== caseId ||
+        singleCase?.id?.toString() !== caseId) return;
+    const route = pathname.split('/').filter(Boolean).pop();
+    if (!route) return;
+    const runId = String(workflowState.runId);
+    if (draftCompletedAt) {
+      forgetCompletedWorkflow(userId, { caseId, route, runId }, draftCompletedAt);
+      return;
+    }
+    if (!workflowState.lastSavedAt || workflowState.loadingState.isAutoSaving || workflowState.errorState.autoSaveError ||
+        singleCase.isActive === false) return;
+    rememberWorkflow(userId, { caseId, caseName: singleCase.title, caseNumber: singleCase.number, route,
+      runId, step: active, stepName, savedAt: workflowState.lastSavedAt });
+  }, [userId, caseId, active, stepName, pathname, initialAutoJumpDone, draftCompletedAt, workflowState.caseId,
+      workflowState.runId, workflowState.isReadOnly, workflowState.lastSavedAt, workflowState.loadingState.isAutoSaving,
+      workflowState.errorState.autoSaveError, singleCase, snapshotIdParam]);
 
   const isActiveJob = useCallback(
     (job: { status?: string } | undefined | null) =>
@@ -249,16 +301,15 @@ export function useWorkflowOrchestrator<
   const hasActiveAiJobs = Object.values(aiJobs.jobs).some(
     (j) => j && (j.status === 'Queued' || j.status === 'Processing')
   );
+  const firstStepType = autoRunStepMap?.[1];
+  const firstStepJob = firstStepType ? aiJobs.jobs[firstStepType] : undefined;
+  const hasFirstStepJob = firstStepJob?.caseId === caseId &&
+    String(firstStepJob?.runId) === String(workflowState.runId);
 
   useEffect(() => {
-    if (freshSessionRef.current && !isFreshRun && active !== 0 && !hasActiveAiJobs && maxStepAllowed === 0) {
-      setActive(0);
-    }
-  }, [active, hasActiveAiJobs, isFreshRun, maxStepAllowed]);
-
-  useEffect(() => {
-    if (selectedWorkflowId) return;
-    if (isFreshRun) return;
+    // The resume request selects the stage after restoring its existing AI jobs.
+    if (selectedWorkflowId || isFreshRun || workflowState.runId != null ||
+        workflowState.loadingState.isGetting || workflowState.loadingState.isStarting) return;
     if (!initialAutoJumpDone && maxStepAllowed > 0) {
       if (computeAutoResumeTarget) {
         const target = computeAutoResumeTarget(workflowState.outputs, aiJobs.jobs);
@@ -268,7 +319,7 @@ export function useWorkflowOrchestrator<
       }
       setInitialAutoJumpDone(true);
     }
-  }, [maxStepAllowed, initialAutoJumpDone, isFreshRun, selectedWorkflowId, computeAutoResumeTarget, workflowState.outputs, aiJobs.jobs]);
+  }, [maxStepAllowed, initialAutoJumpDone, isFreshRun, selectedWorkflowId, computeAutoResumeTarget, workflowState.runId, workflowState.loadingState.isGetting, workflowState.loadingState.isStarting, workflowState.outputs, aiJobs.jobs]);
 
   const getActiveJobStep = useCallback(
     (jobs: Array<{ stepType?: string; stepNumber?: number | null; status?: string }> | Record<string, { stepNumber?: number | null; status?: string } | undefined>) => {
@@ -307,19 +358,34 @@ export function useWorkflowOrchestrator<
     },
   });
 
-  const currentStepOutput = (() => {
-    const stepNumber = stepNumberMapFn ? stepNumberMapFn(active) : active;
-    if (stepNumber === null) return null;
-    return workflowState.outputs[stepNumber as keyof TOutputs];
-  })();
+  const currentStepNumber = stepNumberMapFn ? stepNumberMapFn(active) : active;
+  const currentStepOutput = currentStepNumber === null ? null : workflowState.outputs[currentStepNumber];
+  const restoredOutputs = useRef<TOutputs | null>(null);
+
+  const editorOwnsSave = active === draftEditorStep || (editorSavesFinalDraft && active === maxSteps);
 
   const handleManualSave = useCallback(async () => {
+    if (editorOwnsSave) return;
     cancelAutoSave();
     await flushAutoSave(currentStepOutput);
-  }, [cancelAutoSave, flushAutoSave, currentStepOutput]);
+  }, [cancelAutoSave, flushAutoSave, currentStepOutput, editorOwnsSave]);
 
   useEffect(() => {
+    if (!hasSnapshot || snapshotPending) restoredOutputs.current = null;
+    if (snapshotPending) {
+      cancelAutoSave();
+      return;
+    }
+    if (hasSnapshot) {
+      // Opening a saved version must not save its content into the current case draft.
+      restoredOutputs.current ??= workflowState.outputs;
+      if (currentStepNumber !== null && restoredOutputs.current[currentStepNumber] === currentStepOutput) return;
+    }
     if (workflowState.isReadOnly) return;
+    if (editorOwnsSave) {
+      cancelAutoSave();
+      return;
+    }
     if (currentStepOutput && active > 0) {
       const routeId = isCaseIdBased
         ? (workflowState.caseId ?? caseId)
@@ -328,7 +394,8 @@ export function useWorkflowOrchestrator<
         debouncedSave(currentStepOutput);
       }
     }
-  }, [currentStepOutput, debouncedSave, isCaseIdBased, workflowState.caseId, workflowState.workflowId, caseId, active, workflowState.isReadOnly]);
+  }, [cancelAutoSave, currentStepNumber, currentStepOutput, debouncedSave, isCaseIdBased, workflowState.caseId,
+      workflowState.workflowId, workflowState.outputs, caseId, active, workflowState.isReadOnly, editorOwnsSave, hasSnapshot, snapshotPending]);
 
   useEffect(() => {
     if (caseId && (!singleCase || singleCase.id.toString() !== caseId)) {
@@ -345,13 +412,20 @@ export function useWorkflowOrchestrator<
 
   useEffect(() => {
     if (!caseId) return;
-    if (snapshotModeRef.current || snapshotIdParam) return;
+    if (hasSnapshot) {
+      initDoneRef.current = null;
+      return;
+    }
 
     if (freshSessionRef.current && !isFreshRun) return;
 
-    const initKey = `${caseId}-${selectedWorkflowId ?? ''}`;
-    if (initDoneRef.current === initKey) return;
-    initDoneRef.current = initKey;
+    if (initDoneRef.current?.key === openingKey) return;
+    const opening = { key: openingKey };
+    initDoneRef.current = opening;
+    setFailedOpening(null);
+    const reportOpeningFailure = (action: WorkflowOpeningFailure) => {
+      if (initDoneRef.current === opening) setFailedOpening({ key: openingKey, action });
+    };
 
     if (isFreshRun) {
       freshRunInProgressRef.current = true;
@@ -377,12 +451,12 @@ export function useWorkflowOrchestrator<
           dispatch(setActiveRunId(result.runId));
           resetForNewRun(result.runId);
           const targetPath = isCaseIdBased ? pathname : `${pathname}?workflowId=${result.id ?? ''}`;
-          navigate(targetPath, { replace: true });
+          navigate(targetPath, { replace: true, state: locationState });
         })
-        .catch((e: unknown) => {
+        .catch(() => {
           freshRunInProgressRef.current = false;
           setFreshRunInProgress(false);
-          onError?.(e, 'start');
+          reportOpeningFailure('start');
         });
       return;
     }
@@ -415,15 +489,13 @@ export function useWorkflowOrchestrator<
             ? result.currentAccessibleStep
             : result.currentStep ?? 0;
           const resumeTarget = computeAutoResumeTarget
-            ? computeAutoResumeTarget(workflowResultToOutputs<TOutputs>(result as unknown as Record<string, unknown>, maxSteps), jobsArrayToRecord(jobs))
+            ? computeAutoResumeTarget(workflowResultToOutputs<TOutputs>(result as unknown as Record<string, unknown>), jobsArrayToRecord(jobs))
             : 0;
           const targetStep = activeJobStep ?? (resumeTarget > 0 ? resumeTarget : accessibleStep > 0 ? accessibleStep : 0);
           setActive(Math.min(Math.max(targetStep, 0), maxSteps));
           setInitialAutoJumpDone(true);
         })
-        .catch((error: unknown) => {
-          onError?.(error, 'fetch');
-        });
+        .catch(() => reportOpeningFailure('restore'));
       return;
     }
 
@@ -438,13 +510,16 @@ export function useWorkflowOrchestrator<
         })).unwrap().catch(() => []);
         const activeJobStep = getActiveJobStep(jobs);
         const resumeTarget = computeAutoResumeTarget
-          ? computeAutoResumeTarget(workflowResultToOutputs<TOutputs>(result as unknown as Record<string, unknown>, maxSteps), jobsArrayToRecord(jobs))
+          ? computeAutoResumeTarget(workflowResultToOutputs<TOutputs>(result as unknown as Record<string, unknown>), jobsArrayToRecord(jobs))
           : 0;
         const targetStep = activeJobStep ?? (resumeTarget > 0 ? resumeTarget : result.currentAccessibleStep > 0 ? result.currentAccessibleStep : 0);
-        setActive(targetStep);
+        const canReturn = activeJobStep == null && resumeRun === String(result.runId) &&
+          Number.isInteger(resumeStep) && resumeStep >= 0 && resumeStep <= Math.min(maxSteps, Math.max(targetStep, result.currentAccessibleStep || 0));
+        setActive(canReturn ? resumeStep : Math.min(maxSteps, targetStep));
         setInitialAutoJumpDone(true);
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (initDoneRef.current !== opening) return;
         const errorMessage =
           typeof error === 'string'
             ? error
@@ -453,12 +528,18 @@ export function useWorkflowOrchestrator<
               : '';
 
         if (errorMessage === WORKFLOW_NOT_FOUND_ERROR) {
-          void dispatch(thunks.startWorkflow({ caseId }));
+          const startup = await dispatch(thunks.startWorkflow({ caseId }));
+          if (thunks.startWorkflow.fulfilled.match(startup)) {
+            dispatch(setActiveRunId(startup.payload.runId ?? null));
+            setInitialAutoJumpDone(true);
+          } else {
+            reportOpeningFailure('start');
+          }
         } else {
-          onError?.(error, 'fetch');
+          reportOpeningFailure('restore');
         }
       });
-  }, [dispatch, caseId, selectedWorkflowId, snapshotIdParam, isFreshRun, isCaseIdBased, abandonThunk, thunks, navigate, pathname, snapshotModeRef, resetForNewRun, getActiveJobStep, maxSteps, onError, resetWorkflow, computeAutoResumeTarget]);
+  }, [dispatch, caseId, selectedWorkflowId, hasSnapshot, resumeRun, resumeStep, isFreshRun, isCaseIdBased, abandonThunk, thunks, navigate, pathname, locationState, resetForNewRun, getActiveJobStep, maxSteps, resetWorkflow, computeAutoResumeTarget, openingKey]);
 
   useEffect(() => {
     if (!snapshotIdParam || !isEditableSnapshot) return;
@@ -468,13 +549,55 @@ export function useWorkflowOrchestrator<
 
   const ls = workflowState.loadingState as Record<string, unknown>;
   const isLoadingSelectedWorkflow = selectedWorkflowId != null && workflowState.workflowId !== selectedWorkflowId;
-  const isLoading = ls.isFetchingWorkflow === true || ls.isGetting === true || ls.isStarting === true ||
-    isLoadingSelectedWorkflow ||
+  const isRestoringAiJobs = !snapshotIdParam && workflowState.runId != null && !initialAutoJumpDone;
+  const isLoading = hasSnapshot ? snapshotStatus === 'loading'
+    : ls.isFetchingWorkflow === true || ls.isGetting === true || ls.isStarting === true ||
+    isLoadingSelectedWorkflow || isRestoringAiJobs ||
     (!workflowState.workflowId && !isCaseIdBased && workflowState.runId == null) ||
     freshRunInProgress;
+  const isSavingDraftEditor = editorOwnsSave && workflowState.loadingState.isAutoSaving;
+  const stageFocus = useWorkflowStageFocus(
+    active, isLoading || isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null,
+  );
+  const { requestFocus, cancelFocus } = stageFocus;
+  const stageNavigation = useRef(0);
+  const draftExitGuard = useRef<DraftExitGuard | null>(null);
+  const draftExit = useMemo<WorkflowDraftExit>(() => ({
+    register(guard) {
+      draftExitGuard.current = guard;
+      return () => {
+        if (draftExitGuard.current === guard) draftExitGuard.current = null;
+      };
+    },
+    request(leave) {
+      const guard = draftExitGuard.current;
+      if (guard) guard(leave);
+      else leave();
+    },
+  }), []);
+
+  const requestStageChange = useCallback((step: number, focusContent: boolean) => {
+    draftExit.request(() => {
+      stageNavigation.current++;
+      if (focusContent) requestFocus(step);
+      else cancelFocus();
+      setActive(step);
+    });
+  }, [draftExit, requestFocus, cancelFocus]);
+
+  const openStageFromContent = useCallback((step: number) => {
+    requestStageChange(step, true);
+  }, [requestStageChange]);
+  const nextStep = useCallback(() => {
+    if (active < maxSteps) openStageFromContent(active + 1);
+  }, [active, maxSteps, openStageFromContent]);
+  const prevStep = useCallback(() => {
+    if (active > 0) openStageFromContent(active - 1);
+  }, [active, openStageFromContent]);
 
   const isClickableTab = useCallback(
     (index: number) => {
+      if (isSavingDraftEditor && index !== active) return false;
       if (index === 0) return true;
       if (selectedWorkflowId != null && workflowState.workflowId !== selectedWorkflowId) return false;
       if (workflowState.runId != null) {
@@ -492,24 +615,29 @@ export function useWorkflowOrchestrator<
           });
           if (hasActiveMappedJob) return true;
         }
-        if (stepNumber === 1 && (workflowState.currentAccessibleStep ?? 0) === 0) return active >= index;
+        const stepType = autoRunStepMap?.[index];
+        if (stepType && readAiJobSubmission(aiJobs, caseId, stepType)) return true;
+        if (stepNumber === 1 && (workflowState.currentAccessibleStep ?? 0) === 0) {
+          return active >= index || hasFirstStepJob;
+        }
         if (stepNumber <= (workflowState.lastCompletedStep ?? 0)) return true;
         if (stepNumber <= (workflowState.currentAccessibleStep ?? 0)) return true;
         return false;
       }
       return index <= Math.max(active, maxStepAllowed);
     },
-    [active, aiJobs.jobs, jobStepMap, maxStepAllowed, selectedWorkflowId, stepNumberMapFn, workflowState.workflowId, workflowState.runId, workflowState.lastCompletedStep, workflowState.currentAccessibleStep, workflowState.activeRequests],
+    [active, aiJobs, autoRunStepMap, caseId, hasFirstStepJob, isSavingDraftEditor, jobStepMap, maxStepAllowed, selectedWorkflowId,
+      stepNumberMapFn, workflowState.workflowId, workflowState.runId, workflowState.lastCompletedStep, workflowState.currentAccessibleStep, workflowState.activeRequests],
   );
 
   const handleTabChange = useCallback(
     (key: string | number) => {
       const step = typeof key === 'number' ? key : Number(key);
-      if (isClickableTab(step)) {
-        setActive(step);
+      if (step !== active && isClickableTab(step)) {
+        requestStageChange(step, false);
       }
     },
-    [isClickableTab],
+    [active, isClickableTab, requestStageChange],
   );
 
   const advancingRef = useRef(false);
@@ -517,40 +645,49 @@ export function useWorkflowOrchestrator<
   const handleAdvanceStage = useCallback(
     async (fromStep: number, toStep: number) => {
       if (advancingRef.current) return;
+      const openStage = (step: number) => {
+        if (!isAutoRunning) {
+          openStageFromContent(step);
+          return;
+        }
+        setAutoRunCompletedSteps(completed => completed.includes(fromStep) ? completed : [...completed, fromStep]);
+        setActive(step);
+      };
       const wid = workflowState.workflowId;
-
-      const isAlreadyAccessible = workflowState.runId != null && (
-        toStep <= (workflowState.currentAccessibleStep ?? 0) ||
-        toStep <= (workflowState.lastCompletedStep ?? 0)
+      const accessibleStep = workflowState.runId == null ? fromStep : Math.max(
+        fromStep, workflowState.currentAccessibleStep ?? 0, workflowState.lastCompletedStep ?? 0,
       );
-
-      if (wid && !isAlreadyAccessible) {
+      if (wid && toStep > accessibleStep) {
+        const navigationAtRequest = stageNavigation.current;
         advancingRef.current = true;
         try {
-          await dispatch(thunks.advanceStage({
-            workflowId: wid,
-            fromStep,
-            toStep,
-          })).unwrap();
-          setActive(toStep);
+          for (let step = accessibleStep + 1; step <= toStep; step++) {
+            if (isAutoRunning && stageNavigation.current !== navigationAtRequest) return;
+            await dispatch(thunks.advanceStage({ workflowId: wid, fromStep: step - 1, toStep: step })).unwrap();
+          }
+          if (stageNavigation.current === navigationAtRequest) openStage(toStep);
         } catch (e) {
           onError?.(e, 'advance');
         } finally {
           advancingRef.current = false;
         }
       } else {
-        setActive(toStep);
+        openStage(toStep);
       }
     },
-    [dispatch, thunks, workflowState.workflowId, workflowState.runId, workflowState.currentAccessibleStep, workflowState.lastCompletedStep, onError],
+    [dispatch, thunks, workflowState.workflowId, workflowState.runId, workflowState.currentAccessibleStep,
+      workflowState.lastCompletedStep, onError, isAutoRunning, openStageFromContent],
   );
 
   const isAdvancingStage = (workflowState.loadingState as Record<string, unknown>).isAdvancingStage === true;
 
   // ── Auto-run: startAutoRun / stopAutoRun ──────────────────────────────
   const startAutoRun = useCallback((fromStep: number = 0) => {
+    stageNavigation.current++;
+    cancelPendingAutoRunAdvance();
+    const firstStage = Math.max(1, fromStep);
     setIsAutoRunning(true);
-    setAutoRunCompletedSteps([]);
+    setAutoRunCompletedSteps(Array.from({ length: firstStage }, (_, index) => index));
     setAutoRunJustCompleted(false);
     setAutoRunFailedStep(null);
     autoRunAdvancedSteps.current.clear();
@@ -558,14 +695,12 @@ export function useWorkflowOrchestrator<
     if (autoRunStorageKey) {
       try { localStorage.setItem(autoRunStorageKey, JSON.stringify({ active: true, ts: Date.now() })); } catch { /* ignore */ }
     }
-    if (fromStep === 0) {
-      setAutoRunCompletedSteps([0]); // facts step is done immediately
-      // Step 0 (facts) is local-only — skip backend advance, just move to step 1
-      setActive(1);
-    }
-  }, [handleAdvanceStage, autoRunStorageKey]);
+    setActive(firstStage);
+  }, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
 
   const stopAutoRun = useCallback(() => {
+    stageNavigation.current++;
+    cancelPendingAutoRunAdvance();
     setIsAutoRunning(false);
     setAutoRunCompletedSteps([]);
     setAutoRunJustCompleted(false);
@@ -575,15 +710,24 @@ export function useWorkflowOrchestrator<
     if (autoRunStorageKey) {
       try { localStorage.removeItem(autoRunStorageKey); } catch { /* ignore */ }
     }
-  }, [autoRunStorageKey]);
+  }, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
 
   // ── Auto-run: auto-advance effect ─────────────────────────────────────
+  const autoRunStepType = autoRunStepMap?.[active];
+  const autoRunSubmissionError = autoRunStepType
+    ? readAiJobSubmission(aiJobs, caseId, autoRunStepType)?.errorMessage
+    : undefined;
+
   useEffect(() => {
-    if (!isAutoRunning) return;
-    if (!autoRunStepMap) return;
+    if (!isAutoRunning || !autoRunStepMap) return;
 
     const currentStep = active;
     const currentStepType = autoRunStepMap[currentStep];
+    if (autoRunSubmissionError) {
+      requestFocus(currentStep);
+      stopAutoRun();
+      return;
+    }
 
     // If current step has no AI job mapping, check if we're past ALL AI steps.
     // If so, auto-complete. If not (e.g., step 0 = facts), just wait.
@@ -615,10 +759,7 @@ export function useWorkflowOrchestrator<
       autoRunAdvancedSteps.current.add(currentStep);
 
       // Custom handler can take over advancement (return false to skip default)
-      if (onAutoRunStepCompleted && !onAutoRunStepCompleted(currentStep)) {
-        setAutoRunCompletedSteps(prev => [...prev, currentStep]);
-        return;
-      }
+      if (onAutoRunStepCompleted && !onAutoRunStepCompleted(currentStep)) return;
       setAutoRunCompletedSteps(prev => [...prev, currentStep]);
 
       if (currentStep < maxSteps) {
@@ -627,8 +768,9 @@ export function useWorkflowOrchestrator<
         while (targetStep < maxSteps && autoRunSkipSteps?.includes(targetStep)) {
           targetStep++;
         }
-        setTimeout(() => {
-          handleAdvanceStage(currentStep, targetStep);
+        autoRunAdvanceTimer.current = setTimeout(() => {
+          autoRunAdvanceTimer.current = undefined;
+          void handleAdvanceStage(currentStep, targetStep);
         }, 300);
       } else {
         setIsAutoRunning(false);
@@ -643,6 +785,7 @@ export function useWorkflowOrchestrator<
 
     // Step failed?
     if (currentJob?.status === 'Failed') {
+      cancelPendingAutoRunAdvance();
       setIsAutoRunning(false);
       autoRunAdvancedSteps.current.clear();
       if (autoRunStorageKey) {
@@ -651,7 +794,7 @@ export function useWorkflowOrchestrator<
       onAutoRunError?.(currentStep, currentJob.errorMessage ?? null);
       setAutoRunFailedStep(currentStep);
     }
-  }, [isAutoRunning, active, aiJobs.jobs, autoRunStepMap, maxSteps, handleAdvanceStage, onAutoRunStepCompleted, onAutoRunComplete, onAutoRunError, autoRunStorageKey, autoRunSkipSteps]);
+  }, [isAutoRunning, active, aiJobs.jobs, autoRunStepMap, autoRunSubmissionError, requestFocus, stopAutoRun, maxSteps, handleAdvanceStage, onAutoRunStepCompleted, onAutoRunComplete, onAutoRunError, autoRunStorageKey, autoRunSkipSteps, cancelPendingAutoRunAdvance]);
 
   useEffect(() => {
     if (autoRunFailedStep === null || !autoRunStepMap) return;
@@ -667,6 +810,7 @@ export function useWorkflowOrchestrator<
   }, [aiJobs.jobs, autoRunFailedStep, autoRunStepMap, autoRunStorageKey]);
 
   // ── Auto-run: resume after refresh ────────────────────────────────────
+  const savedOutputs = workflowState.outputs;
   const autoRunResumedRef = useRef(false);
   useEffect(() => {
     if (autoRunResumedRef.current) return;
@@ -685,7 +829,7 @@ export function useWorkflowOrchestrator<
         if (autoRunStepMap) {
           for (const [stepNum] of Object.entries(autoRunStepMap)) {
             const sn = Number(stepNum);
-            if (workflowState.outputs[sn as keyof typeof workflowState.outputs]) {
+            if (savedOutputs[sn]) {
               alreadyCompleted.push(sn);
             }
           }
@@ -697,25 +841,28 @@ export function useWorkflowOrchestrator<
         localStorage.removeItem(autoRunStorageKey);
       }
     } catch { /* ignore */ }
-  }, [autoRunStorageKey, initialAutoJumpDone, isAutoRunning, autoRunStepMap, workflowState.outputs]);
+  }, [autoRunStorageKey, initialAutoJumpDone, isAutoRunning, autoRunStepMap, savedOutputs]);
 
   const onJobCompletedRef = useRef(onJobCompleted);
   onJobCompletedRef.current = onJobCompleted;
 
   useEffect(() => {
     if (!onJobCompletedRef.current) return;
-    if (freshRunInProgressRef.current) return;
+    if (freshRunInProgressRef.current || snapshotPending) return;
     const jobs = aiJobs.jobs as Record<string, { status?: string; resultJson?: string; id?: string; completedAt?: string; createdAt?: string } | undefined>;
     for (const [jobKey, job] of Object.entries(jobs)) {
       if (job?.status === 'Completed' && job.resultJson) {
         onJobCompletedRef.current(jobKey, job, workflowState.outputs, dispatch);
       }
     }
-  }, [aiJobs.jobs, workflowState.outputs, dispatch, isFreshRun]);
+  }, [aiJobs.jobs, workflowState.outputs, dispatch, isFreshRun, snapshotPending]);
 
   return {
     active,
     setActive,
+    openStageFromContent,
+    draftExit,
+    stageFocus,
     nextStep,
     prevStep,
     maxStepAllowed,
@@ -723,7 +870,6 @@ export function useWorkflowOrchestrator<
     caseId,
     isFreshRun,
     isReadOnly: workflowState.isReadOnly,
-    snapshotModeRef,
     workflowState,
     singleCase,
     caseFacts,
@@ -732,12 +878,12 @@ export function useWorkflowOrchestrator<
     setSelectedFacts,
     handleManualSave,
     isLoading,
+    openingFailure,
+    retryOpening: hasSnapshot ? retrySnapshot : retryOpening,
     isSavingStep: workflowState.loadingState.isSavingStep,
     isAutoSaving: workflowState.loadingState.isAutoSaving,
     autoSaveError: workflowState.errorState.autoSaveError,
     lastSavedAt: workflowState.lastSavedAt,
-    tabsClassNames: WORKFLOW_TAB_CLASSNAMES,
-    tabProps: WORKFLOW_TAB_PROPS,
     isClickableTab,
     handleAdvanceStage,
     isAdvancingStage,
@@ -748,9 +894,10 @@ export function useWorkflowOrchestrator<
     autoRunJustCompleted,
     autoRunFailedStep,
     dismissAutoRunOverlay: useCallback(() => {
+      requestFocus(active);
       setAutoRunJustCompleted(false);
       setAutoRunFailedStep(null);
       setAutoRunCompletedSteps([]);
-    }, []),
+    }, [active, requestFocus]),
   };
 }

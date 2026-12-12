@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { AutoSaveButton } from './AutoSaveButton';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { IoArrowBackOutline, IoStopOutline } from 'react-icons/io5';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { IoArrowBackOutline } from 'react-icons/io5';
+import { caseFileDestination } from '../../pages/cases/caseFileNavigation';
+import { WorkflowDraftExitContext } from './workflowDraftExit';
 
 type Step = { label: string };
 
@@ -12,13 +14,12 @@ type WorkflowStepBarProps = {
  isAutoSaving: boolean;
  autoSaveError: string | null;
  lastSavedAt: string | null;
- onManualSave: () => void;
+ onManualSave?: () => void;
  isSavingStep: boolean;
  currentAccessibleStep?: number;
  lastCompletedStep?: number;
  stageConflicts?: { stepNumber: number }[];
  isAutoRunning?: boolean;
- onStopAutoRun?: () => void;
  justFinishedAutoRun?: boolean;
 };
 
@@ -35,11 +36,19 @@ const WorkflowStepBar = ({
  lastCompletedStep,
  stageConflicts,
  isAutoRunning = false,
- onStopAutoRun,
  justFinishedAutoRun = false,
 }: WorkflowStepBarProps) => {
  const { id } = useParams();
  const navigate = useNavigate();
+ const { state } = useLocation();
+ const draftExit = useContext(WorkflowDraftExitContext);
+ const caseFile = id ? caseFileDestination(id, state) : undefined;
+ const returnToCase = () => {
+   if (!caseFile) return;
+   const leave = () => navigate(caseFile.to, { state: caseFile.state });
+   if (draftExit) draftExit.request(leave);
+   else leave();
+ };
  const [searchParams] = useSearchParams();
  const currentLabel = steps[active]?.label ??'';
  const total = steps.length;
@@ -83,10 +92,39 @@ const WorkflowStepBar = ({
   };
 
   const status = statusLabel[resolvedRunStatus] ?? statusLabel.current;
+  const opening = active === 0 && !isAutoRunning && !showFinishedBadge;
+  const saveAction = onManualSave && <AutoSaveButton
+    compact={opening}
+    isAutoSaving={isAutoSaving}
+    autoSaveError={autoSaveError}
+    lastSavedAt={lastSavedAt}
+    onManualSave={onManualSave}
+    isSavingStep={isSavingStep}
+  />;
+
+  if (!isAutoRunning && !showFinishedBadge) {
+    return (
+      <div className="office-workflow-actions">
+        {caseFile && (
+          <button type="button" className="office-link" aria-label="عودة لملف القضية"
+            onClick={returnToCase}>
+            <IoArrowBackOutline className="rotate-180" aria-hidden/>العودة لملف القضية
+          </button>
+        )}
+        <span className="office-step-position">المرحلة {humanStep.toLocaleString('ar-EG')} من {total.toLocaleString('ar-EG')}</span>
+        {resolvedRunStatus !== 'current' && (
+          <span className={`office-workflow-version text-xs font-bold px-2.5 py-1 rounded-lg border ${status.className}`}>
+            {status.text}
+          </span>
+        )}
+        {saveAction}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2.5 app-surface border app-border dark:app-border-strong rounded-xl shadow-sm overflow-x-auto">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <div data-opening={opening} className="office-workflow-status flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2.5 app-surface border app-border dark:app-border-strong rounded-xl shadow-sm overflow-x-auto">
+      <div className="office-workflow-progress flex items-center gap-2 sm:gap-3 min-w-0">
         <div className="flex items-center gap-1 shrink-0 hidden sm:flex">
           {steps.map((_, idx) => {
    const isCompleted = lastCompletedStep != null && idx > 0 && idx <= lastCompletedStep;
@@ -147,16 +185,6 @@ const WorkflowStepBar = ({
             جاري التشغيل التلقائي
           </span>
         )}
-        {isAutoRunning && onStopAutoRun && (
-          <button
-            type="button"
-            onClick={onStopAutoRun}
-            className="hidden sm:inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg text-[var(--danger-color)] hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-          >
-            <IoStopOutline className="text-sm" />
-            إيقاف
-          </button>
-        )}
         {/* Auto-run finished badge */}
         {showFinishedBadge && !isAutoRunning && (
           <span
@@ -166,32 +194,26 @@ const WorkflowStepBar = ({
             ✓ اكتمل التشغيل التلقائي
           </span>
         )}
-        <span className={`hidden sm:inline text-xs font-bold px-2.5 py-1 rounded-lg border ${status.className}`}>
+        <span className={`office-workflow-version hidden sm:inline text-xs font-bold px-2.5 py-1 rounded-lg border ${status.className}`}>
           {status.text}
         </span>
-        {id && (
+        {caseFile && (
           <button
             type="button"
             aria-label="عودة لملف القضية"
-            onClick={() => navigate(`/cases/${id}`)}
-            className="flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors app-surface text-[var(--title-color)] hover:app-surface-muted border app-border dark:app-border-strong hover:shadow-sm"
+            onClick={returnToCase}
+            className="office-workflow-back flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors app-surface text-[var(--title-color)] hover:app-surface-muted border app-border dark:app-border-strong hover:shadow-sm"
           >
             <IoArrowBackOutline className="text-base sm:text-sm" />
             <span className="hidden sm:inline">عودة للقضية</span>
           </button>
         )}
         {workflowTitle && (
-          <span className="hidden sm:inline text-xs font-bold app-text-subtle dark:app-text-subtle border app-border-strong dark:app-border-strong rounded-lg px-2.5 py-1">
+          <span className="office-workflow-name hidden sm:inline text-xs font-bold app-text-subtle dark:app-text-subtle border app-border-strong dark:app-border-strong rounded-lg px-2.5 py-1">
             {workflowTitle}
           </span>
         )}
-        <AutoSaveButton
-          isAutoSaving={isAutoSaving}
-          autoSaveError={autoSaveError}
-          lastSavedAt={lastSavedAt}
-          onManualSave={onManualSave}
-          isSavingStep={isSavingStep}
-        />
+        {saveAction}
       </div>
     </div>
   );

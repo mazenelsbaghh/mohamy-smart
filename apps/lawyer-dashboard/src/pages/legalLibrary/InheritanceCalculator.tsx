@@ -1,9 +1,11 @@
-import { CustomCard, CustomInput, Container } from'@mohamy/shared-ui';
+import { OfficeContext, OfficeHeader, OfficeSteps, OfficeButton } from '../../components/office/OfficeUI';
+import { ArrowLeft, Calculator, Plus } from 'lucide-react';
+import { Container } from'@mohamy/shared-ui';
 import'./InheritanceCalculator.css';
-import { useMemo, useState } from'react';
+import { useMemo, useRef, useState } from'react';
 import { IoAdd, IoRemove, IoClose } from'react-icons/io5';
 
-import HeadTitle from'../../components/headTitle/HeadTitle';
+import usePageTitle from '../../hooks/usePageTitle';
 
 
 import { Table, TableHeader, TableColumn, TableBody, TableRow, TableCell, Select, SelectItem } from'@heroui/react';
@@ -12,41 +14,81 @@ import type { EstateInput, HeirInput } from'./engine/inheritanceTypes';
 import { HeirType } from'./engine/inheritanceTypes';
 import { HEIR_CATEGORIES, getHeirLabel } from'./engine/inheritanceData';
 import { calculateInheritance } from'./engine/inheritanceEngine';
+import { parseCalculatorAmount } from './calculatorAmount';
 
 const formatCurrency = (value: number): string => {
  return value.toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 const InheritanceCalculator = () => {
- const [estate, setEstate] = useState<EstateInput>({ totalValue: 0, debts: 0, bequests: 0 });
+ const [amounts, setAmounts] = useState({ totalValue: '', debts: '', bequests: '' });
+ const estateForm = useRef<HTMLFormElement>(null);
  const [heirs, setHeirs] = useState<HeirInput[]>([]);
  const [selectedHeirType, setSelectedHeirType] = useState<HeirType>(HeirType.SON);
- const [errors, setErrors] = useState<string[]>([]);
+ usePageTitle('حاسبة المواريث');
+ const [screen, setScreen] = useState(0);
+ const [estateError, setEstateError] = useState<{ field: keyof EstateInput; message: string } | null>(null);
+ const [heirError, setHeirError] = useState('');
+ const parsedAmounts = useMemo(() => ({
+   totalValue: parseCalculatorAmount(amounts.totalValue),
+   debts: parseCalculatorAmount(amounts.debts),
+   bequests: parseCalculatorAmount(amounts.bequests),
+ }), [amounts]);
+ const estate = useMemo<EstateInput>(() => ({
+   totalValue: parsedAmounts.totalValue ?? 0,
+   debts: parsedAmounts.debts ?? 0,
+   bequests: parsedAmounts.bequests ?? 0,
+ }), [parsedAmounts]);
+ const netBeforeBequests = Math.max(0, estate.totalValue - estate.debts);
+ const maxBequest = netBeforeBequests / 3;
 
- const result = useMemo(() => {
- setErrors([]);
- const validationErrors: string[] = [];
+ const result = useMemo(() => screen === 2 ? calculateInheritance(estate, heirs) : null, [screen, estate, heirs]);
 
- if (estate.totalValue <= 0 && heirs.length > 0) {
- validationErrors.push('يرجى إدخال قيمة التركة');
+ function changeScreen(next: number) {
+   if (next > 0) {
+     const invalidAmount = (['totalValue', 'debts', 'bequests'] as const).find(field => parsedAmounts[field] === null);
+     if (invalidAmount) {
+       showEstateError(invalidAmount, 'أدخل مبلغًا بالأرقام، مثل ١٬٢٣٤٫٥٠.');
+       return;
+     }
+     if (estate.totalValue <= 0) {
+       showEstateError('totalValue', 'أدخل قيمة التركة للمتابعة.');
+       return;
+     }
+     if (estate.bequests > maxBequest) {
+       showEstateError('bequests', `الحد الأقصى للوصية ${formatCurrency(maxBequest)} جنيه (ثلث صافي التركة).`);
+       return;
+     }
+   }
+   if (next === 2 && !heirs.length) {
+     setScreen(1);
+     setHeirError('أضف وارثًا واحدًا على الأقل لعرض النتيجة.');
+     return;
+   }
+   setEstateError(null);
+   setHeirError('');
+   setScreen(next);
  }
 
- if (estate.bequests > 0 && estate.totalValue > 0) {
- const maxBequest = (estate.totalValue - estate.debts) / 3;
- if (estate.bequests > maxBequest) {
- validationErrors.push(`الوصية الحد الأقصى ${formatCurrency(maxBequest)} جنيه (ثلث صافي التركة)`);
- }
- }
-
- if (validationErrors.length > 0) {
- setErrors(validationErrors);
- return null;
+ function showEstateError(field: keyof EstateInput, message: string) {
+   setScreen(0);
+   setEstateError({ field, message });
+   const input = estateForm.current?.elements.namedItem(field);
+   if (input instanceof HTMLInputElement) input.focus();
  }
 
- if (estate.totalValue <= 0 || heirs.length === 0) return null;
-
- return calculateInheritance(estate, heirs);
- }, [estate, heirs]);
+ const amountProps = (field: keyof EstateInput) => ({
+   name: field,
+   inputMode: 'decimal' as const,
+   value: amounts[field],
+   'aria-invalid': estateError?.field === field,
+   'aria-describedby': estateError?.field === field ? 'estate-amount-error' : undefined,
+   onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+     const value = event.target.value;
+     setAmounts(current => ({ ...current, [field]: value }));
+     setEstateError(null);
+   },
+ });
 
  const addHeir = () => {
  const existing = heirs.find(h => h.type === selectedHeirType);
@@ -54,14 +96,14 @@ const InheritanceCalculator = () => {
 
  if (existing) {
  if (category?.maxCount && existing.count >= category.maxCount) {
- setErrors([`الحد الأقصى لـ ${getHeirLabel(selectedHeirType)} هو ${category.maxCount}`]);
+ setHeirError(`الحد الأقصى لـ ${getHeirLabel(selectedHeirType)} هو ${category.maxCount}`);
  return;
  }
  setHeirs(heirs.map(h => h.type === selectedHeirType ? { ...h, count: h.count + 1 } : h));
  } else {
  setHeirs([...heirs, { type: selectedHeirType, count: 1 }]);
  }
- setErrors([]);
+ setHeirError('');
  };
 
  const removeHeir = (type: HeirType) => {
@@ -108,46 +150,34 @@ const InheritanceCalculator = () => {
  };
 
  return (
- <section className="inheritance-calculator">
+ <section className="inheritance-calculator office-reference-frame">
  <Container>
- <HeadTitle title="حاسبة المواريث" />
+ <OfficeHeader title="حاسبة المواريث" trail="أدوات المكتب" />
 
- <CustomCard className="estate-card">
- <div className="head">
- <h3>بيانات التركة</h3>
- </div>
- <div className="estate-inputs">
- <CustomInput
- type="number"
- label="قيمة التركة (جنيه)"
- placeholder="أدخل قيمة التركة"
- value={estate.totalValue > 0 ? estate.totalValue.toString() :''}
- onChange={(e) => setEstate({ ...estate, totalValue: parseFloat(e.target.value) || 0 })}
- />
- <CustomInput
- type="number"
- label="الديون (جنيه)"
- placeholder="أدخل قيمة الديون"
- value={estate.debts > 0 ? estate.debts.toString() :''}
- onChange={(e) => setEstate({ ...estate, debts: parseFloat(e.target.value) || 0 })}
- />
- <CustomInput
- type="number"
- label="الوصية (جنيه)"
- placeholder="أدخل قيمة الوصية (الحد الأقصى ثلث التركة)"
- value={estate.bequests > 0 ? estate.bequests.toString() :''}
- onChange={(e) => setEstate({ ...estate, bequests: parseFloat(e.target.value) || 0 })}
- />
- </div>
- </CustomCard>
-
- <CustomCard className="heir-card">
- <div className="head">
- <h3>الورثة</h3>
- </div>
+ <div className="office-split"><div className="office-panel inheritance-panel office-reference-fields office-reference-steps">
+ <OfficeSteps labels={['بيانات التركة', 'إضافة الورثة', 'النتيجة']} active={screen} onChange={changeScreen}/>
+ {screen === 0 && <form ref={estateForm} className="estate-card" onSubmit={event => { event.preventDefault(); changeScreen(1); }} noValidate>
+   <h2>التركة والالتزامات</h2>
+   <label className="office-field">قيمة التركة بالجنيه
+     <input type="text" placeholder="أدخل المبلغ" {...amountProps('totalValue')}/>
+   </label>
+   <div className="estate-inputs">
+     <label className="office-field">الديون بالجنيه
+       <input type="text" placeholder="٠" {...amountProps('debts')}/>
+     </label>
+     <label className="office-field">الوصية بالجنيه
+       <input type="text" placeholder="٠" {...amountProps('bequests')}/>
+     </label>
+   </div>
+   {estateError && <p className="inheritance-error" id="estate-amount-error" role="alert">{estateError.message}</p>}
+   <OfficeButton type="submit" icon={ArrowLeft} className="inheritance-next">متابعة إلى الورثة</OfficeButton>
+ </form>}
+ {screen === 1 && <section className="heir-card">
+ <h2>الورثة</h2>
  <div className="add-heir-section">
  <Select
  label="اختر الوارث"
+ labelPlacement="outside"
  placeholder="اختر الوارث..."
  selectedKeys={[selectedHeirType]}
  onSelectionChange={(keys) => {
@@ -161,9 +191,7 @@ const InheritanceCalculator = () => {
  <SelectItem key={cat.type}>{cat.arabicLabel}</SelectItem>
  ))}
  </Select>
- <button onClick={addHeir} className="flex items-center gap-2 px-4 py-2 rounded-lg text-white text-sm font-semibold bg-[var(--main-color)] hover:opacity-90 transition-opacity">
- <IoAdd /> إضافة وارث
- </button>
+ <OfficeButton secondary onClick={addHeir} icon={Plus}>إضافة وارث</OfficeButton>
  </div>
 
  {heirs.length > 0 && (
@@ -176,23 +204,16 @@ const InheritanceCalculator = () => {
  <span>{heir.count}</span>
  <button className="p-2 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors" aria-label="إضافة" onClick={() => incrementHeir(heir.type)}><IoAdd size={16} /></button>
  </div>
- <button className="remove-heir p-2 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-[var(--danger-color)] rounded-lg transition-colors" aria-label="حذف" onClick={() => removeHeir(heir.type)}><IoClose size={16} /></button>
+ <button className="remove-heir p-2 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-[var(--danger-text)] rounded-lg transition-colors" aria-label="حذف" onClick={() => removeHeir(heir.type)}><IoClose size={16} /></button>
  </div>
  ))}
  </div>
  )}
 
- {errors.length > 0 && (
- <div className="error-message">
- {errors.map((err, i) => <p key={i}>{err}</p>)}
- </div>
- )}
- </CustomCard>
-
- <CustomCard className="results-card">
- <div className="head">
- <h3>نتيجة توزيع التركة</h3>
- </div>
+ {heirError && <p className="inheritance-error" role="alert">{heirError}</p>}
+ <OfficeButton className="inheritance-next" icon={ArrowLeft} onClick={() => changeScreen(2)}>عرض النتيجة</OfficeButton></section>}
+ {screen === 2 && <section className="results-card">
+ <h2>نتيجة توزيع التركة</h2>
 
  {!result || result.shares.length === 0 ? (
  <div className="empty-results">
@@ -205,7 +226,7 @@ const InheritanceCalculator = () => {
  </div>
  ) : (
  <>
- <Table aria-label="نتيجة توزيع التركة" classNames={tableClassNames} removeWrapper>
+ <div className="office-table-scroll"><Table aria-label="نتيجة توزيع التركة" className="results-table" classNames={tableClassNames} removeWrapper>
  <TableHeader>
  <TableColumn>الوارث</TableColumn>
  <TableColumn>العدد</TableColumn>
@@ -233,7 +254,7 @@ const InheritanceCalculator = () => {
  </TableRow>
  )}
  </TableBody>
- </Table>
+ </Table></div>
 
  <div className="results-summary">
  <div className="summary-item">
@@ -243,7 +264,7 @@ const InheritanceCalculator = () => {
  {estate.debts > 0 && (
  <div className="summary-item">
  <span className="summary-label">الديون</span>
- <span className="summary-value" style={{ color:'var(--danger-color)' }}>-{formatCurrency(estate.debts)} ج.م</span>
+ <span className="summary-value" style={{ color:'var(--danger-text)' }}>-{formatCurrency(estate.debts)} ج.م</span>
  </div>
  )}
  <div className="summary-item">
@@ -271,7 +292,12 @@ const InheritanceCalculator = () => {
  )}
  </>
  )}
- </CustomCard>
+ </section>}</div>
+ <OfficeContext icon={Calculator} title="بيانات المسألة" rows={screen === 0
+   ? [['العملة', 'جنيه مصري'], ['الخطوة التالية', 'إضافة الورثة']]
+   : [['العملة', 'جنيه مصري'], ['قيمة التركة', formatCurrency(estate.totalValue)], ['صافي التركة بعد الديون والوصية', formatCurrency(Math.max(0, netBeforeBequests - estate.bequests))], ['الورثة المسجّلون',
+     heirs.reduce((count, heir) => count + heir.count, 0).toLocaleString('ar-EG')]]}/>
+ </div>
  </Container>
  </section>
  );

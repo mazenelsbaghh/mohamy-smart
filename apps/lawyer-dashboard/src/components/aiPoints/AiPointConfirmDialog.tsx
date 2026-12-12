@@ -1,4 +1,5 @@
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react';
+import { OfficeButton } from '../office/OfficeUI';
+import FormModal from '../ui/form/FormModal';
 import type { AiPointBalance, AiRepeatIntent } from '../../redux/aiJobs/aiPointTypes';
 
 type AiPointConfirmDialogProps = {
@@ -29,24 +30,18 @@ export function AiPointConfirmDialog({
   const pointsLabel = pointCost === 1 ? 'نقطة واحدة' : `${pointCost} نقاط`;
 
   return (
-    <Modal isOpen={isOpen} onOpenChange={(open) => { if (!open) onCancel(); }} placement="center" dir="rtl" classNames={{ base: "rounded-3xl mx-4 my-4" }}>
-      <ModalContent>
-        <ModalHeader className="font-tajawal">{titleByIntent[repeatIntent]}</ModalHeader>
-        <ModalBody className="font-tajawal text-right">
-          <p>سيتم إنشاء طلب ذكاء اصطناعي جديد.</p>
-          <p>سيتم خصم {pointsLabel} من رصيدك إذا اكتملت النتيجة بنجاح.</p>
-          <p>لن يتم خصم أي نقاط إذا فشلت المحاولة.</p>
-          {balance && <p className="text-sm text-[var(--text-muted)]">الرصيد المتاح الآن: {balance.available} نقطة</p>}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="light" onPress={onCancel} className="font-tajawal">
-            إلغاء
-          </Button>
-          <Button color="warning" isLoading={isSubmitting} onPress={onConfirm} className="font-tajawal">
-            تأكيد والمتابعة
-          </Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+    <FormModal isOpen={isOpen} onClose={onCancel} isDismissable={!isSubmitting} size="md"
+      title={titleByIntent[repeatIntent]} appearance="office">
+      <div className="office-save-facts" dir="rtl" aria-busy={isSubmitting}>
+        <div className="grid gap-2">
+          <p>تُخصم {pointsLabel} من رصيدك عند اكتمال النتيجة بنجاح. المحاولة غير الناجحة مجانية.</p>
+          {balance && <p className="text-[var(--office-muted)]">الرصيد المتاح الآن: {balance.available} نقطة</p>}
+        </div>
+        <div className="office-save-actions">
+          <OfficeButton onClick={onConfirm} disabled={isSubmitting}>{isSubmitting ? 'جارٍ إرسال الطلب…' : 'تأكيد والمتابعة'}</OfficeButton>
+          <OfficeButton secondary onClick={onCancel} disabled={isSubmitting}>إلغاء</OfficeButton>
+        </div>
+      </div>
+    </FormModal>
   );
 }

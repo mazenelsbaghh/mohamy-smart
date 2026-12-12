@@ -19,7 +19,7 @@ const PageGuidanceRoute = () => {
  const { pathname } = useLocation();
  const content = getGuidanceContent(getGuidanceKeyForPath(pathname));
 
- return <PageGuidance content={content} className="page-guidance-route" />;
+ return <PageGuidance key={pathname} autoOpen={false} content={content} className="page-guidance-route" />;
 };
 
 export default PageGuidanceRoute;

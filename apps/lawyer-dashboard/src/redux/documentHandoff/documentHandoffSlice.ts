@@ -33,7 +33,7 @@ const unwrapList = <T,>(payload: T[] | ApiResult<T[]>): T[] => {
 export const thunkGetDocumentHandoffs = createAsyncThunk<TDocumentHandoff[], { clientId: string }, { rejectValue: string }>('documentHandoffs/getByClient',
  async ({ clientId }: { clientId: string }, thunkAPI) => {
  try {
- const response = await api.get<TDocumentHandoff[] | ApiResult<TDocumentHandoff[]>>(`/ClientDocuments/client/${clientId}`);
+ const response = await api.get<TDocumentHandoff[] | ApiResult<TDocumentHandoff[]>>(`/ClientDocuments/client/${clientId}`, { signal: thunkAPI.signal });
  return unwrapList(response.data);
  } catch (error) {
  return thunkAPI.rejectWithValue(axiosErrorHandler(error));
@@ -55,12 +55,16 @@ export const thunkCreateDocumentHandoff = createAsyncThunk<TDocumentHandoff, For
 );
 
 type TState = {
+ clientId: string | null;
+ requestId: string | null;
  items: TDocumentHandoff[];
  loading: TLoading;
  error: string | null;
 };
 
 const initialState: TState = {
+ clientId: null,
+ requestId: null,
  items: [],
  loading:'idle',
  error: null,
@@ -72,30 +76,29 @@ const documentHandoffSlice = createSlice({
  reducers: {},
  extraReducers(builder) {
  builder
- .addCase(thunkGetDocumentHandoffs.pending, (state) => {
+ .addCase(thunkGetDocumentHandoffs.pending, (state, action) => {
+ const { clientId } = action.meta.arg;
+ if (state.clientId !== clientId) state.items = [];
+ state.clientId = clientId;
+ state.requestId = action.meta.requestId;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetDocumentHandoffs.fulfilled, (state, action) => {
+ if (state.requestId !== action.meta.requestId) return;
+ state.requestId = null;
  state.loading ='succeeded';
  state.items = Array.isArray(action.payload) ? action.payload : [];
  })
  .addCase(thunkGetDocumentHandoffs.rejected, (state, action) => {
- state.loading ='failed';
- state.error = action.payload as string;
- })
- .addCase(thunkCreateDocumentHandoff.pending, (state) => {
- state.loading ='pending';
- state.error = null;
+ if (state.requestId !== action.meta.requestId) return;
+ state.requestId = null;
+ state.loading = action.meta.aborted ? 'idle' : 'failed';
+ state.error = action.payload ?? null;
  })
  .addCase(thunkCreateDocumentHandoff.fulfilled, (state, action) => {
- state.loading ='succeeded';
- if (!action.payload?.id) return;
+ if (!action.payload?.id || action.payload.clientId !== state.clientId) return;
  state.items.unshift(action.payload);
- })
- .addCase(thunkCreateDocumentHandoff.rejected, (state, action) => {
- state.loading ='failed';
- state.error = action.payload as string;
  });
  },
 });

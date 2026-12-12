@@ -1,6 +1,6 @@
-import React from 'react';
+import { useId, useState } from 'react';
 import { Progress } from '@heroui/react';
-import { IoCheckmark, IoClose, IoStopOutline } from 'react-icons/io5';
+import { IoCheckmark, IoClose } from 'react-icons/io5';
 
 interface ParallelDefenseProgressProps {
   tracking: {
@@ -12,10 +12,15 @@ interface ParallelDefenseProgressProps {
   };
   defenseNames: Record<string, string>;
   defenseAnalysisJobs: Record<string, { status?: string; id: string }>;
-  onStop?: () => void;
 }
 
 type DefenseStatus = 'completed' | 'failed' | 'processing' | 'pending';
+const statusLabels: Record<DefenseStatus, string> = {
+  completed: 'جاهز',
+  failed: 'تعذّر التحليل',
+  processing: 'جارٍ التحليل',
+  pending: 'في الانتظار',
+};
 
 const getDefenseStatus = (
   defenseId: string,
@@ -30,47 +35,39 @@ const getDefenseStatus = (
 
   const status = job.status?.toLowerCase();
   if (status === 'completed') return 'completed';
-  if (status === 'failed') return 'failed';
-  if (status === 'processing' || status === 'queued') return 'processing';
+  if (status === 'failed' || status === 'conflict') return 'failed';
+  if (status === 'processing') return 'processing';
 
   return 'pending';
 };
 
-const ParallelDefenseProgress: React.FC<ParallelDefenseProgressProps> = ({
+function ParallelDefenseProgress({
   tracking,
   defenseNames,
   defenseAnalysisJobs,
-  onStop,
-}) => {
+}: ParallelDefenseProgressProps) {
+  const titleId = useId();
+  const detailsId = useId();
+  const [showDetails, setShowDetails] = useState(true);
   const { totalDefenses, completedCount, failedCount, defenseJobMap, isRunning } = tracking;
   const progressValue = totalDefenses > 0 ? ((completedCount + failedCount) / totalDefenses) * 100 : 0;
   const allDone = totalDefenses > 0 && (completedCount + failedCount) >= totalDefenses;
 
-  const defenseIds = Object.keys(defenseNames);
+  const defenseIds = Object.keys(defenseJobMap);
 
   return (
-    <div className="rounded-xl border app-border app-surface p-5 space-y-4" dir="rtl">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-lg">⚡</span>
-          <span className="text-sm font-bold text-[var(--title-color)]">تحليل الدفوع</span>
+    <section className="rounded-xl border app-border app-surface p-5 space-y-4" dir="rtl" aria-labelledby={titleId}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <div>
+          <h3 id={titleId} className="text-sm font-bold text-[var(--title-color)]">جارٍ تحليل الدفوع</h3>
+          <p className="text-xs app-text-muted">
+            تم تحليل {completedCount.toLocaleString('ar-EG')} من {totalDefenses.toLocaleString('ar-EG')}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          {onStop && isRunning && (
-            <button
-              type="button"
-              onClick={onStop}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-[var(--danger-color)] border border-[var(--danger-soft)] dark:border-red-800/50 hover:bg-[var(--danger-soft)] dark:hover:bg-red-950/30 transition-colors"
-            >
-              <IoStopOutline className="text-sm" />
-              إيقاف
-            </button>
-          )}
-          <span className="text-xs font-bold text-[var(--main-color)]">
-            {completedCount}/{totalDefenses}
-          </span>
-        </div>
+        <button type="button" className="office-link min-h-11" aria-controls={detailsId} aria-expanded={showDetails}
+          onClick={() => setShowDetails(open => !open)}>
+          {showDetails ? 'إخفاء تفاصيل التحليل' : 'عرض تفاصيل التحليل'}
+        </button>
       </div>
 
       {/* Progress Bar */}
@@ -92,7 +89,7 @@ const ParallelDefenseProgress: React.FC<ParallelDefenseProgressProps> = ({
       />
 
       {/* Defense List */}
-      <div className="flex flex-col gap-2.5 mt-2">
+      <div id={detailsId} className={showDetails ? 'flex flex-col gap-2.5' : 'hidden'}>
         {defenseIds.map((defenseId) => {
           const status = getDefenseStatus(defenseId, defenseJobMap, defenseAnalysisJobs);
           const name = defenseNames[defenseId] ?? defenseId;
@@ -136,11 +133,12 @@ const ParallelDefenseProgress: React.FC<ParallelDefenseProgressProps> = ({
               >
                 {name}
               </span>
+              <span className="ms-auto shrink-0 text-xs app-text-muted">{statusLabels[status]}</span>
             </div>
           );
         })}
       </div>
-    </div>
+    </section>
   );
 };
 

@@ -1,4 +1,4 @@
-aside {
+.office-sidebar {
     padding: 20px 10px;
     display: flex;
     flex-direction: column;
@@ -9,22 +9,21 @@ aside {
     overflow: visible;
 }
 
-aside .logo {
+.office-sidebar .logo {
     width: 70px;
     display: flex;
     justify-content: center;
     align-items: center;
 }
 
-aside .logo svg,
-aside .logo img {
+.office-sidebar .logo img {
     height: 60px;
     width: auto;
     color: var(--main-color);
     max-width: none;
 }
 
-aside nav {
+.office-sidebar nav {
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -32,8 +31,8 @@ aside nav {
     min-height: 0;
 }
 
-aside nav ul,
-aside .actions {
+.office-sidebar nav ul,
+.office-sidebar .actions {
     width: 70px;
     overflow-x: hidden;
     overflow-y: auto;
@@ -51,37 +50,41 @@ aside .actions {
     box-shadow: 0 12px 32px rgba(27, 27, 27, 0.06);
 }
 
-aside nav ul {
-    max-height: calc(100vh - 245px);
-    overscroll-behavior: contain;
-}
-
-aside nav ul::-webkit-scrollbar,
-aside .actions::-webkit-scrollbar {
+.office-sidebar nav ul::-webkit-scrollbar,
+.office-sidebar .actions::-webkit-scrollbar {
     width: 4px;
 }
 
-aside nav ul::-webkit-scrollbar-track,
-aside .actions::-webkit-scrollbar-track {
+.office-sidebar nav ul::-webkit-scrollbar-track,
+.office-sidebar .actions::-webkit-scrollbar-track {
     background: transparent;
 }
 
-aside nav ul::-webkit-scrollbar-thumb,
-aside .actions::-webkit-scrollbar-thumb {
+.office-sidebar nav ul::-webkit-scrollbar-thumb,
+.office-sidebar .actions::-webkit-scrollbar-thumb {
     border-radius: 999px;
     background: color-mix(in srgb, var(--main-color) 60%, transparent);
 }
 
-@media (min-width: 1000px) {
-    aside nav ul:hover,
-    aside .actions:hover {
+@media (min-width: 1024px) {
+    .office-sidebar nav ul {
+        max-height: calc(100vh - 245px);
+        overscroll-behavior: contain;
+    }
+
+    .office-layout:not(.dark) .office-sidebar :is(nav ul, .actions):not(:hover, :has(:focus-visible)) {
+        background-color: #fdfcf6;
+    }
+
+    .office-sidebar nav ul:is(:hover, :has(:focus-visible)),
+    .office-sidebar .actions:is(:hover, :has(:focus-visible)) {
         width: 248px;
     }
 }
 
-aside nav ul li a,
-aside .actions a,
-aside .actions button {
+.office-sidebar nav ul li a,
+.office-sidebar .actions a,
+.office-sidebar .actions button {
     display: flex;
     align-items: center;
     gap: 20px;
@@ -100,70 +103,65 @@ aside .actions button {
     text-align: inherit;
 }
 
-aside nav ul li a.active,
-aside nav ul li a:hover {
+.office-sidebar nav ul li a.active,
+.office-sidebar nav ul li a:hover {
     background-color: var(--second-color);
     color: var(--main-color);
 }
 
-aside nav ul li a:focus-visible,
-aside .actions a:focus-visible,
-aside .actions button:focus-visible {
+.office-sidebar nav ul li a:focus-visible,
+.office-sidebar .actions a:focus-visible,
+.office-sidebar .actions button:focus-visible {
     outline: 2px solid var(--main-color);
     outline-offset: -2px;
 }
 
-aside nav ul li a svg {
+.office-sidebar nav ul li a svg {
     font-size: 1.5rem;
 }
 
-.dark aside nav ul,
-.dark aside .actions {
+.dark .office-sidebar nav ul,
+.dark .office-sidebar .actions {
     border-color: rgba(239, 149, 10, 0.22);
     background-color: color-mix(in srgb, var(--surface-color) 88%, transparent);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
 }
 
-.dark aside nav ul li a {
+.dark .office-sidebar nav ul li a {
     color: rgba(255, 255, 255, 0.82);
 }
 
-.dark aside nav ul li a.active,
-.dark aside nav ul li a:hover {
+.dark .office-sidebar nav ul li a.active,
+.dark .office-sidebar nav ul li a:hover {
     background-color: var(--accent-soft-strong);
     color: #ffd089;
 }
 
-.dark aside nav ul li a.active svg,
-.dark aside nav ul li a:hover svg {
+.dark .office-sidebar nav ul li a.active svg,
+.dark .office-sidebar nav ul li a:hover svg {
     color: var(--main-color);
 }
 
-aside .actions a,
-aside .actions button {
+.office-sidebar .actions a,
+.office-sidebar .actions button {
     overflow: hidden;
     background-color: color-mix(in srgb, var(--danger-color) 10%, transparent);
-    color: var(--danger-color);
+    color: var(--danger-text);
 }
 
-aside .actions a svg,
-aside .actions button svg {
-    color: var(--danger-color);
+.office-sidebar .actions a svg,
+.office-sidebar .actions button svg {
+    color: currentColor;
     transition: var(--transition);
 }
 
-aside .actions a:hover,
-aside .actions button:hover {
+.office-sidebar .actions a:hover,
+.office-sidebar .actions button:hover {
     background-color: var(--danger-color);
-    color: var(--white-color);
+    color: #fff;
 }
 
-aside .actions a:hover svg,
-aside .actions button:hover svg {
-    color: var(--white-color);
-}
-
-aside .drag-box {
+.office-sidebar .drag-box {
     position: absolute;
     top: 100%;
     left: 43.8%;
@@ -175,15 +173,15 @@ aside .drag-box {
     display: none;
 }
 
-aside .drag-box svg {
+.office-sidebar .drag-box svg {
     font-size: 1.5rem;
     color: var(--white-color);
 }
 
 
 
-@media (max-width: 1000px) {
-    aside {
+@media (max-width: 1023px) {
+    .office-sidebar {
         position: fixed;
         left: 0;
         top: 0%;
@@ -207,15 +205,15 @@ aside .drag-box svg {
         gap: 16px;
     }
 
-    .dark aside {
+    .dark .office-sidebar {
         box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
     }
 
-    aside .drag-box {
+    .office-sidebar .drag-box {
         display: none !important;
     }
 
-    aside .logo {
+    .office-sidebar .logo {
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -224,12 +222,12 @@ aside .drag-box svg {
         border-bottom: 1px solid var(--border-color);
     }
 
-    aside .logo img {
+    .office-sidebar .logo img {
         height: 36px;
         width: auto;
     }
     
-    aside .mobile-close-btn {
+    .office-sidebar .mobile-close-btn {
         background: none;
         border: none;
         color: var(--title-color);
@@ -237,16 +235,23 @@ aside .drag-box svg {
         display: flex;
         align-items: center;
         justify-content: center;
+        min-inline-size: 44px;
+        min-block-size: 44px;
         padding: 6px;
         border-radius: 50%;
         transition: background-color 0.2s;
     }
     
-    aside .mobile-close-btn:hover {
+    .office-sidebar .mobile-close-btn:hover {
         background-color: var(--surface-soft);
     }
 
-    aside nav {
+    .office-sidebar .mobile-close-btn:focus-visible {
+        outline: 2px solid var(--title-color);
+        outline-offset: 2px;
+    }
+
+    .office-sidebar nav {
         width: 100%;
         display: flex;
         flex-direction: column;
@@ -263,9 +268,9 @@ aside .drag-box svg {
         scrollbar-color: var(--main-color) transparent;
     }
 
-    aside nav ul,
-    aside nav ul.settings,
-    aside .actions {
+    .office-sidebar nav ul,
+    .office-sidebar nav ul.settings,
+    .office-sidebar .actions {
         width: 100% !important;
         border: none !important;
         background: none !important;
@@ -277,41 +282,41 @@ aside .drag-box svg {
         backdrop-filter: none !important;
     }
 
-    aside nav::-webkit-scrollbar {
+    .office-sidebar nav::-webkit-scrollbar {
         width: 6px;
     }
 
-    aside nav::-webkit-scrollbar-track {
+    .office-sidebar nav::-webkit-scrollbar-track {
         background: transparent;
     }
 
-    aside nav::-webkit-scrollbar-thumb {
+    .office-sidebar nav::-webkit-scrollbar-thumb {
         border-radius: 999px;
         background: color-mix(in srgb, var(--main-color) 65%, transparent);
     }
 
-    aside nav ul {
+    .office-sidebar nav ul {
         display: grid;
         grid-template-columns: repeat(2, 1fr);
         gap: 10px;
     }
 
-    aside nav ul.settings {
+    .office-sidebar nav ul.settings {
         display: block;
         margin-top: 4px;
         padding-top: 16px !important;
         border-top: 1px solid var(--border-color) !important;
     }
 
-    aside .actions {
+    .office-sidebar .actions {
         display: block;
         margin-top: 4px;
         padding-top: 16px !important;
         border-top: 1px solid var(--border-color) !important;
     }
 
-    aside nav ul li a,
-    aside .actions button {
+    .office-sidebar nav ul li a,
+    .office-sidebar .actions button {
         display: flex;
         align-items: center;
         gap: 10px;
@@ -325,32 +330,30 @@ aside .drag-box svg {
         transition: all 0.25s;
     }
 
-    aside nav ul li a.active {
+    .office-sidebar nav ul li a.active {
         background-color: var(--second-color);
         color: var(--main-color);
         border-color: var(--main-color);
     }
 
-    aside .actions button {
+    .office-sidebar .actions button {
         background-color: color-mix(in srgb, var(--danger-color) 8%, transparent);
         border-color: color-mix(in srgb, var(--danger-color) 15%, transparent);
-        color: var(--danger-color);
+        color: var(--danger-text);
         justify-content: center;
     }
 
-    aside .actions button:hover {
-        background-color: var(--danger-color);
-        color: var(--white-color);
+    .office-sidebar .actions button:hover {
         border-color: var(--danger-color);
     }
 }
 
 @media (max-width: 500px) {
-    aside {
+    .office-sidebar {
         padding: 20px 16px;
     }
     
-    aside nav ul {
+    .office-sidebar nav ul {
         grid-template-columns: 1fr;
         gap: 8px;
     }

@@ -634,7 +634,12 @@ namespace Lawyer.Application.Services
 			
 			if (dto.OfficeName != null && user.Lawyer != null) user.Lawyer.LawFirmName = PlainTextInputGuard.NormalizePlainText(dto.OfficeName);
 
-			await _userManager.UpdateAsync(user);
+			if (dto.FullName != null || dto.Email != null)
+			{
+				var update = await _userManager.UpdateAsync(user);
+				if (!update.Succeeded)
+					return ApiExceptionResponse.BadRequest<ProfileDto>("تعذّر تحديث بيانات الحساب.");
+			}
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
 
 			var updatedDto = new ProfileDto

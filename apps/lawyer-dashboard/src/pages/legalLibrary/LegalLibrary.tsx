@@ -1,82 +1,82 @@
+import { ArrowLeft, BadgeCheck, BookOpen, Calculator, Files, Landmark, ScrollText } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { OfficeHeader, OfficeSearch } from '../../components/office/OfficeUI';
 import usePageTitle from '../../hooks/usePageTitle';
-import { Container } from'@mohamy/shared-ui';
-import'./LegalLibrary.css';
-import { useNavigate } from'react-router-dom';
-import { FaScaleBalanced } from'react-icons/fa6';
-import { MdOutlineAssignmentInd, MdOutlineDescription, MdOutlineArticle } from'react-icons/md';
+import { normalizeCaseSearchText } from '../cases/caseSearch';
+import './LegalLibrary.css';
 
-import HeadTitle from'../../components/headTitle/HeadTitle';
-
-interface LibraryTool {
- id: string;
- title: string;
- description: string;
- icon: React.ReactNode;
- route: string;
-}
-
-const TOOLS: LibraryTool[] = [
- {
- id:'inheritance',
- title:'حاسبة المواريث',
- description:'حساب نصيب كل وارث حسب الشريعة الإسلامية (المذهب الحنفي) مع بيان الأساس الشرعي لكل فرض',
- icon: <FaScaleBalanced />,
- route:'/legal-library/inheritance',
- },
-//  {
-//  id:'court-fees',
-//  title:'حاسبة الرسوم القضائية',
-//  description:'حساب الرسوم القضائية حسب نوع الدعوى وقيمة الحق المدعى به وفقاً لقانون الرسوم القضائية المصري',
-//  icon: <FaMoneyBillWave />,
-//  route:'/legal-library/court-fees',
-//  },
- {
- id:'power-of-attorneys',
- title:'التوكيلات',
- description:'إضافة توكيلاتك الخاصة ومتابعة حالتها بعيداً عن ملفات الموكلين',
- icon: <MdOutlineAssignmentInd />,
- route:'/legal-library/power-of-attorneys',
- },
- {
- id:'internal-regulations',
- title:'اللوائح الداخلية',
- description:'إضافة اللوائح الداخلية وربطها بالقضايا لتعمل مع القوانين المختارة داخل التحليل القانوني',
- icon: <MdOutlineArticle />,
- route:'/legal-library/internal-regulations',
- },
- {
- id:'process-server-papers',
- title:'أوراق المحضرين',
- description:'إدارة الإعلانات والإنذارات والتكليفات بالحضور ومتابعة حالتها ومرفقاتها من شاشة واحدة',
- icon: <MdOutlineDescription />,
- route:'/process-server-papers',
- },
+const officeTools = [
+  {
+    title: 'التوكيلات', icon: BadgeCheck,
+    description: 'ابحث عن توكيل موكل',
+    route: '/legal-library/power-of-attorneys',
+  },
+  {
+    title: 'اللوائح الداخلية', icon: BookOpen,
+    description: 'افتح لائحة المكتب',
+    route: '/legal-library/internal-regulations',
+  },
+  {
+    title: 'أوراق المحضرين', icon: Files,
+    description: 'تابع الإعلان والتنفيذ',
+    route: '/process-server-papers',
+  },
+  {
+    title: 'حاسبة المواريث', icon: ScrollText,
+    description: 'احسب توزيع التركة',
+    route: '/legal-library/inheritance',
+  },
 ];
 
-const LegalLibrary = () => {
- const navigate = useNavigate();
-  usePageTitle('المكتبة القانونية');
-
- return (
- <section className="legal-library">
- <Container>
- <HeadTitle title="المكتبة القانونية" />
- <div className="tools-grid">
- {TOOLS.map(tool => (
- <div
- key={tool.id}
- className="tool-card"
- onClick={() => navigate(tool.route)}
- >
- <div className="tool-icon">{tool.icon}</div>
- <h3 className="tool-title">{tool.title}</h3>
- <p className="tool-description">{tool.description}</p>
- </div>
- ))}
- </div>
- </Container>
- </section>
- );
+const courtFees = {
+  title: 'حاسبة الرسوم القضائية', icon: Landmark,
+  description: 'قدّر الرسوم حسب نوع الدعوى',
+  route: '/legal-library/court-fees',
 };
 
-export default LegalLibrary;
+const searchableTools = [...officeTools, courtFees].map(tool => ({
+  ...tool,
+  searchText: normalizeCaseSearchText(`${tool.title} ${tool.description}`),
+}));
+
+export default function LegalLibrary() {
+  usePageTitle('المكتبة القانونية');
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+
+  const search = normalizeCaseSearchText(query);
+  const terms = search.split(' ');
+  const tools = search
+    ? searchableTools.filter(tool => terms.every(term => tool.searchText.includes(term)))
+    : searchableTools;
+
+  return (
+    <section className="legal-library office-reference-frame">
+      <OfficeHeader title="المكتبة القانونية" trail="أدوات المكتب" />
+      <form role="search" onSubmit={event => {
+        event.preventDefault();
+        if (search && tools.length === 1) void navigate(tools[0].route);
+      }}>
+        <OfficeSearch label="ابحث عن أداة في المكتبة" value={query} onChange={setQuery} />
+      </form>
+      <section className="office-library">
+        {tools.length ? ['إدارة الملفات والمتابعة', 'الحاسبات'].map((group, index) => {
+          const matching = tools.filter(tool => tool.title.startsWith('حاسبة') === (index === 1));
+          return matching.length > 0 && <section className="office-library-section" data-calculators={index === 1} key={group}>
+          <h2>{index === 1 && <Calculator aria-hidden size={23}/>}{group}</h2>
+          <div className="office-library-grid">
+            {matching.map(tool => (
+              <Link to={tool.route} key={tool.route} className="office-library-tool">
+                <tool.icon size={27} strokeWidth={1.6} aria-hidden/>
+                <div><h3>{tool.title}</h3><p>{tool.description}</p></div>
+                <ArrowLeft size={18} aria-hidden/>
+              </Link>
+            ))}
+          </div>
+          </section>;
+        }) : <p className="office-library-empty" role="status">لا توجد أداة مطابقة.</p>}
+      </section>
+    </section>
+  );
+}

@@ -32,6 +32,7 @@ export const adminComplaintSlice = createWorkflowSlice<TAdminComplaintOutputs>({
  5: (state, result) => { state.outputs[5] = result as TComplaintFinalDocument; },
  },
  maxSteps: 5,
+ syncSavedDraftSteps: [2, 5],
 });
 
 export const { hydrateStep, resetWorkflow: resetAdminComplaint, restoreSnapshot: restoreAdminComplaintSnapshot } = adminComplaintSlice.actions;

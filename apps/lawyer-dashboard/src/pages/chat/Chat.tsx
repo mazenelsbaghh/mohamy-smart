@@ -1,16 +1,14 @@
+import { OfficeButton, OfficeHeader, OfficeHomeTrail, OfficeSearch } from '../../components/office/OfficeUI';
+import { Copy, FilePenLine, ListChecks, MessagesSquare, Paperclip, Scale, Send, UserRound } from 'lucide-react';
 import usePageTitle from '../../hooks/usePageTitle';
-import { CustomButton, Container } from'@mohamy/shared-ui';
+import { Container } from'@mohamy/shared-ui';
 import'./Chat.css';
-import { useState, useRef, useEffect, useMemo } from'react';
-
-import HeadTitle from'../../components/headTitle/HeadTitle';
+import { Fragment, useState, useRef, useEffect, useMemo, type KeyboardEvent } from'react';
 
 
-import { Avatar, Textarea } from'@heroui/react';
 
-import { VscSend } from'react-icons/vsc';
-import { IoChatbubbleEllipsesOutline, IoSparklesOutline } from'react-icons/io5';
-import { LuChevronDown, LuScale, LuWandSparkles } from'react-icons/lu';
+
+import { LuChevronDown, LuWandSparkles } from'react-icons/lu';
 
 import { chatFormSchema, type chatFormType } from'../../validations/chatFormSchema';
 import { useForm, type SubmitHandler } from'react-hook-form';
@@ -19,20 +17,34 @@ import { zodResolver } from'@hookform/resolvers/zod';
 import { motion, AnimatePresence } from'framer-motion';
 import api from'../../APIs/api';
 import { API_ROUTES } from'../../APIs/routes';
-import { sileo } from"sileo";
 import { axiosErrorHandler } from'@mohamy/shared-api';
-import { fetchInternalRegulations } from'../../redux/internalRegulations/internalRegulationsSlice';
-import { useAppDispatch, useAppSelector } from'../../hooks/reduxHooks';
+import { useDebouncedSearch } from '../../hooks/useDebouncedSearch';
+import { useAppSelector } from '../../hooks/reduxHooks';
+import { readChatDraft, saveChatDraft, type ChatAttachment } from './chatDraft';
+
 import type { TInternalRegulation } from'../../types/types';
+
+const starters = [
+ { icon: ListChecks, title: 'ترتيب الوقائع', text: 'رتّب الوقائع التالية زمنيًا وحدّد المعلومات الناقصة قبل صياغة المذكرة.\n' },
+ { icon: FilePenLine, title: 'مراجعة بند', text: 'راجع البند التالي وحدّد أوجه الغموض واقترح صياغة أوضح.\n' },
+ { icon: MessagesSquare, title: 'تجهيز أسئلة للموكل', text: 'ما الأسئلة التي أحتاج إلى طرحها على الموكل بخصوص هذه الوقائع؟\n' },
+];
 
 interface ChatMessage {
  role:'user' |'assistant';
  content: string;
+ failed?: { question: string; regulation: ChatAttachment | null; message: string };
 }
 
 type ChatSection = {
  reasoning: string | null;
  response: string;
+};
+
+type RegulationLookup = {
+ query: string;
+ status: 'pending' | 'succeeded' | 'failed';
+ options: TInternalRegulation[];
 };
 
 const REASONING_SECTION_PATTERN = /(التحليل القانوني|التحليل|التسبيب|أسباب الرد|خطوات التحليل|منهج الإجابة|reasoning|analysis)\s*[:：-]/i;
@@ -57,8 +69,7 @@ const parseAssistantContent = (content: string): ChatSection => {
  return { reasoning: null, response: normalized };
  }
 
- const reasoningStart = match.index;
- const afterHeading = reasoningStart + match[0].length;
+ const afterHeading = match.index + match[0].length;
  const remaining = normalized.slice(afterHeading).trim();
  const sections = remaining.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
 
@@ -92,8 +103,15 @@ const ChatMessageBubble = ({
  index: number;
 }) => {
  const [isReasoningOpen, setIsReasoningOpen] = useState(false);
- const { reasoning, response } = parseAssistantContent(message.content);
- const isAssistant = message.role ==='assistant';
+ const isAssistant = message.role === 'assistant';
+ const { reasoning, response } = isAssistant ? parseAssistantContent(message.content) : { reasoning: null, response: message.content };
+ const [copyState, setCopyState] = useState('');
+ const copyAnswer = async () => {
+   try {
+     await navigator.clipboard.writeText(response || message.content);
+     setCopyState('تم النسخ');
+   } catch { setCopyState('تعذّر النسخ، حدّد النص وانسخه يدويًا'); }
+ };
 
  return (
  <motion.li
@@ -104,13 +122,7 @@ const ChatMessageBubble = ({
  exit={{ opacity: 0, y: -20 }}
  transition={{ duration: 0.28 }}
  >
- <Avatar
- size='md'
- isBordered
- src={isAssistant ?'/images/ai-icon.png' : undefined}
- name={isAssistant ?'AI' :'أنت'}
- className='chat-avatar'
- />
+ <span className="chat-speaker" aria-hidden>{isAssistant ? <Scale size={21}/> : <UserRound size={19}/>}</span>
  <div className="chat-bubble-stack">
  {reasoning ? (
  <div className={`chat-reasoning ${isReasoningOpen ?'open' :''}`}>
@@ -143,92 +155,138 @@ const ChatMessageBubble = ({
  <div className="chat-bubble">
  {renderParagraphs(response || message.content)}
  </div>
+ {isAssistant && <div className="chat-copy">
+   <button type="button" className="office-link" onClick={copyAnswer}><Copy size={16} aria-hidden/>نسخ الرد</button>
+   <span role="status">{copyState}</span>
+ </div>}
  </div>
  </motion.li>
  );
 };
 
-const Chat = () => {
+const ChatWorkspace = ({ userId }: { userId?: string }) => {
  usePageTitle('المحادثة الذكية');
- const dispatch = useAppDispatch();
- const { regulations, loading: regulationsLoading } = useAppSelector((state) => state.internalRegulations);
+ const [initialDraft] = useState(() => readChatDraft(userId));
+ const [regulationLookup, setRegulationLookup] = useState<RegulationLookup | null>(null);
+
  const [messages, setMessages] = useState<ChatMessage[]>([])
  const [isLoading, setIsLoading] = useState(false)
  const [conversationId, setConversationId] = useState<string | null>(null)
- const [selectedRegulation, setSelectedRegulation] = useState<TInternalRegulation | null>(null)
- const messagesEndRef = useRef<HTMLDivElement>(null)
+ const [selectedRegulation, setSelectedRegulation] = useState<ChatAttachment | null>(initialDraft.regulation);
+ const [pickerOpen, setPickerOpen] = useState(false);
+ const [pickerSearch, setPickerSearch] = useState('');
+ const [dismissedMention, setDismissedMention] = useState('');
+ const [lookupRetry, setLookupRetry] = useState(0);
+ const messageHistoryRef = useRef<HTMLDivElement>(null);
+ const questionRef = useRef<HTMLTextAreaElement>(null);
+ const pickerSearchRef = useRef<HTMLDivElement>(null);
+ const pickerOptionsRef = useRef<HTMLDivElement>(null);
+ const sending = useRef(false);
 
  const { register, handleSubmit, formState: { errors }, reset, watch, setValue } = useForm<chatFormType>({
  mode:'onChange',
  resolver: zodResolver(chatFormSchema),
+ defaultValues: { message: initialDraft.message },
  })
+ const questionField = register('message');
  const messageValue = watch('message') ??'';
- const activeRegulations = useMemo(
- () => regulations.filter((regulation) => regulation.isActive),
- [regulations]
- );
+ const draftFailureIndex = messages.findIndex(item => item.failed?.question === messageValue &&
+   item.failed.regulation?.id === selectedRegulation?.id);
+ const draftFailure = messages[draftFailureIndex]?.failed;
+ const hasHistory = messages.length > (draftFailure ? 1 : 0);
+ useEffect(() => {
+   if (userId) saveChatDraft(userId, messageValue, selectedRegulation);
+ }, [userId, messageValue, selectedRegulation]);
+
  const mentionMatch = useMemo(() => {
- if (selectedRegulation) return null;
- const atIndex = messageValue.lastIndexOf('@');
- if (atIndex === -1) return null;
-
- const afterMention = messageValue.slice(atIndex + 1);
- if (afterMention.includes('\n')) return null;
- const token = afterMention.match(/^([^\s]*)/)?.[1] ??'';
- if (token.length > 55) return null;
+ if (selectedRegulation || dismissedMention === messageValue) return null;
+ const token = messageValue.match(/(?:^|\s)@([^\s@]{0,55})$/u)?.[1];
+ if (token === undefined) return null;
+ const atIndex = messageValue.length - token.length - 1;
  return { atIndex, query: token.toLowerCase(), rawLength: token.length };
- }, [messageValue, selectedRegulation]);
- const mentionQuery = mentionMatch?.query ?? null;
- const showRegulationMentions = mentionMatch !== null;
- const mentionRegulations = useMemo(() => {
- if (!showRegulationMentions) return [];
- if (!mentionQuery) return activeRegulations.slice(0, 8);
-
- return activeRegulations
- .filter((regulation) => {
- const haystack = [
- regulation.title,
- regulation.regulationNumber,
- regulation.issuingAuthority,
- regulation.summary,
- ].filter(Boolean).join(' ').toLowerCase();
- return haystack.includes(mentionQuery);
- })
- .slice(0, 8);
- }, [activeRegulations, mentionQuery, showRegulationMentions]);
+ }, [dismissedMention, messageValue, selectedRegulation]);
+ const showRegulationMentions = pickerOpen || mentionMatch !== null;
+ const searchTerm = (pickerOpen ? pickerSearch : mentionMatch?.query ?? '').trim();
+ const query = useDebouncedSearch(searchTerm);
+ const currentLookup = query === searchTerm && regulationLookup?.query === searchTerm ? regulationLookup : null;
+ useEffect(() => {
+   if (!showRegulationMentions || searchTerm !== query) return;
+   const controller = new AbortController();
+   setRegulationLookup({ query, status: 'pending', options: [] });
+   api.get(API_ROUTES.GET_INTERNAL_REGULATIONS, { params: { search: query, pageNumber: 1, pageSize: 8, includeArchived: false }, signal: controller.signal })
+     .then(({ data }) => {
+       if (!controller.signal.aborted) setRegulationLookup({ query, status: 'succeeded', options: data.data.data });
+     })
+     .catch(() => {
+       if (!controller.signal.aborted) setRegulationLookup({ query, status: 'failed', options: [] });
+     });
+   return () => controller.abort();
+ }, [lookupRetry, query, searchTerm, showRegulationMentions]);
+ useEffect(() => {
+   if (pickerOpen) pickerSearchRef.current?.querySelector('input')?.focus();
+ }, [pickerOpen]);
 
  useEffect(() => {
- if (regulationsLoading ==='idle' && regulations.length === 0) {
- dispatch(fetchInternalRegulations({ page: 1, pageSize: 200 }));
- }
- }, [dispatch, regulations.length, regulationsLoading]);
-
- useEffect(() => {
- messagesEndRef.current?.scrollIntoView({ behavior:'smooth' })
+ const history = messageHistoryRef.current;
+ if (messages.length && history) history.scrollTop = history.scrollHeight;
  }, [messages])
 
- const selectRegulationMention = (regulation: TInternalRegulation) => {
- const atIndex = mentionMatch?.atIndex ?? messageValue.lastIndexOf('@');
- const rawLength = mentionMatch?.rawLength ?? 0;
- const nextMessage = atIndex === -1
- ? messageValue
- : `${messageValue.slice(0, atIndex)}${messageValue.slice(atIndex + 1 + rawLength)}`.trimStart();
+ const closeRegulationPicker = () => {
+   setPickerOpen(false);
+   setDismissedMention(messageValue);
+   questionRef.current?.focus();
+ };
 
+ const handleRegulationKeys = (event: KeyboardEvent<HTMLFormElement>) => {
+   if (event.nativeEvent.isComposing || !showRegulationMentions) return;
+   if (event.key === 'Escape') {
+     event.preventDefault();
+     closeRegulationPicker();
+     return;
+   }
+   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+
+   const input = pickerOpen ? pickerSearchRef.current?.querySelector('input') : questionRef.current;
+   const options = Array.from(pickerOptionsRef.current?.querySelectorAll<HTMLButtonElement>('button[role="option"]') ?? []);
+   const index = options.findIndex(option => option === event.target);
+   let destination: HTMLElement | null | undefined;
+   if (event.key === 'ArrowDown' && (event.target === input || index >= 0)) {
+     destination = options[Math.min(index + 1, options.length - 1)];
+   } else if (index >= 0) {
+     if (event.key === 'ArrowUp') destination = options[index - 1] ?? input;
+     if (event.key === 'Home') destination = options[0];
+     if (event.key === 'End') destination = options.at(-1);
+   }
+   if (!destination) return;
+   event.preventDefault();
+   destination.focus();
+ };
+
+ const selectRegulationMention = (regulation: TInternalRegulation) => {
+ if (mentionMatch) {
+   setValue('message', messageValue.slice(0, mentionMatch.atIndex).trimEnd(), { shouldDirty: true, shouldValidate: true });
+ }
+ setPickerOpen(false);
  setSelectedRegulation(regulation);
- setValue('message', nextMessage, { shouldDirty: true, shouldValidate: true });
+ questionRef.current?.focus();
  };
 
  const removeSelectedRegulation = () => {
  setSelectedRegulation(null);
+ questionRef.current?.focus();
  };
 
- const onSubmit: SubmitHandler<chatFormType> = async (data) => {
- const userMessage = data.message;
- const displayedUserMessage = selectedRegulation ? `@${selectedRegulation.title}\n${userMessage}` : userMessage;
- const internalRegulationIds = selectedRegulation ? [selectedRegulation.id] : [];
- setMessages(prev => [...prev, { role:'user', content: displayedUserMessage }]);
- reset();
- setSelectedRegulation(null);
+ const sendQuestion = async (userMessage: string, regulation: ChatAttachment | null, retryIndex?: number) => {
+ if (sending.current) return;
+ sending.current = true;
+ setPickerOpen(false);
+
+ const displayedUserMessage = regulation ? `@${regulation.title}\n${userMessage}` : userMessage;
+ const internalRegulationIds = regulation ? [regulation.id] : [];
+ const sent: ChatMessage = { role: 'user', content: displayedUserMessage };
+ const index = retryIndex ?? messages.length;
+ const matchesComposer = messageValue === userMessage && selectedRegulation?.id === regulation?.id;
+ setMessages(prev => retryIndex === undefined ? [...prev, sent] : prev.map((item, i) => i === index ? sent : item));
  setIsLoading(true);
 
  try {
@@ -243,120 +301,101 @@ const Chat = () => {
  setConversationId(result.conversationId);
  }
 
- if (result?.messages) {
- const assistantMessage = result.messages.find((m: { role: string }) => m.role ==='assistant');
- if (assistantMessage) {
- setMessages(prev => [...prev, { role:'assistant', content: assistantMessage.content }]);
- } else if (result.availabilityState ==='error') {
- setMessages(prev => [...prev, { role:'assistant', content:'عذراً، لم أتمكن من معالجة رسالتك. حاول مرة أخرى أو أعد الاتصال.' }]);
- }
- }
+ const answer = result?.messages?.filter((m: { role: string }) => m.role === 'assistant').at(-1);
+ if (!answer?.content || result.availabilityState === 'error') throw new Error('تعذّرت معالجة الرسالة');
+ const reply: ChatMessage = { role: 'assistant', content: answer.content };
+ setMessages(prev => prev.flatMap((item, i) => i === index ? [item, reply] : [item]));
+ if (matchesComposer) { reset({ message: '' }); setSelectedRegulation(null); }
  } catch (error) {
- const errorMessage = axiosErrorHandler(error) ||'تعذّر إرسال الرسالة. تحقق من اتصالك.';
- setMessages(prev => [...prev, { role:'assistant', content: errorMessage }]);
- sileo.error({ title: errorMessage });
+ const failed = { question: userMessage, regulation, message: axiosErrorHandler(error) || 'تعذّر إرسال السؤال.' };
+ setMessages(prev => prev.map((item, i) => i === index ? { ...sent, failed } : item));
  } finally {
+ sending.current = false;
  setIsLoading(false);
  }
  }
 
+ const onSubmit: SubmitHandler<chatFormType> = data =>
+   sendQuestion(data.message, selectedRegulation, draftFailure ? draftFailureIndex : undefined);
+
  return (
- <section className='chat'>
+ <section className="chat office-reference-frame">
  <Container>
- <HeadTitle title='المساعد القانوني الذكي' />
- <div className="chat-container">
- <div className="chat-body">
- {messages.length < 1 ? (
- <div className="not-message">
- <div className="chat-empty-icon">
- <IoChatbubbleEllipsesOutline />
- </div>
- <h3>أهلاً بك في المساعد القانوني</h3>
- <p>اطرح سؤالك بصياغة واضحة، وسأرتب لك الرد القانوني بشكل عملي ومباشر.</p>
- <div className="chat-empty-suggestions">
- <div className="chat-suggestion-card">
- <LuScale />
- <span>تلخيص موقف قانوني</span>
- </div>
- <div className="chat-suggestion-card">
- <IoSparklesOutline />
- <span>صياغة رد أو مذكرة</span>
- </div>
- <div className="chat-suggestion-card">
- <LuWandSparkles />
- <span>اكتب @ لاختيار لائحة</span>
- </div>
- </div>
- </div>
- ) : (
- <ul className='chat-messages'>
+ <OfficeHeader title="المحادثة القانونية" trail={<OfficeHomeTrail page="المساعد القانوني"/>}/>
+ <div className="chat-desk" data-active={hasHistory}>
+ {!hasHistory && <div className="chat-welcome">
+   <Scale size={42} strokeWidth={1.4} aria-hidden/>
+   <div><h2>بماذا أساعدك اليوم؟</h2>
+   <p>اكتب سؤالك أو اختر بداية جاهزة وعدّلها قبل الإرسال.</p></div>
+ </div>}
+ <div className="chat-container office-panel">
+ <div className="chat-body" ref={messageHistoryRef}>
+ {hasHistory && (
+ <ul className="chat-messages" aria-label="الرسائل" aria-live="polite">
  <AnimatePresence>
- {messages.map((message, idx) => (
- <ChatMessageBubble message={message} index={idx} key={`${message.role}-${idx}-${message.content.slice(0, 16)}`} />
+ {messages.map((message, idx) => idx === draftFailureIndex ? null : (
+ <Fragment key={idx}>
+ <ChatMessageBubble message={message} index={idx} />
+ {message.failed && <li className="chat-failure" role="alert">{message.failed.message} <button type="button" className="office-link" disabled={isLoading} onClick={() => message.failed && sendQuestion(message.failed.question, message.failed.regulation, idx)}>إعادة إرسال السؤال</button></li>}
+ </Fragment>
  ))}
  </AnimatePresence>
  {isLoading && (
  <li className='chat-message assistant loading'>
- <Avatar size='md' isBordered src="/images/ai-icon.png" name="AI" className='chat-avatar' />
- <div className="chat-bubble-stack">
- <div className="chat-reasoning open loading">
- <div className="chat-reasoning-trigger static">
- <span className="chat-reasoning-label">
- <LuWandSparkles />
- جاري تحليل السؤال
- </span>
- </div>
- <div className="chat-reasoning-content">
- <p>أراجع العناصر القانونية في السؤال وأجهز الرد الأنسب.</p>
- </div>
- </div>
- <div className="chat-bubble assistant typing-bubble">
- <span className='typing-indicator'>جاري تجهيز الرد...</span>
- </div>
- </div>
+ <span className="chat-speaker"><Scale size={20} aria-hidden/></span>
+ <span className="typing-indicator" role="status">جارٍ تجهيز الرد…</span>
  </li>
  )}
- <div ref={messagesEndRef} />
  </ul>
  )}
-
  </div>
  <form className="chat-footer"
  onSubmit={handleSubmit(onSubmit)}
+ onKeyDown={handleRegulationKeys}
  >
- <div className="chat-footer-header">
- <span className="chat-footer-hint">اكتب @ لاختيار لائحة داخلية ثم اطرح سؤالك عليها</span>
- </div>
- {selectedRegulation && (
- <div className="chat-selected-regulation">
- <span>اللائحة المختارة</span>
- <strong>{selectedRegulation.title}</strong>
- <button type="button" onClick={removeSelectedRegulation} aria-label="إزالة اللائحة المختارة">إزالة</button>
- </div>
- )}
  <div className="chat-composer-main">
- <Textarea
- className="textarea-box"
- label="اكتب سؤالك القانوني..." placeholder="اكتب @ لاختيار لائحة أو اكتب سؤالك مباشرة"
- isInvalid={!!errors.message}
- errorMessage={errors.message?.message}
- isDisabled={isLoading}
- minRows={3}
- maxRows={8}
- {...register('message')}
+ <textarea
+ className="chat-question"
+ aria-label="اكتب سؤالك القانوني" placeholder={hasHistory ? 'اكتب سؤال متابعة…' : 'اكتب سؤالك القانوني هنا…'}
+ onKeyDown={event => {
+   if (!event.nativeEvent.isComposing && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !showRegulationMentions) {
+     event.preventDefault();
+     if (messageValue.trim()) event.currentTarget.form?.requestSubmit();
+   }
+ }}
+ aria-invalid={!!errors.message}
+ aria-describedby={errors.message ? 'chat-question-error' : undefined}
+ disabled={isLoading}
+ rows={3}
+ {...questionField}
+ ref={element => { questionField.ref(element); questionRef.current = element; }}
  />
+ {errors.message && <p id="chat-question-error" role="alert">{errors.message.message}</p>}
+ {draftFailure && <p role="alert">{draftFailure.message}</p>}
  {showRegulationMentions && (
- <div className="chat-regulation-mentions" role="listbox" aria-label="اختر لائحة داخلية">
- {regulationsLoading ==='pending' ? (
+ <div className="chat-regulation-mentions" data-picker={pickerOpen}>
+ {pickerOpen && (
+   <div className="chat-picker-tools">
+     <div className="chat-picker-search" ref={pickerSearchRef}>
+       <OfficeSearch label="ابحث باسم اللائحة أو رقمها" compactPlaceholder="الاسم أو الرقم" value={pickerSearch}
+         onEnter={() => pickerOptionsRef.current?.querySelector<HTMLButtonElement>('button[role="option"]')?.focus()}
+         onChange={setPickerSearch}/>
+     </div>
+     <OfficeButton secondary onClick={closeRegulationPicker}>إلغاء</OfficeButton>
+   </div>
+ )}
+ <div ref={pickerOptionsRef} role="listbox" aria-label="اختر لائحة داخلية">
+ {!currentLookup || currentLookup.status === 'pending' ? (
  <div className="chat-regulation-empty">جاري تحميل اللوائح...</div>
- ) : mentionRegulations.length > 0 ? (
- mentionRegulations.map((regulation) => (
+ ) : currentLookup.status === 'failed' ? <button type="button" className="office-link" onClick={() => setLookupRetry(count => count + 1)}>تعذّر تحميل اللوائح · إعادة المحاولة</button> : currentLookup.options.length > 0 ? (
+ currentLookup.options.map((regulation) => (
  <button
  key={regulation.id}
  type="button"
  className="chat-regulation-option"
  onClick={() => selectRegulationMention(regulation)}
  role="option"
+ aria-selected={false}
  >
  <strong>{regulation.title}</strong>
  <span>
@@ -368,25 +407,49 @@ const Chat = () => {
  <div className="chat-regulation-empty">لا توجد لائحة مطابقة</div>
  )}
  </div>
+ </div>
  )}
  </div>
- <div className='chat-footer-actions'>
- <CustomButton
- type='submit'
- text='ارسل'
- endContent={<VscSend className='rotate-180' size={20} />}
- size='md'
- radius='full'
- color='primary'
- isLoading={isLoading}
- isDisabled={isLoading || !messageValue.trim()}
- />
+ {selectedRegulation && (
+ <div className="chat-selected-regulation">
+ <Paperclip size={16} strokeWidth={1.65} aria-hidden/>
+ <span>{[selectedRegulation.title, selectedRegulation.regulationNumber, selectedRegulation.issuingAuthority].filter(Boolean).join(' · ')}</span>
+ <button type="button" disabled={isLoading} onClick={removeSelectedRegulation} aria-label="إزالة اللائحة المختارة">×</button>
  </div>
- </form>
+ )}
+ <div className="chat-footer-actions">
+ <OfficeButton type="submit" icon={Send} disabled={isLoading || !messageValue.trim()} aria-busy={isLoading}>
+   {draftFailure ? 'إعادة إرسال السؤال' : 'إرسال السؤال'}
+ </OfficeButton>
+ <button type="button" className="office-link" disabled={isLoading} aria-expanded={pickerOpen}
+   onClick={() => {
+     if (pickerOpen) closeRegulationPicker();
+     else { setPickerSearch(''); setPickerOpen(true); }
+   }}><Paperclip size={18} aria-hidden/>{selectedRegulation ? 'تغيير اللائحة' : 'إرفاق لائحة'}</button>
+ <span className="chat-length" dir="ltr">{messageValue.length.toLocaleString('ar-EG')} / ١٬٠٠٠</span>
+ </div>
+ </form></div>
+ <div className="chat-notes">
+   <span>أول ٥ ردود ناجحة للحساب مجانية، وبعدها نقطة لكل رد ناجح.</span>
+   <span className="chat-key"><kbd dir="ltr">Ctrl / ⌘ + Enter</kbd> للإرسال</span>
+ </div>
+ {!hasHistory && !messageValue.trim() && !showRegulationMentions && <div className="chat-starters">
+   {starters.map(({icon: Icon, title, text}) =>
+     <button key={title} type="button" onClick={() => {
+       setValue('message', text, {shouldDirty:true, shouldValidate:true});
+       questionRef.current?.focus();
+       questionRef.current?.setSelectionRange(text.length, text.length);
+     }}><Icon size={20} aria-hidden/>{title}</button>)}
+ </div>}
  </div>
  </Container>
  </section>
  );
+};
+
+const Chat = () => {
+ const userId = useAppSelector(state => state.auth.user?.userId);
+ return <ChatWorkspace key={userId} userId={userId}/>;
 };
 
 export default Chat;

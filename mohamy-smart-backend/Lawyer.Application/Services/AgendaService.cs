@@ -121,12 +121,20 @@ namespace Lawyer.Application.Services
         {
             try
             {
-                var items = await _context.AgendaItems
+                var entries = await _context.AgendaItems
+                    .AsNoTracking()
                     .Where(a => a.Case.LawyerId == lawyerId)
                     .OrderBy(a => a.Date)
+                    .Select(a => new { Item = a, a.Case.Title, a.Case.Number })
                     .ToListAsync();
 
-                return Result<IEnumerable<AgendaItem>>.Success(items);
+                foreach (var entry in entries)
+                {
+                    entry.Item.CaseTitle = entry.Title;
+                    entry.Item.CaseNumber = entry.Number;
+                }
+
+                return Result<IEnumerable<AgendaItem>>.Success(entries.Select(entry => entry.Item));
             }
             catch (Exception ex)
             {

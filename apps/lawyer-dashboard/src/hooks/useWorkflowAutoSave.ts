@@ -23,6 +23,7 @@ export function useWorkflowAutoSave({ delay = 2000, mode ='debounced', onSave, d
    disabledRef.current = disabled;
 
   useEffect(() => {
+  mountedRef.current = true;
   return () => { mountedRef.current = false; };
   }, []);
 
@@ -44,12 +45,12 @@ export function useWorkflowAutoSave({ delay = 2000, mode ='debounced', onSave, d
 
   const flushId = ++flushCountRef.current;
 
-  const digest = JSON.stringify(payload);
+  pendingPayloadRef.current = null;
+ const digest = JSON.stringify(payload);
  if (digest === lastSavedDigestRef.current) {
  return;
  }
 
- pendingPayloadRef.current = null;
  lastSavedDigestRef.current = digest;
 
  isSavingRef.current = true;
@@ -59,13 +60,17 @@ export function useWorkflowAutoSave({ delay = 2000, mode ='debounced', onSave, d
  } catch {
  if (flushCountRef.current === flushId) {
  lastSavedDigestRef.current ='';
- pendingPayloadRef.current = payload;
+ // Keep an unsaved edit available to retry without spinning on a failed request.
+ if (pendingPayloadRef.current == null) {
+   pendingPayloadRef.current = payload;
+   return;
+ }
  }
   } finally {
   isSavingRef.current = false;
   if (mountedRef.current) setIsSaving(false);
 
- if (flushCountRef.current === flushId && pendingPayloadRef.current != null) {
+ if (mountedRef.current && flushCountRef.current === flushId && pendingPayloadRef.current != null && pendingPayloadRef.current !== payload) {
  const pending = pendingPayloadRef.current;
  pendingPayloadRef.current = null;
  void flush(pending);

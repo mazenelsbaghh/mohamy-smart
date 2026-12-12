@@ -1,0 +1,507 @@
+.office-contract-split { grid-template-columns: minmax(0, 2.5fr) minmax(0, 1fr); }
+.office-contract-split > .office-panel { padding: 23px 26px; }
+.office-contract-row > div > b, .office-contract-templates .office-list-line b { font-size: 19px; }
+.office-contract-templates h2 { margin-block-end: 5px; }
+.office-contract-templates .office-template-title { display: flex; gap: 4px; align-items: center; }
+.office-contract-split .office-search { min-height: 50px; }
+.office-template-start h2 { margin: 0 0 11px; }
+.office-template-fields .office-field,
+.office-clause-panel .office-field {
+    margin-block: 0 16px;
+    gap: 7px;
+    color: var(--office-text);
+    font-size: 17px;
+    font-weight: 700;
+}
+.office-wizard-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding-top: 15px;
+    border-top: 1px solid var(--office-line);
+}
+.office-contract-wizard section[hidden] { display: none; }
+.office-save-template summary { cursor: pointer; }
+
+.office-contract-reader {
+    grid-template-columns: minmax(0,.8fr) minmax(0,1.65fr);
+    align-items: stretch;
+    gap: 15px;
+}
+.office-contract-reader .office-clause-index {
+    align-self: stretch;
+    padding: 23px 26px;
+}
+.office-clause-index h2 { margin: 0 0 14px; }
+.office-secondary.office-clause-index-toggle { display: none; }
+.office-clause-index .office-clause-link:disabled { cursor: not-allowed; }
+@media (min-width: 851px) {
+    .office-clause-index > ol {
+        max-block-size: min(27rem, 48svh);
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--office-muted) transparent;
+    }
+    .office-clause-index .office-clause-link:focus-visible {
+        outline: 2px solid var(--office-muted);
+        outline-offset: -2px;
+        border-radius: 5px;
+    }
+}
+.office-clause-panel h2 { margin: 0 0 11px; scroll-margin-block-start: 16px; }
+.office-clause-empty { margin-block: 0 16px; color: var(--office-muted); }
+.office-clause-panel textarea { resize: vertical; }
+.office-contract-detail .office-heading p .office-link { color: inherit; font-weight: 400; }
+.office-contract-detail .office-reference-divider {
+    position: relative;
+    inset-inline-end: .125px;
+    word-spacing: .67px;
+}
+
+/* Match the marker spacing in the contract reference while keeping labels independently interactive. */
+.office-contract-detail, .office-contract-wizard { --office-contract-label-gap: calc(1em + .37px); }
+
+@media (max-width: 850px) {
+    .office-contract-split,.office-contract-reader { grid-template-columns: 1fr; }
+    .office-contract-split > .office-panel { padding: 18px; }
+    .office-contract-reader .office-clause-index { padding: 16px 18px; }
+    .office-contract-detail .office-link.office-section-back { display: inline-flex; }
+    .office-clause-index:has(> .office-clause-index-toggle) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 10px;
+    }
+    .office-clause-index:has(> .office-clause-index-toggle) h2 { margin: 0; }
+    .office-secondary.office-clause-index-toggle {
+        display: inline-flex;
+        min-block-size: 44px;
+        padding: 6px 10px;
+        font-size: 16px;
+        text-align: start;
+    }
+    .office-clause-index > ol { grid-column: 1 / -1; }
+    .office-clause-index[data-expanded=false] li[data-extra]:not(:has(> [aria-current=true])) { display: none; }
+}
+@media print {
+    :root:has(.contract-print-page) {
+        background-color: #fff;
+        overflow: visible;
+        scrollbar-gutter: auto;
+    }
+
+    .office-layout:has(.contract-print-page),
+    .outlet-box:has(.contract-print-page) {
+        display: block;
+        width: 100%;
+        min-height: 0;
+        margin: 0;
+        overflow: visible;
+    }
+    .office-layout:has(.contract-print-page) > :not(.outlet-box),
+    .outlet-box:has(.contract-print-page) > :not(#main-content),
+    :root:has(.contract-print-page) :is(.page-guidance-launcher, [data-sileo-viewport]) {
+        display: none;
+    }
+    #main-content.office-workspace:has(> .office-contract-detail .contract-print-page) {
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+    }
+    #main-content > .office-contract-detail:has(.contract-print-page) { max-width: none; }
+    .office-contract-detail .contract-print-page {
+        display: block;
+        color: #000;
+        background: #fff;
+        overflow-wrap: anywhere;
+    }
+    .office-contract-detail .office-contract-reader { display: none; }
+    .contract-print-page h2 { break-after: avoid; }
+}
+
+.office-contract-list, .office-contract-detail, .office-contract-split {
+    font-size: 19px;
+    line-height: 1.55;
+}
+.office-contract-list .office-heading p { line-height: 1.55; }
+.office-contract-create .office-heading p { line-height: 1.55; color: var(--office-contract-trail, #686b60); }
+.office-contract-list .office-tabs { margin-block: 13px 23px; }
+.office-contract-list .office-search {
+    min-height: 54px;
+    padding: 12px 16px;
+    font-size: 17px;
+    border-color: var(--office-contract-search-line, #d8dad2);
+    color: var(--office-contract-search-ink, #686d63);
+    background: var(--office-surface);
+}
+.office-contract-list .office-search input::placeholder { color: var(--office-contract-search-ink, #686d63); opacity: 1; }
+.office-contract-list .office-contract-row { padding-block: 24px; }
+.office-contract-list .office-list-line > .office-secondary {
+    flex: none;
+    white-space: nowrap;
+}
+.office-contract-row [data-contract-open] { scroll-margin-block: 24px; }
+.office-contract-row .office-contract-status {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 28px;
+    block-size: auto;
+    white-space: normal;
+}
+.office-contract-row-loading > div { flex: 1; }
+.office-contract-row-loading > div .office-loading-line { max-inline-size: 195px; }
+.office-contract-row-loading > div .office-loading-line + .office-loading-line {
+    max-inline-size: 125px;
+    block-size: 16px;
+    margin-block-start: 6px;
+}
+.office-contract-row-loading > .office-loading-line { flex: none; inline-size: 96px; block-size: 44px; }
+.office-contract-list .office-list-line b { display: block; }
+.office-contract-list .office-list-line small { color: var(--office-contract-caption, #595e57); }
+.office-contract-list .office-contract-row small { margin: 0; overflow-wrap: anywhere; }
+.office-contract-list .office-contract-caption { position: relative; inset-inline-start: .125px; }
+.office-contract-list .office-contract-row .office-reference-divider {
+    position: relative;
+    inset-inline-end: .25px;
+    word-spacing: .64px;
+}
+.office-contract-list .office-contract-templates {
+    margin-top: 0;
+    padding-block: 18px;
+    border-top-color: var(--office-contract-list-line, #ddd);
+}
+.office-contract-list .office-contract-templates h2 { margin-bottom: 14px; }
+.office-contract-list .office-contract-templates .office-list-line { padding-block: 6px; }
+.office-contract-list-error { display: grid; justify-items: start; gap: 8px; margin-block-end: 14px; color: var(--office-muted); }
+.office-contract-status-panel { display: grid; gap: 14px; }
+.office-contract-status-panel p { margin-block-start: 6px; color: var(--office-muted); }
+.office-contract-heading .office-heading h1 { order: -1; }
+.office-contract-heading .office-heading > div { display: flex; flex-direction: column; }
+.office-contract-heading .office-heading p {
+    margin: 6px 0 0;
+    font-size: 18px;
+    line-height: 1.55;
+    color: var(--office-contract-trail, #66695f);
+}
+.office-contract-heading .office-heading :is(p, .office-link),
+.office-contract-list .office-contract-row small,
+.office-contract-detail .office-clause-link,
+.office-contract-wizard .office-field-preview,
+.office-template-choice-mark { font-family: Tajawal, Arial, sans-serif !important; }
+.dark :is(.office-contract-heading, .office-contract-create) { --office-contract-trail: var(--office-muted); }
+.dark .office-contract-list {
+    --office-contract-caption: var(--office-muted);
+    --office-contract-list-line: var(--office-line);
+    --office-contract-search-line: var(--office-line);
+    --office-contract-search-ink: var(--office-muted);
+}
+.office-contract-detail .office-contract-reader { gap: 18px; }
+.office-contract-detail .office-panel, .office-contract-detail .office-clause-index {
+    border: 1px solid var(--office-contract-panel-line, #dfe1d8);
+    border-radius: 14px;
+}
+.dark .office-contract-detail { --office-contract-panel-line: var(--office-line); }
+.office-contract-detail .office-clause-panel h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
+.office-contract-detail .office-field { margin-bottom: 13px; gap: 5px; font-size: 19px; }
+.office-contract-detail .office-clause-panel .office-field-preview { min-height: 84px; }
+.office-clause-editor-fields > .office-field { min-inline-size: 0; }
+.office-clause-editor-fields[data-comparing=true] { display: grid; align-items: start; gap: 12px 18px; }
+.office-clause-latest .office-field-preview { max-block-size: 16rem; overflow: auto; overflow-wrap: anywhere; }
+.office-clause-latest :is(h3, .office-field-preview):focus-visible { outline: 2px solid var(--office-muted); outline-offset: 2px; }
+.office-clause-latest h3 { scroll-margin-block-start: 16px; }
+.office-clause-edit-alert {
+    margin-block: 8px;
+    padding: 9px 12px;
+    background: var(--danger-soft);
+    color: var(--danger-text);
+    border-radius: 9px;
+    font-size: 16px;
+    overflow-wrap: anywhere;
+}
+.office-clause-edit-alert[data-conflict=true] { background: var(--office-soft); color: var(--office-text); }
+@media (min-width: 1100px) {
+    .office-clause-editor-fields[data-comparing=true] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.office-contract-loading .office-loading-line { max-width: 170px; margin-bottom: 14px; }
+.office-contract-loading .office-clause-index .office-loading-line { background: var(--office-context-icon); }
+.office-contract-loading .office-field-preview { display: block; }
+.office-contract-loading .office-clause-panel { min-height: 405px; }
+.office-contract-detail .office-clause-link {
+    display: flex;
+    align-items: baseline;
+    gap: var(--office-contract-label-gap);
+    width: 100%;
+    padding: 0;
+    min-height: auto;
+    color: var(--office-text);
+    text-align: start;
+    font-size: 19px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+.office-clause-number { flex: none; }
+.office-contract-detail .office-clause-link:hover:not(:disabled) { text-decoration: underline; }
+.office-contract-detail .office-field > b,
+.office-template-fields .office-field > b { font-weight: inherit; }
+
+.office-template-start { padding-block: 18px 26px; }
+.office-template-choice {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-block: 14px 0;
+    min-inline-size: 0;
+}
+.office-template-choice label {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--office-contract-label-gap);
+    min-height: 69px;
+    padding: 18px;
+    border: 1px solid var(--office-contract-field-border, #cdd2c7);
+    border-radius: 9px;
+    background: var(--office-surface);
+    color: var(--office-text);
+    font-size: 19px;
+    font-weight: 700;
+    text-align: start;
+    cursor: pointer;
+}
+.office-template-choice-mark { flex: none; }
+.office-template-choice label:has(input:checked) {
+    border-width: 2px;
+    border-color: #c29c52;
+    background: var(--office-contract-selected, #fff6e7);
+}
+.office-template-choice label:has(input:focus-visible) {
+    outline: 2px solid var(--office-muted);
+    outline-offset: 2px;
+}
+.office-template-fields .office-field { font-size: 19px; gap: 5px; margin: 0 0 13px; }
+.office-contract-wizard .office-template-fields .office-field select { height: calc(1.55em + 28px); }
+.office-contract-wizard .office-template-fields .office-field-preview { min-height: 84px; }
+.office-template-clause { display: inline; }
+.office-template-clause-divider { margin-inline: .32px; }
+.office-contract-wizard .office-wizard-actions { border: 0; padding: 0; }
+.office-contract-submit-error {
+    flex-basis: 100%;
+    color: var(--danger-text);
+    font-size: 16px;
+    overflow-wrap: anywhere;
+}
+@media(max-width: 850px) {
+    .office-contract-detail .office-clause-link { min-height: 44px; padding-block: 7px; }
+    .office-contract-detail .office-clause-link[aria-current=true] > :last-child {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+    }
+    .office-template-clause { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
+    .office-contract-wizard .office-numbered-steps { gap: 7px; margin-block-start: 0; }
+    .office-template-start { padding-block: 0 12px; }
+    .office-template-start .office-template-choice label { padding: 12px; font-size: 17px; }
+    .office-contract-wizard:not([data-stage="0"]) .office-wizard-actions {
+        position: sticky;
+        inset-block-end: 0;
+        z-index: 2;
+        background: var(--office-surface);
+        border-block-start: 1px solid var(--office-line);
+        padding: 10px 18px max(10px, env(safe-area-inset-bottom));
+        margin-inline: -18px;
+        margin-block-end: -18px;
+    }
+}
+
+:is(.office-contract-list .office-heading, .office-contract-heading .office-heading, .office-contract-wizard .office-wizard-actions) > .office-primary {
+    flex-direction: row-reverse;
+}
+:is(.office-contract-list .office-heading, .office-contract-heading .office-heading, .office-contract-wizard .office-wizard-actions) > .office-primary > svg {
+    width: 17px;
+    height: 17px;
+}
+@media (min-width: 851px) {
+    .office-template-start { padding-block-end: 14px; }
+    .office-contract-split > .office-contract-wizard { padding-block-end: 39px; }
+}
+.office-template-fields .office-field select { appearance: none; cursor: pointer; }
+.office-template-fields .office-field select:has(option:nth-child(2)) { appearance: auto; }
+
+.office-contract-stage {
+    padding-block: 8px 16px;
+}
+.office-contract-stage:not([hidden]) + .office-contract-stage:not([hidden]) {
+    border-top: 1px solid var(--office-line);
+    padding-block-start: 20px;
+}
+.office-contract-stage > h2 {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    margin-bottom: 16px;
+}
+.office-contract-stage > h2 svg { color: var(--office-context-icon-ink); flex: none; }
+.office-contract-stage-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 14px 16px;
+}
+.office-contract-stage-fields > .office-field { margin: 0; }
+.office-contract-field { min-width: 0; font-size: 17px; }
+.office-contract-field-heading,
+.office-contract-party-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.office-contract-field-heading { min-height: 28px; }
+.office-contract-field-heading .office-contract-suggestion {
+    min-block-size: 36px;
+    padding: 5px 10px;
+    gap: 6px;
+    font-size: 15px;
+}
+@media (pointer: coarse), (max-width: 540px) {
+    .office-contract-field-heading .office-contract-suggestion { min-block-size: 44px; }
+}
+@media (max-width: 540px) {
+    .office-contract-proposal .office-save-actions { display: grid; }
+}
+.office-contract-field textarea { resize: vertical; }
+.office-contract-wizard .office-contract-field [aria-invalid=true] { border-color: var(--danger-text); }
+.office-contract-field-hint { color: var(--office-muted); font-size: 15px; font-weight: 400; }
+.office-contract-wizard [role=alert] { font-size: 15px; color: var(--danger-text); }
+.office-contract-stage :is(input, textarea)::placeholder { color: var(--office-muted); opacity: 1; }
+.office-contract-party-heading h3 { font-size: 19px; font-weight: 800; }
+.office-contract-stage > .office-contract-party-heading { margin-block-start: 20px; }
+.office-contract-party {
+    border-top: 1px solid var(--office-line);
+    margin-block-start: 10px;
+    padding-block-start: 12px;
+}
+.office-contract-party > .office-contract-party-heading { margin-bottom: 8px; }
+.office-contract-party .office-contract-party-remove {
+    color: var(--danger-text);
+    padding-inline: 12px;
+}
+.office-contract-review section {
+    border-top: 1px solid var(--office-line);
+    padding-block: 13px;
+}
+.office-contract-review .office-link { min-height: 40px; }
+.office-contract-review dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 10px 16px;
+}
+.office-contract-review dt { font-size: 15px; color: var(--office-muted); }
+.office-contract-review :is(dd, p) {
+    font-size: 17px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-align: match-parent;
+}
+@media (min-width: 1000px) {
+    .office-contract-stage-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.dark .office-contract-wizard {
+    --office-contract-field-border: var(--office-line);
+    --office-contract-selected: #3e3524;
+}
+.office-contract-step-picker { display: none; }
+
+@media (max-width: 540px) {
+    .office-contract-list .office-contract-row small {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 8px;
+    }
+    .office-contract-row .office-contract-date > .office-reference-divider { display: none; }
+    .office-contract-wizard .office-numbered-steps { display: none; }
+    .office-contract-step-picker {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-block-end: 10px;
+        margin-block-end: 10px;
+        border-bottom: 1px solid var(--office-line);
+        color: var(--office-muted);
+        font-size: 15px;
+    }
+    .office-contract-step-picker select {
+        flex: 1;
+        min-width: 0;
+        min-height: 44px;
+        padding: 6px 10px;
+        border: 1px solid var(--office-control-line);
+        border-radius: 9px;
+        background: var(--office-control-surface);
+        color: var(--office-text);
+    }
+    .office-template-start .office-template-choice {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        gap: 12px;
+        margin-block-end: 12px;
+    }
+    .office-template-start .office-template-choice label {
+        gap: 7px;
+        min-height: 60px;
+        padding-inline: 10px;
+        font-size: 15px;
+    }
+    .office-template-start { padding-block-end: 8px; }
+}
+
+@media (max-width: 360px) {
+    .office-contract-list .office-contract-templates .office-list-line {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+    }
+    .office-contract-templates .office-list-line > .office-secondary { align-self: end; }
+}
+
+#main-content:not(.dark *) :is(.office-contract-split,.office-contract-detail) .office-secondary {
+    border-color: #d4d7cf;
+    color: #303930;
+}
+
+.contract-resources { display:grid; gap:16px; min-width:0; }
+.office-contract-list .contract-resources .office-contract-templates {
+  padding:22px; border-radius:16px; border:1px solid var(--office-sage-line); background:var(--office-sage);
+}
+.contract-resources h2, .template-filter {
+  display:flex; align-items:center; gap:10px; font-weight:800;
+}
+.contract-resources h2 { font-size:23px; }
+.contract-resources .office-contract-templates .office-list-line {
+  display:grid; gap:10px; padding-block:15px; border-top:1px solid var(--office-sage-line);
+}
+.contract-resources .office-template-title { justify-content:space-between; }
+.contract-resources .office-template-title b { min-width:0; }
+.contract-resources .office-list-line .office-secondary { width:100%; }
+.template-filter {
+  font-size:16px; min-height:44px; cursor:pointer; padding-inline:12px; margin-bottom:12px;
+  border-radius:9px; border:1px solid var(--office-sage-line); background:var(--office-surface);
+}
+.template-filter[aria-pressed=true] { background:#213c32; color:#fff9e7; }
+.contract-title { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; column-gap:14px; }
+.contract-title > svg { color:var(--office-muted); grid-row:1 / span 2; }
+.contract-title > :not(svg) { grid-column:2; }
+.office-contract-row + .office-contract-row { border-top:1px solid var(--office-line); }
+.office-contract-row .contract-title a { font-size:20px; }
+@media(max-width:540px){ .contract-title > svg {display:none;} .contract-title { display:block; } }
+@media(min-width:851px){ .office-contract-list .office-contract-split { grid-template-columns:minmax(0,2fr) minmax(280px,1fr); } }
+
+.contract-paging {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:16px;
+  border-top:1px solid var(--office-line); margin-top:20px; padding-top:12px;
+}
+.contract-paging button { font-weight:700; min-height:44px; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.contract-paging button:disabled { opacity:.55; cursor:default; }
+.contract-paging button:enabled:hover { text-decoration:underline; }
+.office-contract-reader .office-clause-link[aria-current=true] { background:var(--office-surface); border-radius:10px; }

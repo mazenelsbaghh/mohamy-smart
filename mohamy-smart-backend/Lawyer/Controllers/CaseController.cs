@@ -52,7 +52,7 @@ namespace Lawyer.Controllers
 			[FromQuery] Guid? lawyerId = null,
 			[FromQuery] bool? isActive = null,
 			[FromQuery] string? searchQuery = null,
-			CancellationToken cancellationToken = default)
+			CancellationToken cancellationToken = default, [FromQuery] Lawyer.Core.Enum.CaseStatus? status = null)
 		{
 			var isLawyer = User.IsInRole("Lawyer");
 			var effectiveLawyerId = lawyerId;
@@ -65,7 +65,7 @@ namespace Lawyer.Controllers
 				effectiveLawyerId = lawyerIdResult.Data;
 			}
 
-			var result = await _service.GetAllAsync(pageNumber, pageSize, effectiveLawyerId, isActive, searchQuery, cancellationToken);
+			var result = await _service.GetAllAsync(pageNumber, pageSize, effectiveLawyerId, isActive, searchQuery, cancellationToken, status);
 			return CreateResponse(result);
 		}
 
@@ -89,6 +89,30 @@ namespace Lawyer.Controllers
 			return CreateResponse(result);
 		}
 
+        [HttpPost("{id:guid}/facts")]
+        [Authorize(Roles = "Lawyer")]
+        public async Task<IActionResult> AppendFacts(Guid id, [FromBody] AppendCaseFactsDto model, CancellationToken cancellationToken)
+        {
+            var userContext = _userContextProvider.GetCurrentContext();
+            var lawyerId = await _lawyerIdResolver.ResolveAsync(userContext, null, cancellationToken);
+            if (!lawyerId.Succeeded)
+                return CreateResponse(lawyerId);
+
+            return CreateResponse(await _service.AppendFactsAsync(id, model.Facts, lawyerId.Data, cancellationToken, model.SourceDocuments));
+        }
+
+        [HttpPut("{id:guid}/facts")]
+        [Authorize(Roles = "Lawyer")]
+        public async Task<IActionResult> ReplaceFacts(Guid id, [FromBody] ReplaceCaseFactsDto model, CancellationToken cancellationToken)
+        {
+            var userContext = _userContextProvider.GetCurrentContext();
+            var lawyerId = await _lawyerIdResolver.ResolveAsync(userContext, null, cancellationToken);
+            if (!lawyerId.Succeeded)
+                return CreateResponse(lawyerId);
+
+            return CreateResponse(await _service.ReplaceFactsAsync(id, model, lawyerId.Data, cancellationToken));
+        }
+
 		[HttpPut("{id:guid}")]
 		public async Task<IActionResult> Update(Guid id, [FromBody] UpdateCaseDto model, CancellationToken cancellationToken)
 		{
@@ -108,6 +132,18 @@ namespace Lawyer.Controllers
 			return CreateResponse(result);
 		}
 
+		[HttpPatch("{id:guid}/details")]
+		[Authorize(Roles = "Lawyer")]
+		public async Task<IActionResult> UpdateDetails(Guid id, [FromBody] UpdateCaseDetailsDto model, CancellationToken cancellationToken)
+		{
+			var userContext = _userContextProvider.GetCurrentContext();
+			var lawyerId = await _lawyerIdResolver.ResolveAsync(userContext, null, cancellationToken);
+			if (!lawyerId.Succeeded)
+				return CreateResponse(lawyerId);
+
+			return CreateResponse(await _service.UpdateDetailsAsync(id, model, lawyerId.Data, cancellationToken));
+		}
+
 		[HttpPut("{id:guid}/internal-regulations")]
 		[Authorize(Roles = "Lawyer")]
 		public async Task<IActionResult> UpdateInternalRegulations(Guid id, [FromBody] UpdateCaseInternalRegulationsDto model, CancellationToken cancellationToken)
@@ -120,6 +156,18 @@ namespace Lawyer.Controllers
 
 			var result = await _service.UpdateCaseInternalRegulationsAsync(id, model, lawyerIdResult.Data, true, cancellationToken);
 			return CreateResponse(result);
+		}
+
+		[HttpPut("{id:guid}/internal-regulations/{regulationId:guid}")]
+		[Authorize(Roles = "Lawyer")]
+		public async Task<IActionResult> LinkInternalRegulation(Guid id, Guid regulationId, CancellationToken cancellationToken)
+		{
+			var userContext = _userContextProvider.GetCurrentContext();
+			var lawyerIdResult = await _lawyerIdResolver.ResolveAsync(userContext, null, cancellationToken);
+			if (!lawyerIdResult.Succeeded)
+				return CreateResponse(lawyerIdResult);
+
+			return CreateResponse(await _service.LinkInternalRegulationAsync(id, regulationId, lawyerIdResult.Data, cancellationToken));
 		}
 
 		[HttpPatch("{id:guid}/archive")]

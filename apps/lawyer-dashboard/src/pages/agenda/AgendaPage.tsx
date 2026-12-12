@@ -1,37 +1,42 @@
+import { OfficeButton, OfficeHeader, OfficeHomeTrail, OfficeTabs } from '../../components/office/OfficeUI';
+import { useDirectorySearchParams } from '../../hooks/useDirectorySearchParams';
+import { CalendarPlus } from 'lucide-react';
 import usePageTitle from '../../hooks/usePageTitle';
 import { Container } from'@mohamy/shared-ui';
-import'./Agenda.css';
-import { Calendar, dateFnsLocalizer, Views, type SlotInfo } from "react-big-calendar";
-import { format, parse, startOfWeek, getDay } from "date-fns";
+import './Agenda.css';
+import './AgendaForm.css';
+import { Calendar, dateFnsLocalizer, Views, type Components, type DateRange, type Formats, type SlotInfo, type View } from "react-big-calendar";
+import { addDays, addHours, format, parse, startOfDay, startOfWeek, getDay, isSameDay } from "date-fns";
 import { arEG } from "date-fns/locale";
+import { agendaDayFromUrl, agendaDayLabel, agendaDayNumber, agendaTimeLabel, agendaWeekStartsOn } from './agendaDates';
+import { captureAgendaDraft, sessionDraftForCase, type AgendaDrafts, type AgendaFormHandle } from './agendaFormValues';
 import "./components/shadcn-big-calendar.css";
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Button, useDisclosure, Tabs, Tab, Spinner, Select, SelectItem } from "@heroui/react";
-import { FilterSelect } from '@mohamy/shared-ui';
+import { Button, useDisclosure, Spinner } from "@heroui/react";
+import { OfficeRecordPicker, type OfficeOption } from '../../components/forms/OfficeRecordPicker';
 import FormModal from "../../components/ui/form/FormModal";
 import ConfirmDialog from "../../components/common/ConfirmDialog";
 
 
-import HeadTitle from"../../components/headTitle/HeadTitle";
 
 import AgendaItemDetailModal from"./components/AgendaItemDetailModal";
+import AgendaWeek from './components/AgendaWeek';
+import { AppointmentContent, AppointmentListButton, AppointmentTrigger, type AgendaCalendarEvent } from './components/AgendaCalendarAppointment';
 import SessionAgendaForm from"./components/SessionAgendaForm";
 import ActionAgendaForm from"./components/ActionAgendaForm";
 import { AgendaRollTable } from"./components/AgendaRollTable";
 import { useAppDispatch, useAppSelector } from"../../hooks/reduxHooks";
 import thunkGetAgendaByLawyerId from"../../redux/agenda/thunk/thunkGetAgendaByLawyerId";
 import thunkDeleteAgendaItem from"../../redux/agenda/thunk/thunkDeleteAgendaItem";
-import thunkGetAllCases from"../../redux/cases/thunk/thunkGetAllCases";
-import { FaPlus } from "react-icons/fa";
-import { LuScale, LuClipboardList } from "react-icons/lu";
-import type { AgendaItem, SessionAgendaItem } from "../../types/agenda";
+
+import type { AgendaItem } from "../../types/agenda";
 import { sileo } from "sileo";
-import type { TCase } from '../../redux/cases/casesSlice';
+
 
 const locales = {
-  "ar-EG": arEG,
+  "ar-EG": { ...arEG, options: { ...arEG.options, weekStartsOn: agendaWeekStartsOn } },
 };
 
 const localizer = dateFnsLocalizer({
@@ -58,44 +63,129 @@ const calendarMessages = {
   showMore: (total: number) => `+${total} المزيد`,
 };
 
-const STATUS_LABELS: Record<string, string> = {
- Scheduled: "متداولة",
- Completed: "منتهية",
- Postponed: "مؤجلة",
- Cancelled: "ملغاة",
- };
+const agendaMonthLabel = new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric' });
+const calendarDayColumnLabel = new Intl.DateTimeFormat('ar-EG', { weekday: 'short', day: 'numeric' });
+const calendarDateRangeLabel = new Intl.DateTimeFormat('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+const formatCalendarDateRange = ({ start, end }: DateRange) => calendarDateRangeLabel.formatRange(start, end);
+const formatCalendarTimeRange = ({ start, end }: DateRange) => `${agendaTimeLabel.format(start)} – ${agendaTimeLabel.format(end)}`;
+const calendarFormats: Formats = {
+  dateFormat: agendaDayNumber.format,
+  monthHeaderFormat: agendaMonthLabel.format,
+  dayHeaderFormat: agendaDayLabel.format,
+  dayFormat: calendarDayColumnLabel.format,
+  timeGutterFormat: agendaTimeLabel.format,
+  agendaDateFormat: agendaDayLabel.format,
+  agendaTimeFormat: agendaTimeLabel.format,
+  selectRangeFormat: formatCalendarTimeRange,
+  agendaTimeRangeFormat: formatCalendarTimeRange,
+  eventTimeRangeFormat: formatCalendarTimeRange,
+  eventTimeRangeStartFormat: ({ start }) => `${agendaTimeLabel.format(start)} – `,
+  eventTimeRangeEndFormat: ({ end }) => ` – ${agendaTimeLabel.format(end)}`,
+  dayRangeHeaderFormat: formatCalendarDateRange,
+  agendaHeaderFormat: formatCalendarDateRange,
+};
 
-
-
+const agendaViews = ['week', 'calendar', 'roll'] as const;
+type AgendaView = typeof agendaViews[number];
+const calendarViews: View[] = [Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA];
+const defaultAppointmentTime = '09:00';
+const appointmentDateTimeFormat = "yyyy-MM-dd'T'HH:mm";
+const agendaCalendarComponents: Components<AgendaCalendarEvent> = {
+  event: AppointmentContent,
+  eventWrapper: AppointmentTrigger,
+  agenda: { event: AppointmentListButton },
+};
 
 const AgendaPage = () => {
  const dispatch = useAppDispatch();
   usePageTitle('الأجندة');
  const { items, loading, createLoading } = useAppSelector((state) => state.agenda);
- const { cases } = useAppSelector((state) => state.cases);
+
  const { user } = useAppSelector((state) => state.auth);
 
+ const [params, updateParams] = useDirectorySearchParams();
  const { isOpen: isAddOpen, onOpen: onAddOpen, onClose: onAddClose } = useDisclosure();
  const { isOpen: isDetailOpen, onOpen: onDetailOpen, onClose: onDetailClose } = useDisclosure();
 
  const [formType, setFormType] = useState<"Session" |"Action">("Session");
- const [selectedItem, setSelectedItem] = useState<AgendaItem | null>(null);
+ const [selectedAppointment, setSelectedAppointment] = useState<{ item: AgendaItem; restoreFocus?: () => void } | null>(null);
  const [editingItem, setEditingItem] = useState<AgendaItem | null>(null);
+ const [editFocus, setEditFocus] = useState<{ id: string; restoreFocus?: () => void } | null>(null);
+ const [formPresent, setFormPresent] = useState(false);
  const [deleteTarget, setDeleteTarget] = useState<AgendaItem | null>(null);
- const [viewMode, setViewMode] = useState<"calendar" |"roll">("calendar");
 
- const [filterCaseId, setFilterCaseId] = useState<string>("");
- const [selectedDate, setSelectedDate] = useState<string>("");
+ const viewMode = agendaViews.find(view => view === params.get('view')) ?? 'week';
+ const calendarView = calendarViews.find(view => view === params.get('calendarView')) ?? Views.MONTH;
+
+ const selectedDay = agendaDayFromUrl(params.get('date'));
+ const setViewMode = (view: AgendaView) => updateParams(next => {
+   if (view === 'week') next.delete('view');
+   else next.set('view', view);
+ });
+ const setAgendaDay = (date: string) => updateParams(next => next.set('date', agendaDayFromUrl(date)));
+ const selectCalendarView = (view: View, date?: Date) => updateParams(next => {
+   if (view === Views.MONTH) next.delete('calendarView');
+   else next.set('calendarView', view);
+   if (date) next.set('date', format(date, 'yyyy-MM-dd'));
+ });
+ const showAgendaMonth = () => updateParams(next => {
+   next.set('view', 'calendar');
+   next.delete('calendarView');
+ });
+
+ const requestedCaseId = params.get('caseId');
+ const filterCaseId = requestedCaseId && /^[a-z\d-]+$/i.test(requestedCaseId) ? requestedCaseId : null;
+ const [selectedCalendarCase, setSelectedCalendarCase] = useState<OfficeOption | null>(null);
+ const filterCase = useMemo(() => {
+   if (!filterCaseId) return null;
+   if (selectedCalendarCase?.id === filterCaseId) return selectedCalendarCase;
+   const appointment = items.find(item => item.caseId === filterCaseId);
+   const label = [appointment?.caseTitle, appointment?.caseNumber].filter(Boolean).join(' · ');
+   return { id: filterCaseId, label: label || filterCaseId };
+ }, [filterCaseId, items, selectedCalendarCase]);
+ const changeCalendarCase = useCallback((nextCase: OfficeOption | null) => {
+   setSelectedCalendarCase(nextCase);
+   updateParams(next => {
+     if (nextCase) next.set('caseId', nextCase.id);
+     else next.delete('caseId');
+   });
+ }, [updateParams]);
+ const [selectedDate, setSelectedDate] = useState('');
  const [selectedEndDate, setSelectedEndDate] = useState<string>("");
- const [selectedCaseIdForForm, setSelectedCaseIdForForm] = useState<string>("");
+ const [formCase, setFormCase] = useState<OfficeOption | null>(null);
+ const selectedCaseIdForForm = formCase?.id;
+ const [appointmentDrafts, setAppointmentDrafts] = useState<AgendaDrafts>({});
+ const agendaFormRef = useRef<AgendaFormHandle>(null);
  const [rollRefreshKey, setRollRefreshKey] = useState(0);
+ const agendaDate = new Date(`${selectedDay}T12:00:00`);
 
+ const agendaRef = useRef<HTMLElement>(null);
+ const addAppointmentRef = useRef<HTMLButtonElement>(null);
  const calendarContainerRef = useRef<HTMLDivElement | null>(null);
+ const trackFormPresence = useCallback((element: HTMLFieldSetElement | null) => setFormPresent(Boolean(element)), []);
+
+ useEffect(() => {
+   if (!editFocus || isAddOpen || formPresent || loading === 'pending') return;
+
+   const frame = requestAnimationFrame(() => {
+     setEditFocus(null);
+     if (document.activeElement !== document.body) return;
+
+     editFocus.restoreFocus?.();
+     if (document.activeElement !== document.body) return;
+
+     const selector = `[data-agenda-event="${CSS.escape(editFocus.id)}"]`;
+     const appointment = agendaRef.current?.querySelector<HTMLElement>(selector);
+     (appointment ?? addAppointmentRef.current)?.focus({ preventScroll: true });
+     appointment?.scrollIntoView({ block: 'nearest' });
+   });
+   return () => cancelAnimationFrame(frame);
+ }, [editFocus, formPresent, isAddOpen, loading]);
  
  useEffect(() => {
  if (user) {
  dispatch(thunkGetAgendaByLawyerId({ lawyerId: user.profileId }));
- dispatch(thunkGetAllCases({ pageNumber: 1, pageSize: 100, lawyerId: user.userId }));
+
  }
  }, [dispatch, user]);
 
@@ -105,7 +195,7 @@ const AgendaPage = () => {
  }, [items, filterCaseId]);
 
   // Convert agenda items to React Big Calendar events
-  const rbcEvents = useMemo(() => {
+  const rbcEvents = useMemo<AgendaCalendarEvent[]>(() => {
     return filteredItems.map((item) => {
       const start = new Date(item.date);
       const end = item.endDate ? new Date(item.endDate) : new Date(start.getTime() + 60 * 60 * 1000); // 1 hour duration
@@ -122,16 +212,53 @@ const AgendaPage = () => {
 
 
 
- const handleAddClick = (options?: { preserveSelectedSlot?: boolean }) => {
- setEditingItem(null);
- if (!options?.preserveSelectedSlot) {
- setSelectedDate("");
- setSelectedEndDate("");
- }
- if (cases.length > 0 && !selectedCaseIdForForm) {
- setSelectedCaseIdForForm(String(cases[0].id));
- }
- onAddOpen();
+ const handleAddClick = useCallback((start = `${selectedDay}T${defaultAppointmentTime}`, end = '') => {
+   setEditFocus(null);
+   setEditingItem(null);
+   setAppointmentDrafts({});
+   setSelectedDate(start);
+   setSelectedEndDate(end);
+   setFormCase(viewMode === 'calendar' ? filterCase : null);
+   onAddOpen();
+ }, [filterCase, onAddOpen, selectedDay, viewMode]);
+
+ useEffect(() => {
+   if (params.get('add') === '1') handleAddClick();
+   if (params.has('add')) updateParams(next => next.delete('add'), true);
+ }, [params, updateParams, handleAddClick]);
+
+ const handleSelectCalendarSlot = ({ start, end, slots }: SlotInfo) => {
+   // The calendar represents a single date cell as a range to the next day.
+   const dateOnly = slots.length === 1 && start.getTime() === startOfDay(start).getTime()
+     && end.getTime() === addDays(start, 1).getTime();
+   if (dateOnly) {
+     handleAddClick(`${format(start, 'yyyy-MM-dd')}T${defaultAppointmentTime}`);
+     return;
+   }
+
+   const startValue = format(start, appointmentDateTimeFormat);
+   const endValue = format(end, appointmentDateTimeFormat);
+   handleAddClick(startValue, startValue === endValue
+     ? format(addHours(start, 1), appointmentDateTimeFormat)
+     : endValue);
+ };
+
+ const saveAppointmentDraft = () => {
+   if (!selectedCaseIdForForm) return;
+   const draft = agendaFormRef.current?.getDraft();
+   if (draft) setAppointmentDrafts(current => captureAgendaDraft(current, draft, selectedCaseIdForForm));
+ };
+
+ const changeAppointmentType = (index: number) => {
+   const nextType = index === 0 ? 'Session' : 'Action';
+   if (nextType === formType) return;
+   saveAppointmentDraft();
+   setFormType(nextType);
+ };
+
+ const changeAppointmentCase = (nextCase: OfficeOption | null) => {
+   if (nextCase?.id !== selectedCaseIdForForm) saveAppointmentDraft();
+   setFormCase(nextCase);
  };
 
  const refreshData = () => {
@@ -142,13 +269,28 @@ const AgendaPage = () => {
  const handleFormClose = () => {
  setEditingItem(null);
  onAddClose();
+ };
+
+ const handleFormSaved = (startDate: string) => {
+ const savedDay = format(new Date(startDate), 'yyyy-MM-dd');
+ const nextFilter = viewMode === 'calendar' && filterCase && formCase && filterCase.id !== formCase.id ? formCase : null;
+ if (nextFilter) setSelectedCalendarCase(nextFilter);
+ updateParams(next => {
+   if (savedDay !== selectedDay) next.set('date', savedDay);
+   if (viewMode === 'roll' && formType === 'Action') next.delete('view');
+   if (nextFilter) next.set('caseId', nextFilter.id);
+ });
+ handleFormClose();
  refreshData();
  };
 
  const handleEditItem = (item: AgendaItem) => {
+ setEditFocus({ id: item.id, restoreFocus: selectedAppointment?.restoreFocus });
+ setSelectedAppointment(null);
  setEditingItem(item);
  setFormType(item.type);
- setSelectedCaseIdForForm(item.caseId);
+ const caseLabel = [item.caseTitle, item.caseNumber].filter(Boolean).join(' · ');
+ setFormCase({ id: item.caseId, label: caseLabel || (filterCase?.id === item.caseId ? filterCase.label : 'القضية المرتبطة') });
  setSelectedDate("");
  setSelectedEndDate("");
  onDetailClose();
@@ -161,82 +303,46 @@ const AgendaPage = () => {
  await dispatch(thunkDeleteAgendaItem({ id: deleteTarget.id, caseId: deleteTarget.caseId })).unwrap();
  sileo.success({ title:"تم حذف عنصر الأجندة" });
  setDeleteTarget(null);
- setSelectedItem(null);
+ setSelectedAppointment(null);
  onDetailClose();
  refreshData();
  } catch (error) {
- sileo.error({ title: typeof error ==="string" ? error :"تعذر حذف عنصر الأجندة" });
+ throw new Error(typeof error === 'string' && error.trim() ? error : 'تعذّر حذف عنصر الأجندة. أعد المحاولة.');
  }
  };
 
  
 
+ const selectAgendaDate = (date: Date) => setAgendaDay(format(date, 'yyyy-MM-dd'));
+ const showItemDetails = (item: AgendaItem, restoreFocus?: () => void) => {
+ setSelectedAppointment({ item, restoreFocus });
+ onDetailOpen();
+ };
  return (
- <section className="agenda-page" dir="rtl">
+ <section ref={agendaRef} className="agenda-page office-reference-frame office-reference-tabs" dir="rtl">
  <Container>
  {/* Header */}
- <div className="flex items-center justify-between mb-5">
- <HeadTitle title="أجندة الجلسات والأعمال" />
- <Button
- className="bg-[var(--main-color)] text-white font-medium shadow-sm"
- onPress={() => handleAddClick()}
- startContent={<span dir="ltr"><FaPlus /></span>}
- >
- إضافة
- </Button>
- </div>
-
- {/* Filters + Legend */}
- <div className="flex items-center justify-between gap-3 mb-4" style={{ flexWrap:'nowrap' }}>
- <div className="flex items-center gap-2 flex-shrink-0">
- <FilterSelect
- label="فلتر القضية"
- placeholder="اختر القضية..."
- selectedKeys={filterCaseId ? [filterCaseId] : []}
- onSelectionChange={(keys) => {
- const val = Array.from(keys as Set<string>)[0];
- setFilterCaseId(val ||"");
- }}
- className="w-52"
- options={(cases || []).map((c: TCase) => ({
- value: String(c.id),
- label: c.title,
- }))}
- />
- {filterCaseId && (
- <Button size="sm" variant="flat" onPress={() => setFilterCaseId("")}>
- عرض الكل
- </Button>
+ <OfficeHeader title="الأجندة" trail={<OfficeHomeTrail page="المواعيد"/>} action={
+ <OfficeButton ref={addAppointmentRef} icon={CalendarPlus} onClick={() => handleAddClick()}>إضافة موعد</OfficeButton>
+ }/>
+ {viewMode === 'calendar' && (
+   <div className="agenda-calendar-filter agenda-form-context office-reference-fields">
+     <OfficeRecordPicker resource="Case" label="فلتر القضية" value={filterCase} onChange={changeCalendarCase}/>
+   </div>
  )}
- </div>
-
- <div className="flex gap-2 items-center flex-shrink-0">
- <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap text-[var(--main-color)] bg-[var(--main-color)]/10 border border-[var(--main-color)]/20">
- <span dir="ltr" style={{ display:'inline-flex', alignItems:'center' }}><LuScale size={13} /></span>
- جلسة
- </span>
- <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap text-blue-600 bg-blue-50 dark:bg-blue-500/10 dark:text-blue-400 border border-blue-200 dark:border-blue-500/20">
- <span dir="ltr" style={{ display:'inline-flex', alignItems:'center' }}><LuClipboardList size={13} /></span>
- إجراء
- </span>
- </div>
-
- <div className="flex app-toggle-shell p-1 rounded-lg">
- <button type="button" className={`px-4 py-1 text-sm rounded-md transition-colors ${viewMode ==='calendar' ?'app-toggle-active font-bold' :'app-text-muted hover:text-[var(--title-color)]'}`}
- onClick={() => setViewMode('calendar')}
- >
- التقويم
- </button>
- <button type="button" className={`px-4 py-1 text-sm rounded-md transition-colors ${viewMode ==='roll' ?'app-toggle-active font-bold' :'app-text-muted hover:text-[var(--title-color)]'}`}
- onClick={() => setViewMode('roll')}
- >
- الرول
- </button>
- </div>
- </div>
-
+ {viewMode === 'week' ? (
+   <AgendaWeek day={agendaDate} items={items} loading={loading} onSelectDay={selectAgendaDate}
+     onSelectItem={showItemDetails} onShowMonth={showAgendaMonth} onShowRoll={() => setViewMode('roll')}
+     onRetry={refreshData} />
+ ) : (
+   <OfficeTabs labels={['الأسبوع','التقويم','الرول']} active={viewMode === 'calendar' ? 1 : 2}
+     onChange={index => setViewMode(agendaViews[index])} />
+ )}
  {/* Calendar + Day Panel */}
- {loading ==="pending" ? (
+ {viewMode === "week" ? null : viewMode === "calendar" && loading === "failed" ? (
+ <div role="alert" className="flex items-center justify-center gap-3 py-8">تعذّر تحميل المواعيد.
+ <Button onPress={refreshData}>إعادة المحاولة</Button></div>
+ ) : viewMode === "calendar" && loading === "pending" ? (
  <div className="flex justify-center py-12">
  <Spinner size="lg" />
  </div>
@@ -254,7 +360,7 @@ const AgendaPage = () => {
  ref={calendarContainerRef}
  >
  <div style={{ height: "720px", width: "100%" }}>
- <Calendar
+ <Calendar<AgendaCalendarEvent>
  localizer={localizer}
  events={rbcEvents}
  startAccessor="start"
@@ -262,74 +368,35 @@ const AgendaPage = () => {
  style={{ height: "100%", width: "100%" }}
  culture="ar-EG"
  messages={calendarMessages}
+ formats={calendarFormats}
+ dayPropGetter={date => isSameDay(date, agendaDate) ? { className: 'agenda-selected-day' } : {}}
  rtl={true}
- views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]}
- defaultView={Views.MONTH}
+ views={calendarViews}
+ view={calendarView}
+ date={agendaDate}
+ onNavigate={selectAgendaDate}
+ onView={selectCalendarView}
+ onDrillDown={(date, view) => selectCalendarView(view, date)}
  selectable={true}
- onSelectSlot={(slotInfo: SlotInfo) => {
- const start = slotInfo.start;
- const end = slotInfo.end;
- const isoStart = format(start, "yyyy-MM-dd'T'HH:mm");
- let isoEnd = format(end, "yyyy-MM-dd'T'HH:mm");
- if (isoStart === isoEnd) {
- const endPlusOne = new Date(start.getTime() + 60 * 60 * 1000);
- isoEnd = format(endPlusOne, "yyyy-MM-dd'T'HH:mm");
- }
- setSelectedDate(isoStart);
- setSelectedEndDate(isoEnd);
- handleAddClick({ preserveSelectedSlot: true });
+ onSelectSlot={handleSelectCalendarSlot}
+ onSelectEvent={(event, interaction) => {
+   const selector = `[data-agenda-event="${CSS.escape(event.id)}"]`;
+   const opener = interaction.target instanceof Element
+     ? interaction.target.closest<HTMLElement>(selector)
+     : null;
+   const originalPosition = opener ? Array.from(calendarContainerRef.current?.querySelectorAll(selector) ?? []).indexOf(opener) : 0;
+   showItemDetails(event.resource, () => {
+     // The calendar may replace event elements when releasing the modal's scroll lock.
+     const events = calendarContainerRef.current?.querySelectorAll<HTMLElement>(selector);
+     const target = opener?.isConnected ? opener : events?.[originalPosition] ?? events?.[0];
+     target?.focus({ preventScroll: true });
+   });
  }}
- onSelectEvent={(event: object) => {
- const rbcEvent = event as { resource?: AgendaItem };
- if (rbcEvent.resource) {
- setSelectedItem(rbcEvent.resource);
- onDetailOpen();
- }
- }}
- eventPropGetter={(event: object) => {
- const rbcEvent = event as { resource?: AgendaItem };
- const item = rbcEvent.resource;
- const isSession = item?.type === "Session";
- return {
- className: isSession ? "event-variant-primary" : "event-variant-secondary",
- style: { border: "none", padding: 0 }
- };
- }}
- components={{
- event: ({ event }) => {
- const rbcEvent = event as { title: string; resource?: AgendaItem };
- const item = rbcEvent.resource;
- const isSession = item?.type === "Session";
- const session = isSession ? (item as SessionAgendaItem) : null;
- return (
- <div
- className="flex flex-col h-full w-full overflow-hidden text-inherit p-0.5"
- style={{ direction: 'rtl' }}
- >
- <div className="flex items-center gap-1 mb-0.5">
- <span dir="ltr" className="hidden sm:inline-flex opacity-80">
- {isSession ? <LuScale size={10} /> : <LuClipboardList size={10} />}
- </span>
- <span className="font-semibold text-[11px] sm:text-xs truncate leading-tight">
- {event.title}
- </span>
- </div>
- {item && (
- <div className="hidden sm:flex flex-wrap gap-1 mt-0.5">
- <span className="px-1 py-0 text-[9px] font-medium rounded border border-current opacity-90 truncate max-w-[80px]">
- {STATUS_LABELS[item.status] ?? item.status}
- </span>
- {session?.courtName && (
- <span className="px-1 py-0 text-[9px] font-medium rounded border border-current opacity-90 truncate max-w-[80px]">
- {session.courtName}
- </span>
- )}
- </div>
- )}
- </div>
- );
- }
- }}
+ eventPropGetter={event => ({
+   className: event.resource.type === 'Session' ? 'event-variant-primary' : 'event-variant-secondary',
+   style: { border: 'none', padding: 0 },
+ })}
+ components={agendaCalendarComponents}
  />
  </div>
  </motion.div>
@@ -342,7 +409,7 @@ const AgendaPage = () => {
  transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
  className="w-full"
  >
- <AgendaRollTable refreshKey={rollRefreshKey} />
+ <AgendaRollTable selectedDate={selectedDay} setSelectedDate={setAgendaDay} refreshKey={rollRefreshKey} />
  </motion.div>
  )}
  </AnimatePresence>
@@ -351,7 +418,8 @@ const AgendaPage = () => {
 
  {/* Detail Modal */}
  <AgendaItemDetailModal
- item={selectedItem}
+ item={selectedAppointment?.item ?? null}
+ restoreFocus={selectedAppointment?.restoreFocus}
  isOpen={isDetailOpen}
  onClose={onDetailClose}
  onEdit={handleEditItem}
@@ -362,81 +430,49 @@ const AgendaPage = () => {
  {/* Add Agenda Item Modal */}
  <FormModal
  isOpen={isAddOpen}
- onClose={onAddClose}
+ onClose={handleFormClose}
  size="2xl"
- title={editingItem ?"تعديل عنصر الأجندة" :"إضافة إلى الأجندة"}
- subtitle="حدد القضية ونوع العنصر للمتابعة"
- icon={<span dir="ltr" style={{ display:'inline-flex' }}><LuScale size={18} /></span>}
+ appearance="office"
+ title={editingItem ? "تعديل الموعد" : "إضافة موعد"}
+ isDismissable={createLoading !== "pending"}
  >
- <div className="px-6 pt-5 pb-4 app-surface-soft border-b app-border">
- <p className="text-[10px] font-bold text-[var(--main-color)] uppercase tracking-wider mb-2 text-end">القضية</p>
- <Select
- placeholder="اختر القضية"
- selectedKeys={selectedCaseIdForForm ? [selectedCaseIdForForm] : []}
- onSelectionChange={(keys) => {
- const val = Array.from(keys)[0] as string;
- setSelectedCaseIdForForm(val ||"");
- }}
- aria-label="اختر القضية"
- classNames={{
- trigger:"app-surface border app-border rounded-xl h-11",
- value:"text-[var(--title-color)] font-medium text-sm",
- }}
- dir="rtl"
- >
- {(cases || []).map((c: TCase) => (
- <SelectItem key={String(c.id)}>{c.title}</SelectItem>
- ))}
- </Select>
- </div>
-
- <div className="px-6 pt-4">
- <Tabs disableAnimation={true}
- aria-label="نوع العنصر"
- selectedKey={formType}
- onSelectionChange={(key) => setFormType(key as"Session" |"Action")}
- color="primary"
- variant="underlined"
- classNames={{
- tabList:"gap-6 w-full border-b app-border pb-0",
- tab:"text-sm font-medium pb-3 px-1",
- cursor:"bg-[var(--main-color)] h-0.5",
- tabContent:"group-data-[selected=true]:text-[var(--main-color)] group-data-[selected=true]:font-semibold app-text-muted",
- }}
- >
- <Tab key="Session" title="جلسة" />
- <Tab key="Action" title="إجراء (معاينة / تنفيذ)" />
- </Tabs>
- </div>
+ <fieldset ref={trackFormPresence} className="office-save-facts office-reference-fields agenda-form-context" dir="rtl" disabled={createLoading === "pending"}>
+   <OfficeRecordPicker resource="Case" label="القضية المرتبطة بالموعد" readOnly={Boolean(editingItem)} value={formCase} onChange={changeAppointmentCase} />
+   {!editingItem && selectedCaseIdForForm && (
+     <OfficeTabs labels={['جلسة', 'إجراء']} active={formType === "Session" ? 0 : 1}
+       onChange={changeAppointmentType} />
+   )}
+ </fieldset>
 
  {selectedCaseIdForForm ? (
  formType ==="Session" ? (
  <SessionAgendaForm
- key={`session-${editingItem?.id ?? selectedDate}`}
+ key={`session-${editingItem?.id ?? selectedCaseIdForForm}-${selectedDate}`}
+ ref={agendaFormRef}
+ draft={editingItem ? undefined : sessionDraftForCase(appointmentDrafts, selectedCaseIdForForm)}
  caseId={selectedCaseIdForForm}
  previousSessions={items.filter((i) => i.caseId === selectedCaseIdForForm)}
- onClose={handleFormClose}
+ onCancel={handleFormClose}
+ onSaved={handleFormSaved}
  defaultDate={selectedDate}
  defaultEndDate={selectedEndDate}
  initialItem={editingItem}
  />
  ) : (
  <ActionAgendaForm
- key={`action-${editingItem?.id ?? selectedDate}-${selectedEndDate}`}
+ key={`action-${editingItem?.id ?? selectedCaseIdForForm}-${selectedDate}-${selectedEndDate}`}
+ ref={agendaFormRef}
+ draft={editingItem ? undefined : { ...appointmentDrafts.action, ...appointmentDrafts.common }}
  caseId={selectedCaseIdForForm}
- onClose={handleFormClose}
+ onCancel={handleFormClose}
+ onSaved={handleFormSaved}
  defaultDate={selectedDate}
  defaultEndDate={selectedEndDate}
  initialItem={editingItem}
  />
  )
  ) : (
- <div className="flex flex-col items-center justify-center py-14 gap-3" dir="rtl">
- <div className="w-14 h-14 rounded-2xl flex items-center justify-center app-accent-soft">
- <LuScale size={22} style={{ color:"var(--main-color)" }} />
- </div>
- <p className="app-text-muted text-sm font-medium">اختر قضية أولاً للمتابعة</p>
- </div>
+ <p className="office-save-facts agenda-form-hint" dir="rtl">اختر قضية أولاً للمتابعة</p>
  )}
  </FormModal>
  <ConfirmDialog

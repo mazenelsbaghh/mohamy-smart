@@ -1,10 +1,8 @@
 import { useMemo } from 'react';
-import { Chip } from'@heroui/react';
-import { IoArrowBackOutline, IoRefreshOutline } from'react-icons/io5';
+import { IoArrowBackOutline, IoArrowForwardOutline, IoRefreshOutline } from'react-icons/io5';
 import {
  UnifiedStepShell,
  AnalysisStageSectionCard,
- AnalysisStageSidebarCard,
  AnalysisStageActionButton,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
 import { useAnalysisStep } from'../../../../../../hooks/useAnalysisStep';
@@ -15,12 +13,13 @@ import { buildAnalysisInput } from'../../../../../../components/analysisWorkflow
 
 type TLawsuitSubjectsProps = {
  nextStep: () => void;
+ prevStep: () => void;
  caseId: string;
  caseType?: { caseMainType: string; caseSubType: string; courtType: string } | null;
  selectedFacts?: string[];
 };
 
-const LawsuitSubjects = ({ caseId, nextStep, caseType, selectedFacts = [] }: TLawsuitSubjectsProps) => {
+const LawsuitSubjects = ({ caseId, nextStep, prevStep, caseType, selectedFacts = [] }: TLawsuitSubjectsProps) => {
  const dispatch = useAppDispatch();
  const hydratedData = useAppSelector((state) => state.preparingStatementOfClaimsSlice.outputs[3]) as TLawsuitSubjects | undefined | null;
 
@@ -65,28 +64,18 @@ const LawsuitSubjects = ({ caseId, nextStep, caseType, selectedFacts = [] }: TLa
  loadingTitle="جاري صياغة موضوع الدعوى ووقائعها..."
  loadingSubtitle="يقوم النظام بصياغة السرد الواقعي المعتمد للصحيفة باعتباره موضوع الدعوى ووقائعها في قسم واحد."
  title={data ? "موضوع الدعوى ووقائعها" : undefined}
- actions={data ? (
- caseType ? (
- <Chip color="warning" variant="flat" size="sm">
- {caseType.caseMainType}
- </Chip>
- ) : undefined
- ) : undefined}
+ actions={data && caseType?.caseMainType && <span className="office-analysis-result-tag">{caseType.caseMainType}</span>}
  sidebar={data ? (
  <>
- <AnalysisStageSidebarCard
- label="وضع المرحلة"
- value="جاهز"
- description="هذا النص هو السرد المعتمد الذي سيظهر في الصحيفة كموضوع الدعوى ووقائعها."
- />
-
+ <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
- label="اعتماد النص والانتقال"
+ label="الانتقال إلى الأساس القانوني"
  icon={IoArrowBackOutline}
  onClick={handlePrimaryAction}
  disabled={isLoading}
  />
-
+ <AnalysisStageActionButton label="العودة إلى الأطراف" icon={IoArrowForwardOutline} onClick={prevStep} variant="secondary" />
+ </div>
  <AnalysisStageActionButton
  label="إعادة الإعداد"
  icon={IoRefreshOutline}
@@ -98,19 +87,10 @@ const LawsuitSubjects = ({ caseId, nextStep, caseType, selectedFacts = [] }: TLa
  ) : undefined}
  >
   {data && (
-  <>
- <AnalysisStageSectionCard label="عنوان القسم">
-  <p className="text-sm app-text-muted leading-relaxed whitespace-pre-wrap">
-  {data.subjectTitle}
-  </p>
-  </AnalysisStageSectionCard>
-
- <AnalysisStageSectionCard label="موضوع الدعوى ووقائعها">
-  <p className="text-sm app-text-muted leading-relaxed whitespace-pre-wrap">
-  {data.subjectFullText}
-  </p>
-  </AnalysisStageSectionCard>
-  </>
+    <AnalysisStageSectionCard label="نص الموضوع">
+      {data.subjectTitle && <h4 className="mb-2 text-lg font-bold">{data.subjectTitle}</h4>}
+      <p className="whitespace-pre-wrap">{data.subjectFullText || 'لم يرد نص للموضوع في النتيجة.'}</p>
+    </AnalysisStageSectionCard>
   )}
  </UnifiedStepShell>
  );

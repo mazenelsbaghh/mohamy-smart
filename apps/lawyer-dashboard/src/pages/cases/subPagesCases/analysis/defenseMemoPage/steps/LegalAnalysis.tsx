@@ -1,354 +1,194 @@
-import { useMemo, useState, useEffect } from'react';
-import { IoArrowBackOutline, IoReload } from'react-icons/io5';
-import { HiOutlineLightBulb } from'react-icons/hi2';
-import { sileo } from"sileo";
+import { useState } from 'react';
+import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { OfficeButton } from '../../../../../../components/office/OfficeUI';
+import { AiPointConfirmDialog } from '../../../../../../components/aiPoints';
+import type { AiRepeatIntent } from '../../../../../../redux/aiJobs/aiPointTypes';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
+import { readAiJobSubmission } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import thunkSubmitAiJob from'../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
 import { hydrateStep } from'../../../../../../redux/analysis/smartAnalysisSlice';
-import { parseJobResult } from"@mohamy/shared-utils";
-import type { TFactAnalysis } from '../../../../../../redux/shared/workflowTypes';
-import { DEFENSE_MEMO_STEPS } from '../../../../../../components/analysisWorkflow/workflowConstants';
-import {
- UnifiedStepShell,
- AnalysisStageSectionCard,
- AnalysisStageSidebarCard,
- AnalysisStageActionButton,
- AnalysisStageNumberedList,
- AnalysisStageDocumentCard,
- AnalysisStageBanner,
-} from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
+import { UnifiedStepShell, AnalysisStageNumberedList } from '../../../../../../components/analysisWorkflow/UnifiedStepShell';
+import { AnalysisStepFailure } from '../../../../../../components/analysisWorkflow/AnalysisStepShell';
 
 type TLegalAnalysis = {
  finalFacts: string;
  caseFacts: string;
  goToDefenses: () => void;
  caseId: string;
+ readOnly: boolean;
 };
 
-const LegalAnalysis = ({ finalFacts, caseFacts, goToDefenses, caseId }: TLegalAnalysis) => {
+const LegalAnalysis = ({ finalFacts, caseFacts, goToDefenses, caseId, readOnly }: TLegalAnalysis) => {
  const dispatch = useAppDispatch();
  const outputs = useAppSelector((state) => state.smartAnalysis.outputs);
  const singleCase = useAppSelector((state) => state.cases.singleCase);
- const factAnalysis = outputs[1];
+ const analysis = outputs[1];
  const defenses = outputs[2];
- const aiJobs = useAppSelector((state) => state.aiJobs);
- const factAnalysisJob = aiJobs.jobs['FactAnalysis'];
+ const currentJob = useAppSelector(state => state.aiJobs.jobs.FactAnalysis);
+ const factAnalysisJob = !readOnly && currentJob?.caseId === caseId ? currentJob : undefined;
+ const factSubmission = useAppSelector(state => readOnly ? undefined : readAiJobSubmission(state.aiJobs, caseId, 'FactAnalysis'));
+ const defensesSubmission = useAppSelector(state => readOnly ? undefined : readAiJobSubmission(state.aiJobs, caseId, 'GenerateDefenses'));
 
- const [isLoading, setIsLoading] = useState(false);
- const [isNavigating, setIsNavigating] = useState(false);
+ const balance = useAppSelector(state => state.subscription.aiPointBalance);
+ const [error, setError] = useState<string | null>(null);
+ const [repeatIntent, setRepeatIntent] = useState<AiRepeatIntent | null>(null);
 
- const isFactJobActive = factAnalysisJob && (factAnalysisJob.status ==='Queued' || factAnalysisJob.status ==='Processing');
- const showLoading = (!factAnalysis && isFactJobActive) || isNavigating || (factAnalysisJob?.status ==='Completed' && !factAnalysis);
- const hasFactFailed = factAnalysisJob?.status ==='Failed';
- const factErrorMessage = factAnalysisJob?.errorMessage ||'تعذّر تحليل الوقائع. أعد المحاولة أو تحقق من البيانات.';
- const completedFactAnalysis = useMemo(() => {
- if (factAnalysis) return factAnalysis as TFactAnalysis;
- if (factAnalysisJob?.status !=='Completed' || !factAnalysisJob.resultJson) return null;
- return parseJobResult<TFactAnalysis>(factAnalysisJob.resultJson);
- }, [factAnalysis, factAnalysisJob?.resultJson, factAnalysisJob?.status]);
+ const isFactJobActive = factAnalysisJob?.status === 'Queued' || factAnalysisJob?.status === 'Processing';
+ const isFactPending = isFactJobActive || Boolean(factSubmission && !factSubmission.errorMessage);
+ const isGeneratingDefenses = Boolean(defensesSubmission && !defensesSubmission.errorMessage);
+ const defensesError = defensesSubmission?.errorMessage;
+ const hasFactFailed = factAnalysisJob?.status === 'Failed';
+ const hasMissingAnalysis = !analysis && factAnalysisJob?.status === 'Completed';
+ const effectiveFacts = finalFacts || caseFacts || analysis?.legalFactsSummary.join('\n') || '';
+ const displayFactSummary = analysis?.legalFactsSummary.length
+   ? analysis.legalFactsSummary
+   : effectiveFacts.split(/\n+/).map(item => item.trim()).filter(Boolean);
 
- const normalizedFactAnalysis = useMemo(() => {
- if (!completedFactAnalysis) return null;
+ const submitFactAnalysis = async (intent?: AiRepeatIntent) => {
+   if (isFactPending || readOnly) return;
+   if (!effectiveFacts.trim()) {
+     setError('ارجع لمراجعة الوقائع واختر الوقائع قبل بدء التحليل.');
+     return;
+   }
+   setError(null);
+   setRepeatIntent(null);
 
- return {
- ...completedFactAnalysis,
- caseType: completedFactAnalysis.caseType || singleCase?.caseTypeName ||'',
- caseNumber: completedFactAnalysis.caseNumber || singleCase?.number ||'',
- courtName: completedFactAnalysis.courtName || singleCase?.court ||'',
- legalFactsSummary: completedFactAnalysis.legalFactsSummary ?? [],
- defendantsPositions: completedFactAnalysis.defendantsPositions ?? [],
- evidenceMap: completedFactAnalysis.evidenceMap ?? [],
- legalAndTechnicalReviewPoints: completedFactAnalysis.legalAndTechnicalReviewPoints ?? [],
- potentialLegalCharacterization: {
- chargeDescription: completedFactAnalysis.potentialLegalCharacterization?.chargeDescription ??'غير محدد',
- elementsReliedUpon: completedFactAnalysis.potentialLegalCharacterization?.elementsReliedUpon ?? [],
- elementsLackingProof: completedFactAnalysis.potentialLegalCharacterization?.elementsLackingProof ?? [],
- },
- };
- }, [completedFactAnalysis, singleCase?.caseTypeName, singleCase?.number, singleCase?.court]);
-
- const effectiveFacts = finalFacts || caseFacts || normalizedFactAnalysis?.legalFactsSummary?.join('\n') ||'';
- const displayFactSummary = useMemo(() => {
- if (normalizedFactAnalysis?.legalFactsSummary?.length) {
- return normalizedFactAnalysis.legalFactsSummary.filter(s => s.trim().length > 15);
- }
-
- return effectiveFacts
- .split(/\n+/)
- .map((item) => item.trim())
- .filter(item => item.length > 15);
- }, [normalizedFactAnalysis?.legalFactsSummary, effectiveFacts]);
-
- useEffect(() => {
- if (completedFactAnalysis && !factAnalysis) {
- dispatch(hydrateStep({ stepNumber: 1, result: completedFactAnalysis }));
- }
- }, [completedFactAnalysis, factAnalysis, dispatch]);
-
- const handleNext = () => {
- if (defenses?.defensesFormal) {
- goToDefenses();
- return;
- }
- sendData();
+   const submitted = await dispatch(thunkSubmitAiJob({
+     caseId, stepType: 'FactAnalysis', inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts }),
+     ...(intent && { repeatIntent: intent, confirmationAcceptedAt: new Date().toISOString() }),
+   }));
+   if (analysis && thunkSubmitAiJob.fulfilled.match(submitted)) {
+     dispatch(hydrateStep({ stepNumber: 1, result: null }));
+   }
  };
 
- const reAnalysis = async () => {
- if (!effectiveFacts.trim()) {
- sileo.error({ title:'وقائع القضية مطلوبة' });
- return;
- }
-
- const loadingToast = sileo.show({ type:"loading", title:'جاري إعادة تحليل الوقائع...' });
- setIsLoading(true);
-
- await dispatch(thunkSubmitAiJob({
- caseId,
- stepType:'FactAnalysis',
- inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts }),
- })).unwrap()
- .then(() => {
- sileo.success({ title:'مساعدك الذكي شغال الآن...' });
- }).catch((error: unknown) => {
- sileo.error({ title: `حدث خطأ: ${typeof error ==='string' ? error :'مشكلة بالاتصال'}` });
- }).finally(() => {
- sileo.dismiss(loadingToast);
- });
-
- setIsLoading(false);
+ const submitDefenses = async () => {
+   if (isGeneratingDefenses || readOnly) return;
+   if (!effectiveFacts.trim()) {
+     setError('ارجع لمراجعة الوقائع واختر الوقائع قبل بدء التحليل.');
+     return;
+   }
+   setError(null);
+   const submitted = await dispatch(thunkSubmitAiJob({
+     caseId, stepType: 'GenerateDefenses',
+     inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts, legalAnalysis: analysis }),
+   }));
+   if (thunkSubmitAiJob.fulfilled.match(submitted)) goToDefenses();
  };
 
- const sendData = async () => {
- if (!effectiveFacts.trim()) {
- sileo.error({ title:'وقائع القضية مطلوبة' });
- return;
- }
-
- const analysisForRequest = (factAnalysis || completedFactAnalysis) as TFactAnalysis;
- if (!analysisForRequest) {
- sileo.error({ title:'لم تكتمل نتيجة التحليل بعد. حدّث الصفحة أو أعد المحاولة بعد لحظات.' });
- return;
- }
-
- if (caseId) {
- setIsNavigating(true);
- const loadingToast = sileo.show({ type:"loading", title:'جاري إنشاء الدفوع...' });
- await dispatch(thunkSubmitAiJob({
- caseId,
- stepType:'GenerateDefenses',
- inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts, legalAnalysis: analysisForRequest }),
- })).unwrap()
- .then(() => {
- sileo.success({ title:'مساعدك الذكي شغال الآن...' });
- goToDefenses();
- }).catch((error) => {
- sileo.error({ title: `حدث خطأ: ${typeof error ==='string' ? error :'مشكلة بالاتصال'}` });
- }).finally(() => {
- sileo.dismiss(loadingToast);
- setIsNavigating(false);
- });
- }
- };
-
- useEffect(() => {
- const handleBeforeUnload = (e: BeforeUnloadEvent) => {
- e.preventDefault();
- e.returnValue ='';
- };
- window.addEventListener('beforeunload', handleBeforeUnload);
- return () => {
- window.removeEventListener('beforeunload', handleBeforeUnload);
- };
- }, [factAnalysis]);
-
- const aiRecommendation = useMemo(() => {
- if (!normalizedFactAnalysis) return'';
-
- const firstGap = normalizedFactAnalysis.potentialLegalCharacterization.elementsLackingProof[0];
- const firstReliance = normalizedFactAnalysis.potentialLegalCharacterization.elementsReliedUpon[0];
- const firstReview = normalizedFactAnalysis.legalAndTechnicalReviewPoints[0];
-
- if (firstGap) {
- return `يُفضّل التركيز في المذكرة القادمة على سد فجوة"${firstGap}" وربطها مباشرة بالمستندات أو القرائن المتاحة قبل الانتقال لصياغة الدفوع.`;
- }
-
- if (firstReliance) {
- return `ركّز في الدفوع التالية على عنصر"${firstReliance}" لأنه يمثل أقوى نقطة ارتكاز قانونية في هذا التحليل.`;
- }
-
- return firstReview ||'حافظ على الربط المباشر بين الوقائع والمستندات عند الانتقال إلى قائمة الدفوع.';
- }, [normalizedFactAnalysis]);
-
- const retryFactAnalysis = () => {
- if (!effectiveFacts.trim()) {
- sileo.error({ title:'وقائع القضية مطلوبة' });
- return;
- }
- dispatch(thunkSubmitAiJob({
- caseId,
- stepType:'FactAnalysis',
- inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts }),
- }));
- };
-
- if (!normalizedFactAnalysis) {
+ const characterization = analysis?.potentialLegalCharacterization;
+ const reviewItems = [...new Set([
+   ...(analysis?.legalAndTechnicalReviewPoints ?? []),
+   ...(characterization?.elementsLackingProof ?? []),
+ ])];
+ const court = analysis ? [analysis.caseType || singleCase?.caseTypeName, analysis.courtName || singleCase?.court]
+   .filter(Boolean).join(' · ') : '';
+ const busy = isGeneratingDefenses || isFactPending;
  return (
- <UnifiedStepShell
- isLoading={!hasFactFailed}
- hasFailed={hasFactFailed}
- errorMessage={factErrorMessage}
- onRetry={retryFactAnalysis}
- loadingTitle="جاري التحليل القانوني الذكي للوقائع..."
- loadingSubtitle="يقوم النظام بدراسة الوقائع وتحديد التكييف القانوني، وبناء خريطة للأدلة."
- steps={DEFENSE_MEMO_STEPS}
- currentStepIndex={1}
- >
- <></>
- </UnifiedStepShell>
- );
- }
-
- return (
- <UnifiedStepShell
- isLoading={showLoading}
- hasFailed={hasFactFailed}
- errorMessage={factErrorMessage}
- onRetry={retryFactAnalysis}
- loadingTitle="جاري التحليل القانوني الذكي للوقائع..."
- loadingSubtitle="يقوم النظام بدراسة الوقائع وتحديد التكييف القانوني، وبناء خريطة للأدلة."
- steps={DEFENSE_MEMO_STEPS}
- currentStepIndex={1}
- title={normalizedFactAnalysis ? "التحليل القانوني المتقدم" : undefined}
- actions={normalizedFactAnalysis ? (
- <button
- type="button"
- disabled={isLoading}
- onClick={reAnalysis}
- className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold transition-colors ${
- isLoading
- ?'app-surface-soft app-text-subtle cursor-not-allowed'
- :'bg-[var(--accent-soft)] text-[var(--main-color)] dark:text-white hover:opacity-80 border border-[var(--accent-soft-strong)]'
- }`}
- >
- <IoReload className="text-base" />
- إعادة التحليل الذكي
- </button>
- ) : undefined}
- sidebar={normalizedFactAnalysis ? (
- <>
- <AnalysisStageSidebarCard
- label="نوع القضية"
- value={normalizedFactAnalysis.caseType ||'غير محدد'}
- description="التصنيف القانوني المبدئي للقضية بناءً على الوقائع المسجلة."
- />
- <AnalysisStageSidebarCard
- label="رقم القضية"
- value={normalizedFactAnalysis.caseNumber ||'غير مبين بالأوراق'}
- description="الرقم المرجعي للقضية في المحكمة المختصة."
- />
- <AnalysisStageSidebarCard
- label="المحكمة"
- value={normalizedFactAnalysis.courtName ||'المحكمة المختصة'}
- description="المحكمة المنظورة أمامها الدعوى."
- />
- <AnalysisStageActionButton
- label={defenses?.defensesFormal ?'الذهاب لقائمة الدفوع' :'الدفوع القانونية'}
- icon={IoArrowBackOutline}
- onClick={handleNext}
- disabled={isLoading}
- />
- </>
- ) : undefined}
- >
- <AnalysisStageDocumentCard label="ملخص الوقائع" badge="تحليل قانوني">
- <AnalysisStageNumberedList
- items={displayFactSummary}
- emptyText="لا يوجد ملخص للوقائع"
- />
- </AnalysisStageDocumentCard>
-
- <AnalysisStageSectionCard label="الواقعة القانونية">
- <p className="text-[15px] text-[var(--title-color)] leading-loose">
- {effectiveFacts || normalizedFactAnalysis.legalFactsSummary.join('')}
- </p>
- </AnalysisStageSectionCard>
-
- <AnalysisStageBanner label="توصية الذكاء الاصطناعي" icon={<HiOutlineLightBulb className="text-2xl" />}>
- <p>{aiRecommendation}</p>
- </AnalysisStageBanner>
-
- <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
- <AnalysisStageSectionCard label="موقف خصم الموكل">
- <div className="flex flex-col gap-4">
- {normalizedFactAnalysis.defendantsPositions.map((defendant, idx) => (
- <div key={`${defendant.defendantName}-${idx}`} className="app-surface border app-border rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
- <div className="flex items-center gap-2 mb-2">
- <strong className="text-sm text-[var(--title-color)]">{defendant.defendantName}</strong>
- {defendant.relationshipToClient && (
- <span className="text-xs bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 px-2 py-0.5 rounded-full border border-orange-200 dark:border-orange-800/50">
- {defendant.relationshipToClient}
- </span>
- )}
- </div>
- <p className="text-sm app-text-muted leading-loose">{defendant.positionSummary}</p>
- </div>
- ))}
- </div>
- </AnalysisStageSectionCard>
-
- <AnalysisStageSectionCard label="خريطة الأدلة">
- <div className="flex flex-col gap-4">
- {normalizedFactAnalysis.evidenceMap.map((evidence, idx) => (
- <div key={`${evidence.source}-${idx}`} className="app-surface border app-border rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
- <strong className="block text-sm text-[var(--title-color)] mb-3 border-b border-gray-50 pb-2">الدليل {idx + 1}</strong>
- <ul className="flex flex-col gap-2 text-sm app-text-muted text-end pe-4 list-disc marker:text-gray-300">
- <li><span className="font-bold text-[var(--title-color)] ms-1">المصدر:</span>{evidence.source}</li>
- <li><span className="font-bold text-[var(--title-color)] ms-1">يثبت:</span>{evidence.proves}</li>
- <li><span className="font-bold text-[var(--title-color)] ms-1">لا يثبت:</span>{evidence.doesNotProve}</li>
- <li><span className="font-bold text-[var(--title-color)] ms-1">القيود:</span>{evidence.limitations}</li>
- </ul>
- </div>
- ))}
- </div>
- </AnalysisStageSectionCard>
- </div>
-
- <AnalysisStageSectionCard label="نقاط المراجعة القانونية والفنية">
- <AnalysisStageNumberedList
- items={normalizedFactAnalysis.legalAndTechnicalReviewPoints}
- emptyText="لا توجد نقاط مراجعة"
- />
- </AnalysisStageSectionCard>
-
- <AnalysisStageSectionCard label="التوصيف القانوني المحتمل">
- <div className="flex flex-col gap-5">
- <div className="flex flex-col gap-2 app-surface-soft p-4 rounded-xl border app-border">
- <span className="text-xs font-semibold app-text-subtle">الوصف القانوني</span>
- <strong className="text-base text-[var(--title-color)]">{normalizedFactAnalysis.potentialLegalCharacterization.chargeDescription}</strong>
- </div>
-
- <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-2">
- <div className="app-surface border app-border rounded-xl p-5 shadow-sm">
- <strong className="block text-sm text-[var(--title-color)] mb-4 pb-2 border-b app-border">العناصر التي يعتمد عليها</strong>
- <ul className="flex flex-col gap-2 text-sm app-text-muted list-disc pe-4 marker:text-[var(--success-color)]">
- {normalizedFactAnalysis.potentialLegalCharacterization.elementsReliedUpon.map((item, idx) => (
- <li key={idx} className="leading-relaxed">{item}</li>
- ))}
- </ul>
- </div>
-
- <div className="app-surface border app-border rounded-xl p-5 shadow-sm">
- <strong className="block text-sm text-[var(--title-color)] mb-4 pb-2 border-b app-border">العناصر التي تفتقر إلى الدليل</strong>
- <ul className="flex flex-col gap-2 text-sm app-text-muted list-disc pe-4 marker:text-[var(--danger-color)]">
- {normalizedFactAnalysis.potentialLegalCharacterization.elementsLackingProof.map((item, idx) => (
- <li key={idx} className="leading-relaxed">{item}</li>
- ))}
- </ul>
- </div>
- </div>
- </div>
- </AnalysisStageSectionCard>
- </UnifiedStepShell>
+   <>
+     <UnifiedStepShell
+       isLoading={isFactJobActive || (!analysis && isFactPending)}
+       hasFailed={!analysis && (hasFactFailed || Boolean(factSubmission?.errorMessage))}
+       errorMessage={error || factSubmission?.errorMessage || factAnalysisJob?.errorMessage || 'تعذّر تحليل الوقائع.'}
+       onRetry={readOnly ? undefined : () => {
+         if (!factAnalysisJob) {
+           void submitFactAnalysis();
+         } else {
+           setRepeatIntent(hasFactFailed ? 'RetryAfterFailure' : 'RegenerateAfterSuccess');
+         }
+       }}
+       charge={factAnalysisJob?.charge}
+       loadingTitle="جارٍ تحليل الوقائع…"
+       loadingSubtitle="ستظهر هنا خلاصة الوقائع والأدلة والنقاط التي تحتاج مراجعتك."
+       steps={[]}
+     >
+       <section className="office-panel office-memo-stage">
+         <div className="office-panel-head">
+           <h2>التحليل القانوني</h2>
+           {court && <span className="office-memo-muted">{court}</span>}
+         </div>
+         {analysis ? (
+           <div className="office-memo-review">
+             <section>
+               <h3>ملخص الوقائع</h3>
+               <AnalysisStageNumberedList items={displayFactSummary} emptyText="لا يوجد ملخص للوقائع." />
+             </section>
+             <section>
+               <h3>الأدلة وما تثبته</h3>
+               {analysis.evidenceMap.length ? (
+                 <ul>{analysis.evidenceMap.map((evidence, idx) => (
+                   <li key={idx}>
+                     <strong>{evidence.source}</strong>
+                     {evidence.proves && <p>{evidence.proves}</p>}
+                     {(evidence.doesNotProve || evidence.limitations) && (
+                       <details><summary>حدود الدليل</summary>
+                         {evidence.doesNotProve && <p>{evidence.doesNotProve}</p>}
+                         {evidence.limitations && <p>{evidence.limitations}</p>}
+                       </details>
+                     )}
+                   </li>
+                 ))}</ul>
+               ) : <p className="office-memo-muted">لا توجد أدلة في نتيجة التحليل الحالية.</p>}
+             </section>
+             <section>
+               <h3>نقاط تحتاج مراجعتك</h3>
+               <AnalysisStageNumberedList items={reviewItems} emptyText="لا توجد نقاط إضافية في نتيجة التحليل." />
+             </section>
+             <details className="office-memo-details">
+               <summary>تفاصيل التحليل</summary>
+               <h3>التوصيف القانوني المحتمل</h3>
+               <p>{characterization?.chargeDescription || 'غير محدد'}</p>
+               {characterization?.elementsReliedUpon.length ? (
+                 <AnalysisStageNumberedList items={characterization.elementsReliedUpon} />
+               ) : null}
+               {analysis.defendantsPositions.length > 0 && (
+                 <>
+                   <h3>موقف الخصم</h3>
+                   <ul>{analysis.defendantsPositions.map((party, idx) => (
+                     <li key={idx}><strong>{party.defendantName}</strong> {party.relationshipToClient}
+                       <p>{party.positionSummary}</p></li>
+                   ))}</ul>
+                 </>
+               )}
+               {effectiveFacts && <><h3>نص الوقائع المستخدم</h3><p className="whitespace-pre-wrap">{effectiveFacts}</p></>}
+             </details>
+           </div>
+         ) : hasMissingAnalysis ? (
+           <>
+             <p className="office-memo-muted" role="alert">
+               {error || 'تعذّر تحميل نتيجة التحليل القانوني. أعد التحليل للمتابعة.'}
+             </p>
+             <div className="office-memo-stage-footer">
+               <OfficeButton secondary icon={RotateCcw} onClick={() => setRepeatIntent('RegenerateAfterSuccess')}>
+                 إعادة المحاولة
+               </OfficeButton>
+             </div>
+           </>
+         ) : <p className="office-memo-muted">ابدأ بتحليل الوقائع من المرحلة الأولى.</p>}
+         {!hasMissingAnalysis && (error || factSubmission?.errorMessage || (analysis && hasFactFailed)) && (
+           <p className="office-memo-error" role="alert">{error || factSubmission?.errorMessage || factAnalysisJob?.errorMessage || 'تعذّرت إعادة التحليل.'}</p>
+         )}
+         {analysis && !readOnly && (
+           <div className="office-memo-stage-footer">
+             <button className="office-link" type="button" disabled={busy}
+               onClick={() => setRepeatIntent(hasFactFailed ? 'RetryAfterFailure' : 'RegenerateAfterSuccess')}>إعادة تحليل الوقائع</button>
+             {(!defensesError || defenses) && <OfficeButton icon={ArrowLeft} disabled={busy}
+               onClick={() => defenses ? goToDefenses() : void submitDefenses()}>
+               {isGeneratingDefenses ? 'جارٍ تجهيز الدفوع…' : 'انتقل للدفوع'}
+             </OfficeButton>}
+           </div>
+         )}
+       </section>
+       {analysis && !defenses && defensesError && (
+         <AnalysisStepFailure errorMessage={defensesError} onRetry={() => { void submitDefenses(); }} />
+       )}
+     </UnifiedStepShell>
+     {repeatIntent && (
+       <AiPointConfirmDialog isOpen onCancel={() => setRepeatIntent(null)}
+         onConfirm={() => { void submitFactAnalysis(repeatIntent); }} repeatIntent={repeatIntent}
+         pointCost={factAnalysisJob?.charge?.pointCost ?? 1} balance={balance} isSubmitting={isFactPending} />
+     )}
+   </>
  );
 };
 

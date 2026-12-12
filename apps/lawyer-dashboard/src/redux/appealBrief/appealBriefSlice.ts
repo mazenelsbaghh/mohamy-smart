@@ -35,6 +35,7 @@ export const appealBriefSlice = createWorkflowSlice<TAppealBriefOutputs>({
  6: (state, result) => { state.outputs[6] = result as TAppealFinalAssembly; },
  },
  maxSteps: 6,
+ syncSavedDraftSteps: [6],
 });
 
 export const { hydrateStep, resetWorkflow: resetAppealBrief, restoreSnapshot: restoreAppealBriefSnapshot } = appealBriefSlice.actions;

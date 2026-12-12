@@ -1,4 +1,5 @@
 using Lawyer.Core.Enum;
+using Lawyer.Application.Dtos.Documents;
 using Lawyer.Application.Dtos.InternalRegulations;
 using System;
 using System.Collections.Generic;
@@ -21,6 +22,7 @@ namespace Lawyer.Application.Dtos.Case
 		public string Description { get; set; } = string.Empty;
 		public string Facts { get; set; } = string.Empty;           // وقائع القضية
 		public string LegalClaims { get; set; } = string.Empty;     // الطلبات القانونية
+		public List<ReviewedDocumentDto>? SourceDocuments { get; set; }
 		public bool IsExistedClient { get; set; }
 		public Guid? ClientId { get; set; }
 		public Guid? PowerOfAttorneyId { get; set; }
@@ -45,6 +47,13 @@ namespace Lawyer.Application.Dtos.Case
 		public DateTime? CreationDate { get; set; }
 	}
 
+	public record UpdateCaseDetailsDto(
+		string Number, List<int> CaseTypeIds, string Court, string ClientName, string ApponentName, DateTime? CreationDate);
+
+	public record CaseDetailsUpdateResult(
+		Guid Id, string Number, List<int> CaseTypeIds, List<string> CaseTypeNames,
+		string Court, string ClientName, string ApponentName, DateTime CreationDate);
+
 	public class CaseDto
 	{
 		public Guid Id { get; set; }
@@ -68,6 +77,9 @@ namespace Lawyer.Application.Dtos.Case
 		public bool IsActive { get; set; }
 		public DateTime CreationDate { get; set; }
 	}
+
+	public record AppendCaseFactsDto(string Facts, IReadOnlyList<ReviewedDocumentDto>? SourceDocuments = null);
+	public record ReplaceCaseFactsDto(string Facts, string ExpectedFacts);
 
 	public class CaseFactsDto
 		{

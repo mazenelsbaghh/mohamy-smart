@@ -158,7 +158,7 @@ namespace Lawyer.Application.Common
             return StepOutputSchemas.Normalize(stepType, rawAiOutput);
         }
 
-        public static string BuildCaseContext(Case c, string? caseTypeName = null)
+        public static string BuildCaseContext(Case c, string? caseTypeName = null, string? selectedFacts = null)
         {
             var sb = new StringBuilder();
             var clientName = string.IsNullOrWhiteSpace(c.ClientName) ? "غير محدد" : c.ClientName.Trim();
@@ -191,10 +191,12 @@ namespace Lawyer.Application.Common
             var resolvedTypeName = c.CaseType?.Title ?? caseTypeName;
             if (!string.IsNullOrWhiteSpace(resolvedTypeName))
                 sb.AppendLine($"نوع القضية (حسب اختيار المحامي): {resolvedTypeName}");
-            if (!string.IsNullOrWhiteSpace(c.Description))
+            // The description may repeat facts the lawyer left out of this review.
+            if (selectedFacts == null && !string.IsNullOrWhiteSpace(c.Description))
                 sb.AppendLine($"وصف/تفاصيل القضية: {c.Description}");
-            if (!string.IsNullOrWhiteSpace(c.Facts))
-                sb.AppendLine($"وقائع القضية: {c.Facts}");
+            var facts = selectedFacts ?? c.Facts;
+            if (!string.IsNullOrWhiteSpace(facts))
+                sb.AppendLine($"وقائع القضية: {facts}");
             if (!string.IsNullOrWhiteSpace(c.LegalClaims))
                 sb.AppendLine($"الطلبات أو الغاية القانونية: {c.LegalClaims}");
             if (!string.IsNullOrWhiteSpace(c.InternalRegulationsContext))

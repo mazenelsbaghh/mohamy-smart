@@ -41,4 +41,24 @@ describe('parseGeneratedContractSuggestions', () => {
  expect(parsed?.guarantees).toBe('شرط جزائي');
  expect(parsed?.terminationTerms).toBe('فسخ بعد إنذار');
  });
+
+ it('keeps obligations assigned by party and ignores non-text field values', () => {
+   const parsed = parseGeneratedContractSuggestions(JSON.stringify({
+     clientObligations: ['تسليم العين', 'تسليم المفاتيح'],
+     partyObligations: [null, ['محضر التسليم', 4, 'مراجعة المستندات']],
+     paymentTerms: { amount: 5000 },
+   }));
+
+   expect(parsed).toEqual({
+     clientObligations: 'تسليم العين\nتسليم المفاتيح',
+     partyObligations: ['', 'محضر التسليم\nمراجعة المستندات'],
+   });
+ });
+
+ it('preserves punctuation inside a valid suggestion', () => {
+   const originalClause = 'وقّع على النموذج “أ”, ثم احفظ النص كما هو.';
+   const parsed = parseGeneratedContractSuggestions(JSON.stringify({ customClauses: originalClause }));
+
+   expect(parsed?.customClauses).toBe(originalClause);
+ });
 });

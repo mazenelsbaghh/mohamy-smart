@@ -1,224 +1,161 @@
-import React from 'react';
-import { IoAlertCircleOutline, IoDocumentTextOutline, IoInformationCircleOutline, IoSparklesOutline } from 'react-icons/io5';
-import { Button, Progress } from "@heroui/react";
+import { useId } from 'react';
+import { Check, CircleAlert, Info } from 'lucide-react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import type { WorkflowOpeningFailure } from '../../hooks/useWorkflowOrchestrator';
+import { caseFileDestination, caseHistoryDestination } from '../../pages/cases/caseFileNavigation';
+import { OfficeButton } from '../office/OfficeUI';
+import '../analysisWorkflow/AnalysisStageLayout.css';
+import '../analysisWorkflow/AutoRunProgressOverlay.css';
+import './SmartAnalysisLoader.css';
 
 export type LoaderStage = {
-    id: string;
-    label: string;
-    status: 'pending' | 'active' | 'done';
+  id: string;
+  label: string;
+  status: 'pending' | 'active' | 'done';
 };
 
 interface SmartAnalysisLoaderProps {
-    title?: string;
-    subtitle?: string;
-    steps?: string[];
-    activeStepIndex?: number;
-    stages?: LoaderStage[];
-    showSafeNavigateBanner?: boolean;
-    runId?: string | number | null;
-    stageNumber?: number;
-    hasConflict?: boolean;
-    conflictMessage?: string;
-    onRetry?: () => void;
-    onReload?: () => void;
-    jobStatus?: 'Queued' | 'Processing' | 'Completed' | 'Failed';
+  title?: string;
+  subtitle?: string;
+  steps?: string[];
+  activeStepIndex?: number;
+  stages?: LoaderStage[];
+  showSafeNavigateBanner?: boolean;
+  runId?: string | number | null;
+  stageNumber?: number;
+  hasConflict?: boolean;
+  conflictMessage?: string;
+  onRetry?: () => void;
+  onReload?: () => void;
+  jobStatus?: 'Queued' | 'Processing' | 'Completed' | 'Failed';
 }
 
-const SmartAnalysisLoader: React.FC<SmartAnalysisLoaderProps> = ({
-    title = 'يتم الآن تحليل البيانات وإعداد المستند...',
-    subtitle = 'يعمل المحرك الذكي على معالجة المعطيات القانونية ومطابقتها مع الأنظمة والسوابق القضائية لضمان أعلى جودة.',
-    steps = ['تحليل وتصنيف البيانات الأولية', 'معالجة وصياغة المحتوى', 'المراجعة والتدقيق النهائي'],
-    activeStepIndex = 1,
-    stages,
-    showSafeNavigateBanner = true,
-    hasConflict,
-    conflictMessage = 'حدث تعارض في تحديث سير العمل. يرجى إعادة المحاولة.',
-    onRetry,
-    onReload,
-    jobStatus,
-}) => {
-    const useStages = Array.isArray(stages) && stages.length > 0;
-
-    if (jobStatus === 'Failed' || (hasConflict && jobStatus !== 'Queued' && jobStatus !== 'Processing')) {
-        return (
-            <div className="w-full flex-1 flex flex-col items-center justify-center p-8 lg:p-12 min-h-[500px] border app-border shadow-sm app-surface rounded-2xl" dir="rtl">
-                <IoAlertCircleOutline className="w-16 h-16 text-danger mb-4" />
-                <h2 className="text-2xl font-bold text-danger mb-2">
-                    {hasConflict ? 'حدث تعارض' : 'فشل التحليل'}
-                </h2>
-                <p className="text-sm app-text-muted mb-6 max-w-md text-center">
-                    {conflictMessage || 'تعذّر إكمال التحليل بعد إعادة التحميل. يرجى إعادة المحاولة.'}
-                </p>
-                <div className="flex gap-3">
-                    {onRetry && (
-                        <Button color="primary" variant="flat" onPress={onRetry} size="lg" className="font-tajawal font-medium px-8">
-                            إعادة المحاولة
-                        </Button>
-                    )}
-                    {onReload && (
-                        <Button color="default" variant="flat" onPress={onReload} size="lg" className="font-tajawal font-medium px-8">
-                            إعادة التحميل
-                        </Button>
-                    )}
-                </div>
-            </div>
-        );
-    }
-
-    const displayTitle = hasConflict && jobStatus === 'Queued'
-        ? 'جاري إعادة الاتصال بالتحليل...'
-        : steps[activeStepIndex] || title;
-    const displaySubtitle = hasConflict && jobStatus === 'Queued'
-        ? 'يتم الآن إعادة الاتصال بالتحليل السابق. يرجى الانتظار...'
-        : subtitle;
-    return (
-        <div className="w-full flex-1 flex flex-col items-center justify-center p-8 lg:p-12 relative overflow-hidden min-h-[500px] border app-border shadow-sm app-surface rounded-2xl" dir="rtl">
-            {showSafeNavigateBanner && (
-                <div
-                    role="status"
-                    className="w-full max-w-5xl mb-6 flex items-start gap-3 px-4 py-3 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60"
-                >
-                    <IoInformationCircleOutline className="text-blue-600 dark:text-blue-300 text-2xl shrink-0 mt-0.5" />
-                    <p className="text-sm text-blue-900 dark:text-blue-100 leading-relaxed m-0">
-                        يستمر التحليل في الخلفية — يمكنك التنقل بأمان وسننبهك عند الاكتمال.
-                    </p>
-                </div>
-            )}
-            <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-12 items-center relative z-10">
-                {/* Right Side (Content): Process Information */}
-                <div className="lg:col-span-6 flex flex-col gap-8 order-2 lg:order-1 text-start">
-                    <div className="flex flex-col gap-3">
-                        <span className="text-[var(--main-color)] font-semibold text-xs tracking-wide app-accent-soft px-4 py-1.5 rounded-full w-fit">
-                            المعالجة الذكية نشطة
-                        </span>
-                        <h2 className="text-2xl md:text-3xl font-bold text-[var(--title-color)] leading-tight">
-                            {displayTitle}
-                        </h2>
-                        <p className="app-text-muted text-sm mt-1 leading-relaxed">
-                            {displaySubtitle}
-                        </p>
-                    </div>
-
-                    {/* Clean Progress Indicator */}
-                    <div className="flex flex-col gap-4 mt-2">
-                        <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 rounded-xl app-accent-soft flex items-center justify-center shrink-0">
-                                <IoSparklesOutline className="text-[var(--main-color)] text-xl animate-pulse" />
-                            </div>
-                            <div className="flex flex-col flex-1 gap-2">
-                                <div className="flex justify-between items-center w-full">
-                                    <span className="text-sm font-semibold text-[var(--title-color)]">جاري التنفيذ...</span>
-                                    <span className="text-[10px] app-text-muted font-medium">الرجاء الانتظار</span>
-                                </div>
-                                <Progress 
-                                    size="sm"
-                                    isIndeterminate={true}
-                                    color="primary"
-                                    aria-label="تحليل ذكي"
-                                    className="w-full"
-                                    classNames={{
-                                        indicator: "bg-[var(--main-color)]",
-                                        track: "app-surface-muted"
-                                    }}
-                                />
-                            </div>
-                        </div>
-
-                        {/* Status Checklist */}
-                        <div className="flex flex-col gap-4 mt-4 pe-2">
-                            {useStages
-                                ? stages!.map((stage) => {
-                                    const isCompleted = stage.status === 'done';
-                                    const isActive = stage.status === 'active';
-                                    const isPending = stage.status === 'pending';
-                                    return (
-                                        <div key={stage.id} className={`flex items-center gap-3 transition-opacity duration-300 ${isPending ? 'opacity-50' : 'opacity-100'}`}>
-                                            <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${isCompleted ? 'bg-[var(--success-color)] text-white' : isActive ? 'app-accent-soft' : 'app-surface-muted'}`}>
-                                                {isCompleted && (
-                                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                                                    </svg>
-                                                )}
-                                                {isActive && <div className="w-2 h-2 rounded-full bg-[var(--main-color)] animate-pulse" />}
-                                                {isPending && <div className="w-1.5 h-1.5 rounded-full app-text-subtle" />}
-                                            </div>
-                                            <span className={`text-sm font-medium ${isPending ? "app-text-muted dark:text-white/70" : "text-[var(--title-color)] dark:text-white"}`}>
-                                                {stage.label}
-                                            </span>
-                                        </div>
-                                    );
-                                })
-                                : steps.map((step, index) => {
-                                    const isCompleted = index < activeStepIndex;
-                                    const isActive = index === activeStepIndex;
-                                    const isPending = index > activeStepIndex;
-                                    return (
-                                        <div key={index} className={`flex items-center gap-3 transition-opacity duration-300 ${isPending ? 'opacity-50' : 'opacity-100'}`}>
-                                            <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${isCompleted ? 'bg-[var(--success-color)] text-white' : isActive ? 'app-accent-soft' : 'app-surface-muted'}`}>
-                                                {isCompleted && (
-                                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                                                    </svg>
-                                                )}
-                                                {isActive && <div className="w-2 h-2 rounded-full bg-[var(--main-color)] animate-pulse" />}
-                                                {isPending && <div className="w-1.5 h-1.5 rounded-full app-text-subtle" />}
-                                            </div>
-                                            <span className={`text-sm font-medium ${isPending ? "app-text-muted dark:text-white/70" : "text-[var(--title-color)] dark:text-white"}`}>
-                                                {step}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Left Side (Document): Clean Skeleton */}
-                <div className="lg:col-span-6 order-1 lg:order-2 flex justify-center lg:justify-end w-full">
-                    <div className="relative app-surface rounded-xl shadow-lg p-6 w-full max-w-[340px] border app-border overflow-hidden">
-                        
-                        {/* Shimmer effect over the whole card */}
-                        <div className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/40 dark:via-white/5 to-transparent animate-[shimmer_2s_infinite] pointer-events-none z-10" />
-
-                        {/* Mock Document Header */}
-                        <div className="flex justify-between items-center border-b app-border-strong pb-4 mb-6">
-                            <div className="h-3 w-24 app-surface-muted rounded-full" />
-                            <div className="h-3 w-12 app-surface-muted rounded-full" />
-                        </div>
-
-                        {/* Mock Document Body */}
-                        <div className="space-y-4">
-                            <div className="h-2.5 w-full app-surface-soft rounded-full" />
-                            <div className="h-2.5 w-[90%] app-surface-soft rounded-full" />
-                            <div className="h-2.5 w-[80%] app-surface-soft rounded-full" />
-                        </div>
-
-                        <div className="h-28 w-full app-surface-soft rounded-xl flex items-center justify-center my-8 border app-border border-dashed">
-                            <IoDocumentTextOutline className="text-2xl app-text-subtle opacity-50" />
-                        </div>
-
-                        <div className="space-y-4">
-                            <div className="h-2.5 w-full app-surface-soft rounded-full" />
-                            <div className="h-2.5 w-full app-surface-soft rounded-full" />
-                            <div className="h-2.5 w-[75%] app-surface-soft rounded-full" />
-                        </div>
-
-                        {/* Tag Chips */}
-                        <div className="flex gap-2 mt-8 pt-4 border-t app-border-strong">
-                            <div className="h-6 w-20 app-accent-soft rounded-full" />
-                            <div className="h-6 w-24 app-accent-soft rounded-full" />
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <style>{`
-                @keyframes shimmer {
-                    100% { transform: translateX(100%); }
-                }
-            `}</style>
-        </div>
-    );
+const stageDisplay = {
+  pending: { status: 'pending', label: 'في الانتظار' },
+  active: { status: 'current', label: 'جارية' },
+  done: { status: 'complete', label: 'مكتملة' },
 };
 
-export default SmartAnalysisLoader;
+const workflowOpeningMessages = {
+  restore: { title: 'تعذّر فتح المسار', description: 'جرّب تفتح المسار مرة تانية.', retry: true, history: false },
+  start: { title: 'تعذّر تأكيد بدء المسار', description: 'ارجع لملف القضية وراجع المسارات المحفوظة.', retry: false, history: false },
+  'snapshot-load': { title: 'تعذّر فتح النسخة المحفوظة', description: 'جرّب تحميل النسخة مرة تانية.', retry: true, history: true },
+  'snapshot-unavailable': {
+    title: 'النسخة المحفوظة غير متاحة', description: 'ارجع للنسخ السابقة في ملف القضية.', retry: false, history: true,
+  },
+} satisfies Record<WorkflowOpeningFailure, { title: string; description: string; retry: boolean; history: boolean }>;
+
+function WorkflowOpeningError({ failure, onRetry }: { failure: WorkflowOpeningFailure; onRetry?: () => void }) {
+  const headingId = useId();
+  const { id } = useParams();
+  const { state } = useLocation();
+  const message = workflowOpeningMessages[failure];
+  const destination = id && (message.history ? caseHistoryDestination(id, state) : caseFileDestination(id, state));
+
+  return (
+    <section className="office-panel office-analysis-stage-error" aria-labelledby={headingId}>
+      <div className="office-panel-head">
+        <h2 id={headingId}>{message.title}</h2>
+        <CircleAlert size={21} aria-hidden />
+      </div>
+      <p role="alert">{message.description}</p>
+      <div className="office-analysis-error-actions">
+        {message.retry && onRetry && <OfficeButton onClick={onRetry}>إعادة المحاولة</OfficeButton>}
+        {destination && <Link className="office-secondary" {...destination}>
+          {message.history ? 'العودة للنسخ السابقة' : 'العودة لملف القضية'}
+        </Link>}
+      </div>
+    </section>
+  );
+}
+
+export function WorkflowOpeningLoader({ failure, onRetry }: { failure?: WorkflowOpeningFailure | null; onRetry?: () => void }) {
+  if (failure) return <WorkflowOpeningError failure={failure} onRetry={onRetry} />;
+
+  return (
+    <SmartAnalysisLoader
+      title="جارٍ تجهيز مساحة العمل"
+      subtitle="جارٍ استرجاع بيانات القضية."
+      showSafeNavigateBanner={false}
+    />
+  );
+}
+
+export default function SmartAnalysisLoader({
+  title,
+  subtitle = 'ستظهر النتيجة هنا عند اكتمال المعالجة.',
+  steps = [],
+  activeStepIndex,
+  stages,
+  showSafeNavigateBanner = true,
+  hasConflict,
+  conflictMessage,
+  onRetry,
+  onReload,
+  jobStatus,
+}: SmartAnalysisLoaderProps) {
+  const headingId = useId();
+  const isRunning = jobStatus === 'Queued' || jobStatus === 'Processing';
+
+  if (jobStatus === 'Failed' || (hasConflict && !isRunning)) {
+    return (
+      <section className="office-panel office-analysis-stage-error" aria-labelledby={headingId} dir="rtl">
+        <div className="office-panel-head">
+          <h2 id={headingId}>{hasConflict ? 'حدث تعارض' : 'فشل التحليل'}</h2>
+          <CircleAlert size={21} aria-hidden />
+        </div>
+        <p role="alert">{conflictMessage || (hasConflict
+          ? 'حدث تعارض في تحديث سير العمل. يرجى إعادة المحاولة.'
+          : 'تعذّر إكمال التحليل. أعد المحاولة.')}</p>
+        {(onRetry || onReload) && (
+          <div className="office-analysis-error-actions">
+            {onRetry && <OfficeButton onClick={onRetry}>إعادة المحاولة</OfficeButton>}
+            {onReload && <OfficeButton secondary onClick={onReload}>إعادة التحميل</OfficeButton>}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const progressStages = stages?.length ? stages : steps.map<LoaderStage>((label, index) => ({
+    id: String(index),
+    label,
+    status: activeStepIndex === undefined || index > activeStepIndex
+      ? 'pending'
+      : index === activeStepIndex ? 'active' : 'done',
+  }));
+  const isReconnecting = hasConflict && jobStatus === 'Queued';
+  const activeLabel = progressStages.find(stage => stage.status === 'active')?.label;
+  const displayTitle = title ?? activeLabel ?? 'جارٍ تحليل البيانات';
+
+  return (
+    <section className="office-panel office-analysis-loading" aria-labelledby={headingId} dir="rtl">
+      <div role="status">
+        <h2 id={headingId}>{isReconnecting ? 'جارٍ إعادة الاتصال بالتحليل' : displayTitle}</h2>
+        <p>{isReconnecting ? 'جارٍ استرجاع حالة التحليل السابق.' : subtitle}</p>
+      </div>
+      <div className="office-auto-progress-track office-analysis-loading-track" role="progressbar" aria-labelledby={headingId}>
+        <span aria-hidden />
+      </div>
+      {progressStages.length > 0 && (
+        <ol className="office-auto-progress-steps" aria-label="مراحل المعالجة">
+          {progressStages.map(({ id, label, status }, index) => (
+            <li key={id} data-status={stageDisplay[status].status} aria-current={status === 'active' ? 'step' : undefined}>
+              <span className="office-auto-progress-marker" aria-hidden>
+                {status === 'done' ? <Check size={16} /> : (index + 1).toLocaleString('ar-EG')}
+              </span>
+              <strong>{label}</strong>
+              <span className="office-auto-progress-state">{stageDisplay[status].label}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {showSafeNavigateBanner && (
+        <p className="office-analysis-loading-note">
+          <Info size={17} aria-hidden />
+          <span>التحليل هيكمل لو انتقلت لصفحة تانية. هننبّهك لما يخلص.</span>
+        </p>
+      )}
+    </section>
+  );
+}

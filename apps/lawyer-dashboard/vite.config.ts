@@ -19,7 +19,6 @@ export default defineConfig({
           excel: ['xlsx'],
           motion: ['framer-motion'],
           calendar: ['@fullcalendar/core', '@fullcalendar/react', '@fullcalendar/daygrid', '@fullcalendar/interaction'],
-          heroui: ['@heroui/react'],
           redux: ['@reduxjs/toolkit', 'react-redux'],
         },
       },

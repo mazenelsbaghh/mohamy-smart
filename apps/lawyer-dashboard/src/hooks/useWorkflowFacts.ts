@@ -1,31 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from'react';
-import { useAppDispatch, useAppSelector } from'./reduxHooks';
-import { parseCaseFacts } from'../components/analysisWorkflow/analysisFacts';
-import thunkUpdateCaseFacts from'../redux/cases/thunk/thunkUpdateCaseFacts';
-import thunkGetSingleCase from'../redux/cases/thunk/thunkGetSingleCase';
-
-// ── localStorage helpers ──
-const SELECTED_FACTS_KEY = (prefix: string, caseId: string, runId?: string | number | null) =>
- runId != null ? `${prefix}_selected_facts_${caseId}_${runId}` : `${prefix}_selected_facts_${caseId}`;
-
-const KNOWN_FACTS_KEY = (prefix: string, caseId: string, runId?: string | number | null) =>
- runId != null ? `${prefix}_known_facts_${caseId}_${runId}` : `${prefix}_known_facts_${caseId}`;
-
-const loadJson = <T,>(key: string, fallback: T): T => {
- try {
- const raw = localStorage.getItem(key);
- return raw ? (JSON.parse(raw) as T) : fallback;
- } catch {
- return fallback;
- }
-};
-const saveJson = (key: string, value: unknown) => {
- try {
- localStorage.setItem(key, JSON.stringify(value));
- } catch {
- /* quota exceeded – silently skip */
- }
-};
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { useAppSelector } from './reduxHooks';
+import { parseCaseFacts } from '../components/analysisWorkflow/analysisFacts';
 
 type UseWorkflowFactsOptions = {
   workflowPrefix: string;
@@ -33,129 +8,108 @@ type UseWorkflowFactsOptions = {
   runId?: string | number | null;
 };
 
-/**
- * Shared hook that manages facts state for any analysis workflow page.
- *
- * Handles:
- * - Parsing facts from the case API response
- * - Persisting selectedFacts in localStorage (survives refresh)
- * - Tracking knownFacts so newly added facts are auto-selected after re-fetch
- * - Adding a new fact calls the backend API to persist it permanently
- * - Refreshing the case from API after adding a fact
- */
-export function useWorkflowFacts({ workflowPrefix, caseId, runId }: UseWorkflowFactsOptions) {
- const dispatch = useAppDispatch();
- const { singleCase } = useAppSelector((rootState) => rootState.cases);
+type FactsScope = Pick<UseWorkflowFactsOptions, 'workflowPrefix' | 'caseId' | 'runId'>;
 
- const [caseFacts, setCaseFacts] = useState<string[]>([]);
-  const [selectedFacts, setSelectedFacts] = useState<string[]>([]);
-  const activeRunIdRef = useRef<string | number | null | undefined>(runId);
+type FactsSelection = {
+  scope: FactsScope;
+  facts: string[];
+  selected: string[];
+};
+
+const storageKey = (scope: FactsScope, kind: 'selected' | 'known') =>
+  `${scope.workflowPrefix}_${kind}_facts_${scope.caseId}${scope.runId != null ? `_${scope.runId}` : ''}`;
+
+function readFacts(key: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(key);
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistSelection({ scope, facts, selected }: FactsSelection) {
+  try {
+    localStorage.setItem(storageKey(scope, 'selected'), JSON.stringify(selected));
+    localStorage.setItem(storageKey(scope, 'known'), JSON.stringify(facts));
+  } catch {
+    // Browser storage is optional. The active selection stays available in memory.
+  }
+}
+
+function isSameWorkflow(scope: FactsScope, workflowPrefix: string, caseId: string | undefined) {
+  return scope.workflowPrefix === workflowPrefix && scope.caseId === caseId;
+}
+
+const emptyFacts: string[] = [];
+
+export function useWorkflowFacts({ workflowPrefix, caseId, runId }: UseWorkflowFactsOptions) {
+  const { singleCase } = useAppSelector((state) => state.cases);
+  const sourceFacts = singleCase && String(singleCase.id) === caseId ? singleCase.facts ?? '' : undefined;
+  const lastScope = useRef<FactsScope>({ workflowPrefix, caseId, runId });
+  const [selection, setSelection] = useState<FactsSelection | null>(null);
 
   useEffect(() => {
-  if (runId != null) {
-  activeRunIdRef.current = runId;
-  }
-  }, [runId]);
+    const previousScope = lastScope.current;
+    const retainedRunId = isSameWorkflow(previousScope, workflowPrefix, caseId) ? previousScope.runId : undefined;
+    const scope = { workflowPrefix, caseId, runId: runId ?? retainedRunId };
+    lastScope.current = scope;
 
- // Parse API facts, restore persisted selection, and auto-select newly added facts
- useEffect(() => {
- if (!caseId) return;
- const parsedFacts = parseCaseFacts(singleCase?.facts);
- setCaseFacts(parsedFacts);
+    // Wait for the matching case so a transient empty response cannot erase a saved selection.
+    if (!caseId || sourceFacts === undefined) return;
 
-  const selectionKey = SELECTED_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current);
-  const knownFactsKey = KNOWN_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current);
+    const facts = [...new Set(parseCaseFacts(sourceFacts))];
+    const storedFacts = readFacts(storageKey(scope, 'known'));
+    const storedSelection = readFacts(storageKey(scope, 'selected'));
 
- const savedSelection: string[] = loadJson(selectionKey, []);
- const knownFacts: string[] = loadJson(knownFactsKey, []);
+    setSelection(previous => {
+      // A review can start while the server is still assigning the draft its run ID.
+      const carryReview = previous && previous.scope.runId == null && scope.runId != null &&
+        storedFacts === null && storedSelection === null && isSameWorkflow(previous.scope, workflowPrefix, caseId);
+      const knownFacts = new Set(carryReview ? previous.facts : storedFacts ?? []);
+      const savedSelection = new Set(carryReview ? previous.selected : storedSelection ?? []);
+      const selected = facts.filter(fact => savedSelection.has(fact) || !knownFacts.has(fact));
+      return { scope, facts, selected };
+    });
+  }, [caseId, runId, sourceFacts, workflowPrefix]);
 
- if (savedSelection.length > 0 || knownFacts.length > 0) {
- // Detect truly new facts (never seen before — not in knownFacts)
- const trulyNewFacts = parsedFacts.filter((f) => !knownFacts.includes(f));
+  useEffect(() => {
+    if (selection) persistSelection(selection);
+  }, [selection]);
 
- // Restore saved selection (only facts that still exist) + auto-select new facts
- const restoredSelection = [
- ...savedSelection.filter((f) => parsedFacts.includes(f)),
- ...trulyNewFacts,
- ];
+  const setCaseFacts = useCallback((action: SetStateAction<string[]>) => {
+    setSelection(previous => previous && {
+      ...previous,
+      facts: typeof action === 'function' ? action(previous.facts) : action,
+    });
+  }, []);
 
- if (trulyNewFacts.length > 0) {
- // Persist the updated selection and known facts immediately
- // so the next re-fetch doesn't lose the new fact's selection
- saveJson(selectionKey, restoredSelection);
- saveJson(knownFactsKey, parsedFacts);
- }
-
- setSelectedFacts(restoredSelection);
- } else {
- // First time: select all facts
- setSelectedFacts(parsedFacts);
- }
- }, [singleCase?.facts, caseId, workflowPrefix, runId]);
-
- // Persist selectedFacts + knownFacts whenever the user changes their selection
- const hasInitializedSelection = useRef(false);
- useEffect(() => {
- if (!caseId) return;
- if (!hasInitializedSelection.current) {
- if (caseFacts.length > 0) hasInitializedSelection.current = true;
- return;
- }
- saveJson(SELECTED_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current), selectedFacts);
- saveJson(KNOWN_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current), caseFacts);
- }, [selectedFacts, caseId, caseFacts, workflowPrefix]);
-
- // Wrapped setFacts that persists the new fact to the backend API
- const handleSetCaseFacts: React.Dispatch<React.SetStateAction<string[]>> = useCallback(
- (action) => {
- setCaseFacts((prev) => {
- const next = typeof action ==='function' ? action(prev) : action;
-
- // Determine the newly-added fact (last element after append)
- if (caseId && next.length > prev.length) {
- const newFact = next[next.length - 1];
- if (newFact) {
- // Build new full facts string and persist to backend
- const updatedFactsString = next.join('\n\n');
- dispatch(thunkUpdateCaseFacts({ caseId, facts: updatedFactsString }))
- .unwrap()
- .then(() => {
- // Re-fetch the case to sync the singleCase state
- dispatch(thunkGetSingleCase({ id: caseId }));
- })
- .catch(() => {
- /* API failed — fact lives in local state until next save */
- });
- }
- }
-
- return next;
- });
- },
- [caseId, dispatch]
- );
+  const setSelectedFacts = useCallback((action: SetStateAction<string[]>) => {
+    setSelection(previous => {
+      if (!previous) return previous;
+      const selected = new Set(typeof action === 'function' ? action(previous.selected) : action);
+      return { ...previous, selected: previous.facts.filter(fact => selected.has(fact)) };
+    });
+  }, []);
 
   const resetForNewRun = useCallback((newRunId: string | number) => {
-    if (caseId) {
-      localStorage.removeItem(SELECTED_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current));
-      localStorage.removeItem(KNOWN_FACTS_KEY(workflowPrefix, caseId, activeRunIdRef.current));
-    }
-    activeRunIdRef.current = newRunId;
+    const scope = { workflowPrefix, caseId, runId: newRunId };
+    lastScope.current = scope;
+    if (!caseId || sourceFacts === undefined) return;
 
-    const parsedFacts = parseCaseFacts(singleCase?.facts);
-    setCaseFacts(parsedFacts);
-    setSelectedFacts(parsedFacts);
+    const facts = [...new Set(parseCaseFacts(sourceFacts))];
+    setSelection({ scope, facts, selected: facts });
+  }, [caseId, sourceFacts, workflowPrefix]);
 
-    if (caseId) {
-      saveJson(SELECTED_FACTS_KEY(workflowPrefix, caseId, newRunId), parsedFacts);
-      saveJson(KNOWN_FACTS_KEY(workflowPrefix, caseId, newRunId), parsedFacts);
-    }
-  }, [workflowPrefix, caseId, singleCase?.facts]);
+  const visibleSelection = selection && isSameWorkflow(selection.scope, workflowPrefix, caseId)
+    ? selection
+    : null;
 
   return {
-    caseFacts,
-    setCaseFacts: handleSetCaseFacts,
-    selectedFacts,
+    caseFacts: visibleSelection?.facts ?? emptyFacts,
+    setCaseFacts,
+    selectedFacts: visibleSelection?.selected ?? emptyFacts,
     setSelectedFacts,
     resetForNewRun,
   };

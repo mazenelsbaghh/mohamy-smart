@@ -1,3 +1,4 @@
+import type { reviewedCaseDocuments } from '../../ocr/reviewedCaseDocuments';
 import { createAsyncThunk } from"@reduxjs/toolkit";
 import api from"../../../APIs/api";
 import { axiosErrorHandler } from"@mohamy/shared-api";
@@ -18,6 +19,7 @@ type TCaseData = {
  clientId: string,
  PowerOfAttorneyId?: string,
  internalRegulationIds?: string[],
+ sourceDocuments?: ReturnType<typeof reviewedCaseDocuments>,
 };
 
 const thunkAddNewCase = createAsyncThunk('cases/thunkAddNewCase', async (data: TCaseData, thunkAPI) => {
@@ -38,6 +40,7 @@ const thunkAddNewCase = createAsyncThunk('cases/thunkAddNewCase', async (data: T
  ClientId: data.clientId || undefined,
  PowerOfAttorneyId: data.PowerOfAttorneyId,
  InternalRegulationIds: data.internalRegulationIds ?? [],
+ SourceDocuments: data.sourceDocuments,
  });
  return res.data.data;
  } catch (error) {

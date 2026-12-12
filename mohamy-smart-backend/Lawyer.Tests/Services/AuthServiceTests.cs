@@ -10,6 +10,7 @@ using Lawyer.Infrastructure.Persistence;
 using Lawyer.Infrastructure.Persistence.Repositories;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Lawyer.Tests.Services;
@@ -30,6 +31,7 @@ public class AuthServiceTests : IDisposable
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase($"AuthServiceTests-{Guid.NewGuid()}")
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
 
         _dbContext = new AppDbContext(options);
@@ -206,14 +208,16 @@ public class AuthServiceTests : IDisposable
         result.Message.Should().Be("رقم الهاتف غير مسجّل. يرجى إنشاء حساب أولًا.");
     }
 
-    [Fact]
-    public async Task RequestPhoneVerification_WithExistingActiveOtpAfterCooldown_SendsNewOtpAndInvalidatesOldOtp()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RequestPhoneVerification_AfterCooldown_ReportsDeliveryAndInvalidatesOldOtp(bool sent)
     {
         var now = new DateTime(2026, 5, 8, 10, 0, 0, DateTimeKind.Utc);
         _dateTimeProviderMock.Setup(x => x.UtcNow).Returns(now);
         _smsSenderMock
             .Setup(x => x.SendOtpAsync("01158040808", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync(sent);
 
         var user = new ApplicationUser
         {
@@ -252,6 +256,10 @@ public class AuthServiceTests : IDisposable
             CancellationToken.None);
 
         result.Succeeded.Should().BeTrue();
+        result.Meta.Should().ContainKey("verificationCodeSent").WhoseValue.Should().Be(sent);
+        result.Message.Should().Be(sent
+            ? "تم إرسال رمز تأكيد الرقم إلى ***0808."
+            : "تعذّر إرسال رمز التأكيد حاليًا. يمكنك إعادة المحاولة بعد لحظات.");
         _smsSenderMock.Verify(
             x => x.SendOtpAsync("01158040808", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
@@ -264,6 +272,64 @@ public class AuthServiceTests : IDisposable
         otps[0].InvalidatedAtUtc.Should().Be(now);
         otps[0].FailureReason.Should().Be("SupersededByNewOtp");
         otps[1].InvalidatedAtUtc.Should().BeNull();
+        otps[1].FailureReason.Should().Be(sent ? null : "SmsDeliveryFailed");
+    }
+
+    [Fact]
+    public async Task Register_WithCorrectedPhoneDuringCooldown_InvalidatesTheOldCodeWithoutSendingAgain()
+    {
+        var now = new DateTime(2026, 5, 8, 10, 0, 0, DateTimeKind.Utc);
+        _dateTimeProviderMock.Setup(x => x.UtcNow).Returns(now);
+        _userManagerMock.Setup(x => x.GeneratePasswordResetTokenAsync(It.IsAny<ApplicationUser>())).ReturnsAsync("reset-token");
+        _userManagerMock.Setup(x => x.ResetPasswordAsync(It.IsAny<ApplicationUser>(), "reset-token", It.IsAny<string>()))
+            .ReturnsAsync(IdentityResult.Success);
+        _userManagerMock.Setup(x => x.GetRolesAsync(It.IsAny<ApplicationUser>())).ReturnsAsync(new List<string> { "Lawyer" });
+
+        var account = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            PhoneNumber = "01000000104",
+            UserName = "01000000104",
+            Email = "example@example.invalid",
+            PhoneNumberConfirmed = false,
+            IsActive = false,
+            UserType = UserType.Lawyer
+        };
+        _dbContext.Users.Add(account);
+        _dbContext.Set<Core.Models.Lawyer>().Add(new Core.Models.Lawyer { ApplicationUserId = account.Id, IsActive = false });
+        _dbContext.Set<Otp>().Add(new Otp
+        {
+            UserId = account.Id,
+            Type = OtpType.register,
+            Code = OtpHelper.HashOtpCode("111111", "old-salt"),
+            CodeSalt = "old-salt",
+            Created = now.AddSeconds(-10),
+            ExpirationDate = now.AddMinutes(4),
+            DeliveryChannel = "Sms",
+            MaskedDestination = "***0104",
+            MaxAttempts = 5
+        });
+        await _dbContext.SaveChangesAsync();
+        _dbContext.ChangeTracker.Clear();
+
+        var result = await CreateSut().Register(new RegisterDto
+        {
+            PhoneNumber = "01100000105",
+            Email = account.Email,
+            Password = "OnlyExample5@",
+            FullName = "محامٍ تجريبي",
+            Governorate = "القاهرة",
+            AgreeToTerms = true
+        }, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Data!.Phone.Should().Be("01100000105");
+        result.Message.Should().Contain("20 ثانية");
+        result.Meta.Should().ContainKey("verificationCodeSent").WhoseValue.Should().Be(false);
+        var oldCode = await _dbContext.Set<Otp>().SingleAsync(x => x.UserId == account.Id);
+        oldCode.InvalidatedAtUtc.Should().Be(now);
+        oldCode.FailureReason.Should().Be("PhoneNumberChanged");
+        _smsSenderMock.Verify(x => x.SendOtpAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     public void Dispose()

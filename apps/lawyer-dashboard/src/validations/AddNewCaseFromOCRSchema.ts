@@ -67,6 +67,15 @@ const addNewCaseFromOCRSchema = z.object({
  internalRegulationIds: z.array(z.string()).optional(),
 
  powerOfAttorneyId: z.string().optional(),
+}).refine(fields => Boolean(fields.newClientPhone) || ![
+ fields.newClientEmail,
+ fields.newClientNationalId,
+ fields.newClientGovernorate,
+ fields.newClientAddress,
+ fields.newClientNotes,
+].some(detail => detail?.trim()), {
+ path: ['newClientPhone'],
+ message: 'رقم الهاتف مطلوب لحفظ بيانات الموكل الجديد',
 });
 
 type addNewCaseFromOCRType = z.infer<typeof addNewCaseFromOCRSchema>;

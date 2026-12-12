@@ -21,24 +21,29 @@ type TPlan = {
 };
 
 const PricingPlans = () => {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [plans, setPlans] = useState<TPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
 
     useEffect(() => {
+        let current = true;
+        setFailed(false); setLoading(true);
         const fetchPlans = async () => {
             try {
                 const res = await apiClient.get<{ data: TPlan[] }>('/Subscription/landing');
-                setPlans(res.data.data);
+                if (current) setPlans(res.data.data);
             } catch {
                 // fallback: no plans shown
-                setPlans([]);
+                if (current) { setPlans([]); setFailed(true); }
             } finally {
-                setLoading(false);
+                if (current) setLoading(false);
             }
         };
         fetchPlans();
-    }, []);
+        return () => { current = false; };
+    }, [attempt]);
 
     const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078';
     const anyPlanHasYearly = plans.some(p => p.hasYearlyOption && p.yearlyPrice != null && p.yearlyPrice > 0);
@@ -64,7 +69,8 @@ const PricingPlans = () => {
         );
     }
 
-    if (plans.length === 0) return null;
+    if (!plans.length) return <section id="pricing-plans" className="pricing-plans py-12 text-center"><h2>خطط الأسعار</h2>
+      <p>{failed ? 'تعذّر تحميل الباقات.' : 'لا توجد باقات متاحة حاليًا.'}</p><button onClick={() => setAttempt(value => value + 1)}>إعادة المحاولة</button></section>;
 
     return (
         <section id='pricing-plans' className='pricing-plans py-40'>
@@ -119,7 +125,7 @@ const PricingPlans = () => {
                                         <span>{plan.name}</span>
                                     </div>
                                     <a
-                                        href={`${dashboardUrl}/auth/sign-up?plan=${plan.id}`}
+                                        href={`${dashboardUrl}/auth/sign-up?plan=${plan.id}&cycle=${isYearly ? 'yearly' : 'monthly'}`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="plan-btn"
@@ -129,11 +135,11 @@ const PricingPlans = () => {
                                     <ul>
                                         <li>
                                             <GoCheckCircle aria-hidden="true" />
-                                            {plan.aiRequestsLimit} طلب ذكاء اصطناعي
+                                            {plan.aiRequestsLimit} نقطة ذكاء اصطناعي
                                         </li>
                                         <li>
                                             <GoCheckCircle aria-hidden="true" />
-                                            {plan.durationDays} يوم نشاط
+                                            {isYearly ? 'مدة الاشتراك سنة' : plan.durationDays + ' يوم نشاط'}
                                         </li>
                                         {featuresList.map((feature, idx) => (
                                             <li key={idx}>

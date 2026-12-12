@@ -3,11 +3,15 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["VITE_*", "NEXT_PUBLIC_*"],
       "outputs": ["dist/**", "out/**", ".next/**"]
     },
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "test": {
+      "dependsOn": []
     },
     "lint": {
       "dependsOn": []

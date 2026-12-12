@@ -7,6 +7,7 @@ const { api, fetchCsrfToken, registerLogoutDispatcher, handleLogout } = createAp
  baseUrl: apiBaseUrl,
  enforceHttpsInProd: true,
  loginPath:"/auth/login",
+ useRouterOnLogout: true,
  onHttpError: (status, error) => {
  if (status === 403) {
  sileo.error({ title: axiosErrorHandler(error) });

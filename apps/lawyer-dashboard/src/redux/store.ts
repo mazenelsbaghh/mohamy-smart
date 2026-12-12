@@ -1,6 +1,7 @@
 import { configureStore } from'@reduxjs/toolkit';
-import authSlice from'./auth/authSlice';
-import ocrSlice, { OCR_STORAGE_KEY } from'./ocr/ocrSlice';
+import authSlice, { logOut } from './auth/authSlice';
+import { registerLogoutDispatcher } from '../APIs/api';
+import ocrSlice, { OCR_STORAGE_KEY, ocrStorageKey, type OcrAppendCaseSelection, type OcrReviewPosition } from'./ocr/ocrSlice';
 import clientsSlice from'./clients/clientsSlice';
 import casesSlice from'./cases/casesSlice';
 import smartAnalysisReducer from'./analysis/smartAnalysisSlice';
@@ -53,9 +54,17 @@ export const store = configureStore({
  },
 });
 
+registerLogoutDispatcher(() => {
+ if (store.getState().auth.status === 'authenticated') store.dispatch(logOut());
+});
+
 type TOcrSlice = {
  ocrResults?: Array<Record<string, unknown> & { imageUrl?: string }>;
  generatedCase?: unknown;
+ generatedCaseFingerprint?: string;
+ appendDrafts?: Record<string, string>;
+ appendCaseSelection?: OcrAppendCaseSelection;
+ reviewPosition?: OcrReviewPosition;
  extractedText?: unknown;
  manualText?: unknown;
 };
@@ -78,40 +87,68 @@ function sanitizeOcrResultsForStorage(ocrResults: TOcrSlice['ocrResults']) {
  }) ?? [];
 }
 
-function saveOcrToStorage(ocr: TOcrSlice) {
+function saveOcrToStorage(ocr: TOcrSlice, key: string) {
+ const { ocrResults, generatedCase, generatedCaseFingerprint, appendDrafts, appendCaseSelection, reviewPosition, extractedText, manualText } = ocr;
+ const draft = { generatedCase, generatedCaseFingerprint, appendDrafts, appendCaseSelection, reviewPosition, extractedText, manualText };
  try {
- const { ocrResults, generatedCase, extractedText, manualText } = ocr;
  if (!ocrResults?.length && !generatedCase && !extractedText && !manualText) {
- localStorage.removeItem(OCR_STORAGE_KEY);
+ localStorage.removeItem(key);
  return;
  }
- localStorage.setItem(OCR_STORAGE_KEY, JSON.stringify({
+ localStorage.setItem(key, JSON.stringify({
+ ...draft,
  ocrResults: sanitizeOcrResultsForStorage(ocrResults),
- generatedCase,
- extractedText,
- manualText,
  }));
  } catch {
  try {
  const fallback = {
- ocrResults: sanitizeOcrResultsForStorage(ocr.ocrResults).map((r: Record<string, unknown>) => ({ ...r, imageUrl:'' })),
- generatedCase: ocr.generatedCase,
- extractedText: ocr.extractedText,
- manualText: ocr.manualText,
+ ...draft,
+ ocrResults: sanitizeOcrResultsForStorage(ocrResults).map(result => ({ ...result, imageUrl: '' })),
  };
- localStorage.setItem(OCR_STORAGE_KEY, JSON.stringify(fallback));
+ localStorage.setItem(key, JSON.stringify(fallback));
  } catch { /* swallow */ }
  }
 }
 
 let prevOcrRef = store.getState().ocr;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function flushPendingOcrSession() {
+ if (saveTimer === undefined) return;
+ clearTimeout(saveTimer);
+ saveTimer = undefined;
+ const { ocr, auth } = store.getState();
+ if (ocr.ownerId && auth.user?.userId === ocr.ownerId && auth.status === 'authenticated') {
+   saveOcrToStorage(ocr as unknown as TOcrSlice, ocrStorageKey(ocr.ownerId));
+ }
+}
+
+if (typeof window !== 'undefined') {
+ // Unscoped drafts from older versions have no verifiable owner.
+ try { localStorage.removeItem(OCR_STORAGE_KEY); } catch { /* storage unavailable */ }
+ window.addEventListener('pagehide', flushPendingOcrSession);
+ window.addEventListener('storage', event => {
+   if (event.key !== 'user' || event.newValue === event.oldValue) return;
+   let nextOwner: string | undefined;
+   try { nextOwner = event.newValue ? JSON.parse(event.newValue).userId : undefined; } catch { /* invalid session */ }
+   const currentOwner = store.getState().ocr.ownerId;
+   if (currentOwner && nextOwner !== currentOwner) {
+     clearTimeout(saveTimer);
+     saveTimer = undefined;
+     try { localStorage.removeItem(ocrStorageKey(currentOwner)); } catch { /* storage unavailable */ }
+     window.location.reload();
+   }
+ });
+}
+
 store.subscribe(() => {
  const current = store.getState().ocr;
  if (current === prevOcrRef) return;
+ if (prevOcrRef.ownerId && current.ownerId !== prevOcrRef.ownerId) {
+   try { localStorage.removeItem(ocrStorageKey(prevOcrRef.ownerId)); } catch { /* unavailable */ }
+ }
  prevOcrRef = current;
  if (saveTimer) clearTimeout(saveTimer);
- saveTimer = setTimeout(() => saveOcrToStorage(current as unknown as TOcrSlice), 300);
+ saveTimer = setTimeout(flushPendingOcrSession, 300);
 });
 
 // Infer the `RootState` and `AppDispatch` types from the store itself

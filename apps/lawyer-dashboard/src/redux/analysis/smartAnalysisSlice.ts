@@ -1,4 +1,4 @@
-import type { PayloadAction } from'@reduxjs/toolkit';
+import type { PayloadAction, UnknownAction } from'@reduxjs/toolkit';
 import { createWorkflowSlice } from'../shared/createWorkflowSlice';
 import { createWorkflowThunks } from'../shared/createWorkflowThunks';
 import { createAsyncThunk } from'@reduxjs/toolkit';
@@ -8,8 +8,11 @@ import type { IWorkflowDto, IWorkflowThunks } from '../shared/createWorkflowThun
 import type { ActiveStageRequest, WorkflowLifecycleSummary } from '../../types/workflowLifecycle';
 import type { AiJob } from '../aiJobs/aiJobsSlice';
 import { isActiveAiJob, workflowMatchesFilter, WORKFLOW_STEP_METADATA } from '../aiJobs/workflowJobMetadata';
+import { clearCurrentMemoExclusions } from './memoExclusionStorage';
 
 export type ParallelDefenseTracking = {
+ caseId: string;
+ runId: string | number | null;
  isRunning: boolean;
  totalDefenses: number;
  completedCount: number;
@@ -117,6 +120,7 @@ const startNewSmartAnalysisRun = createAsyncThunk<WorkflowLifecycleSummary, { ca
  async ({ caseId }, { rejectWithValue }) => {
   try {
    await api.post(`/SmartAnalysis/${caseId}/abandon`);
+   clearCurrentMemoExclusions(caseId);
    return mapSmartAnalysisSummaryToLifecycle(caseId, {}, newRunId());
   } catch (error) {
    return rejectWithValue(axiosErrorHandler(error));
@@ -238,12 +242,67 @@ const removeDefenseFromGroups = (defenses: NonNullable<TDefenses>, defenseId: st
  defenses.defensesEvidentiary = defenses.defensesEvidentiary.filter((d) => d.id !== defenseId);
 };
 
+const analysisText = (value: unknown) => typeof value === 'string' ? value : '';
+const analysisTextList = (value: unknown) =>
+ Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim())) : [];
+const analysisRecordList = (value: unknown) =>
+ Array.isArray(value) ? value.filter((entry): entry is Record<string, unknown> =>
+  entry !== null && typeof entry === 'object' && !Array.isArray(entry)) : [];
+
+function readFactAnalysis(result: unknown): TFactAnalysis {
+ if (!result || typeof result !== 'object') return null;
+ const raw = result as Record<string, unknown>;
+ const characterization = (raw.potentialLegalCharacterization ?? raw.potential_legal_characterization ?? {}) as Record<string, unknown>;
+ const legalFactsSummary = analysisTextList(raw.legalFactsSummary ?? raw.legal_facts_summary);
+ const defendantsPositions = analysisRecordList(raw.defendantsPositions ?? raw.defendants_positions ??
+  raw.opposingPartiesPositions ?? raw.opposing_parties_positions).map(party => ({
+  defendantName: analysisText(party.defendantName ?? party.defendant_name ?? party.partyName ?? party.party_name),
+  relationshipToClient: analysisText(party.relationshipToClient ?? party.relationship_to_client),
+  positionSummary: analysisText(party.positionSummary ?? party.position_summary),
+ })).filter(party => Object.values(party).some(text => text.trim()));
+ const evidenceMap = analysisRecordList(raw.evidenceMap ?? raw.evidence_map).map(evidence => ({
+  source: analysisText(evidence.source),
+  proves: analysisText(evidence.proves),
+  doesNotProve: analysisText(evidence.doesNotProve ?? evidence.does_not_prove),
+  limitations: analysisText(evidence.limitations),
+ })).filter(evidence => Object.values(evidence).some(text => text.trim()));
+ const legalAndTechnicalReviewPoints = analysisTextList(raw.legalAndTechnicalReviewPoints ?? raw.legal_and_technical_review_points);
+ const potentialLegalCharacterization = {
+  chargeDescription: analysisText(characterization.chargeDescription ?? characterization.charge_description),
+  elementsReliedUpon: analysisTextList(characterization.elementsReliedUpon ?? characterization.elements_relied_upon),
+  elementsLackingProof: analysisTextList(characterization.elementsLackingProof ?? characterization.elements_lacking_proof),
+ };
+ if (!legalFactsSummary.length && !defendantsPositions.length && !evidenceMap.length && !legalAndTechnicalReviewPoints.length &&
+     !potentialLegalCharacterization.chargeDescription.trim() && !potentialLegalCharacterization.elementsReliedUpon.length &&
+     !potentialLegalCharacterization.elementsLackingProof.length) return null;
+
+ return {
+  caseType: analysisText(raw.caseType ?? raw.case_type),
+  caseNumber: analysisText(raw.caseNumber ?? raw.case_number),
+  courtName: analysisText(raw.courtName ?? raw.court_name),
+  legalFactsSummary,
+  defendantsPositions,
+  evidenceMap,
+  legalAndTechnicalReviewPoints,
+  potentialLegalCharacterization,
+ };
+}
+
+function readMemoHtml(output: unknown): string {
+ if (typeof output === 'string') return output;
+ if (!output || typeof output !== 'object') return '';
+ const memo = output as { memoHtml?: unknown; MemoHtml?: unknown };
+ const html = memo.memoHtml ?? memo.MemoHtml;
+ return typeof html === 'string' ? html : '';
+}
+
 export const smartAnalysisSlice = createWorkflowSlice<{
  1?: TFactAnalysis;
  2?: TDefenses;
  3?: TAnalysisDefenses; // Depending on how the backend mapped it.
  4?: TFinalRequirementsWrapper;
  5?: string; // Defense Memo Draft
+ approvedAt?: string | null;
 }>({
  name:'smartAnalysis',
  initialOutputs: {
@@ -256,32 +315,7 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  thunks: smartAnalysisThunks,
  stepHydrators: {
  1: (state, result) => {
- if (!result) { state.outputs[1] = null; return; }
- const r = result as Record<string, unknown>;
- const plc = (r.potentialLegalCharacterization ?? r.potential_legal_characterization ?? {}) as Record<string, unknown>;
- state.outputs[1] = {
- caseType: (r.caseType ?? r.case_type ??'') as string,
- caseNumber: (r.caseNumber ?? r.case_number ??'') as string,
- courtName: (r.courtName ?? r.court_name ??'') as string,
- legalFactsSummary: (r.legalFactsSummary ?? r.legal_facts_summary ?? []) as string[],
- defendantsPositions: ((r.defendantsPositions ?? r.defendants_positions ?? r.opposingPartiesPositions ?? r.opposing_parties_positions ?? []) as Record<string, unknown>[]).map((p) => ({
- defendantName: (p.defendantName ?? p.defendant_name ?? p.partyName ?? p.party_name ??'') as string,
- relationshipToClient: (p.relationshipToClient ?? p.relationship_to_client ??'') as string,
- positionSummary: (p.positionSummary ?? p.position_summary ??'') as string,
- })),
- evidenceMap: ((r.evidenceMap ?? r.evidence_map ?? []) as Record<string, unknown>[]).map((e) => ({
- source: (e.source ??'') as string,
- proves: (e.proves ??'') as string,
- doesNotProve: (e.doesNotProve ?? e.does_not_prove ??'') as string,
- limitations: (e.limitations ??'') as string,
- })),
- legalAndTechnicalReviewPoints: (r.legalAndTechnicalReviewPoints ?? r.legal_and_technical_review_points ?? []) as string[],
- potentialLegalCharacterization: {
- chargeDescription: (plc.chargeDescription ?? plc.charge_description ??'') as string,
- elementsReliedUpon: (plc.elementsReliedUpon ?? plc.elements_relied_upon ?? []) as string[],
- elementsLackingProof: (plc.elementsLackingProof ?? plc.elements_lacking_proof ?? []) as string[],
- },
- } as TFactAnalysis;
+ state.outputs[1] = readFactAnalysis(result);
  },
  2: (state, result) => {
  if (!result) { state.outputs[2] = null; return; }
@@ -384,19 +418,25 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  4: (state, result) => {
  if (!result) { state.outputs[4] = null; return; }
  const r = result as Record<string, unknown>;
- state.outputs[4] = {
- finalPrayers: ((r.finalPrayers ?? r.final_prayers ?? []) as Record<string, unknown>[]).map((p) => ({
- id: (p.id ??'') as string,
- requestLevel: (p.requestLevel ?? p.request_level ??'') as string,
- requestText: (p.requestText ?? p.request_text ??'') as string,
- })),
- } as TFinalRequirementsWrapper;
+ const prayers = r.finalPrayers ?? r.final_prayers ?? r.FinalPrayers;
+ if (!Array.isArray(prayers)) { state.outputs[4] = null; return; }
+ const finalPrayers = prayers.flatMap((prayer: Record<string, unknown> | null, index) => {
+   const savedId = prayer?.id ?? prayer?.Id;
+   const requestText = prayer?.requestText ?? prayer?.request_text ?? prayer?.RequestText;
+   const requestLevel = prayer?.requestLevel ?? prayer?.request_level ?? prayer?.RequestLevel;
+   if (typeof requestText !== 'string' || !requestText.trim()) return [];
+   const id = typeof savedId === 'string' && savedId.trim() ? savedId : `legacy-request-${index}`;
+   return [{ id, requestText, requestLevel: typeof requestLevel === 'string' ? requestLevel : '' }];
+ });
+ state.outputs[4] = finalPrayers.length ? { finalPrayers } : null;
  },
  5: (state, result) => {
+ state.outputs.approvedAt = null;
  if (!result) { state.outputs[5] =''; return; }
  if (typeof result ==='string') { state.outputs[5] = result; return; }
  const r = result as Record<string, unknown>;
- state.outputs[5] = (r.memoHtml ?? r.MemoHtml ??'') as string;
+ if (r.isApproved === true) state.outputs.approvedAt = typeof r.approvedAt === 'string' ? r.approvedAt : state.lastSavedAt;
+ state.outputs[5] = readMemoHtml(r);
  },
  },
  reducers: {
@@ -410,9 +450,9 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  state.outputs[4] = null;
  state.outputs[5] = '';
  },
- deleteDefense: (state, action: PayloadAction<{ defenseId: string }>) => {
+ deleteDefense: (state, action: PayloadAction<{ caseId: string; defenseId: string }>) => {
  const defenses = state.outputs[2];
- if (!defenses) return;
+ if (!defenses || (state.caseId && state.caseId !== action.payload.caseId)) return;
  removeDefenseFromGroups(defenses, action.payload.defenseId);
  if (state.outputs[3]) delete state.outputs[3][action.payload.defenseId];
  state.outputs[4] = null;
@@ -439,9 +479,12 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  3?: TAnalysisDefenses;
  4?: TFinalRequirementsWrapper;
  5?: string;
+ approvedAt?: string | null;
  };
  currentStep?: number;
  lastSavedAt?: string | null;
+ snapshotId?: number;
+ snapshotLabel?: string | null;
  readOnly?: boolean;
  }>) => {
  const highestOutputStep = Object.entries(action.payload.outputs as Record<string, unknown>).reduce((highest, [key, value]) => {
@@ -457,26 +500,30 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  state.lastCompletedStep = highestOutputStep;
  state.status = action.payload.readOnly === false ? "InProgress" : "Completed";
  state.lastSavedAt = action.payload.lastSavedAt ?? null;
+ state.snapshotId = action.payload.snapshotId ?? null;
+ state.snapshotLabel = action.payload.snapshotLabel ?? null;
  state.isReadOnly = action.payload.readOnly ?? true;
- state.outputs[1] = action.payload.outputs[1] ?? null;
+ state.outputs[1] = readFactAnalysis(action.payload.outputs[1]);
  state.outputs[2] = action.payload.outputs[2] ?? null;
  state.outputs[3] = action.payload.outputs[3] ?? null;
  state.outputs[4] = action.payload.outputs[4] ?? null;
  state.outputs[5] = action.payload.outputs[5] ??'';
+ state.outputs.approvedAt = action.payload.readOnly === false ? null : action.payload.outputs.approvedAt ?? null;
  },
  clearDefenseAnalysis: (state, action: PayloadAction<{ defenseId: string }>) => {
  if (state.outputs[3]) delete state.outputs[3][action.payload.defenseId];
  state.outputs[4] = null;
  state.outputs[5] = '';
  },
-  startParallelDefenseTracking: (state, action: PayloadAction<{ totalDefenses: number; defenseJobMap: Record<string, string> }>) => {
+  startParallelDefenseTracking: (state, action: PayloadAction<Pick<ParallelDefenseTracking, 'caseId' | 'runId' | 'defenseJobMap'>>) => {
+  if (state.caseId !== action.payload.caseId || state.runId !== action.payload.runId || state.isReadOnly) return;
   const ext = state as unknown as SmartAnalysisExtraState;
   ext.parallelDefenseTracking = {
+  ...action.payload,
   isRunning: true,
-  totalDefenses: action.payload.totalDefenses,
+  totalDefenses: Object.keys(action.payload.defenseJobMap).length,
   completedCount: 0,
   failedCount: 0,
-  defenseJobMap: action.payload.defenseJobMap,
   };
   },
   incrementParallelDefenseCompleted: (state) => {
@@ -529,4 +576,46 @@ export const {
   clearParallelDefenseTracking,
 } = smartAnalysisSlice.actions;
 
-export default smartAnalysisSlice.reducer;
+type SmartAnalysisState = ReturnType<typeof smartAnalysisSlice.reducer> & {
+ memoSaveRequestId?: string;
+ savedMemo?: { id: string; memoHtml: string; createdAt: string };
+};
+
+export default function smartAnalysisReducer(state: SmartAnalysisState | undefined, action: UnknownAction): SmartAnalysisState {
+ const next: SmartAnalysisState = smartAnalysisSlice.reducer(state, action);
+ const { saveDraftStep, getWorkflow, startWorkflow, resumeCurrentRun } = smartAnalysisThunks;
+
+ if (getWorkflow.fulfilled.match(action) || startWorkflow.fulfilled.match(action) || resumeCurrentRun.fulfilled.match(action)) {
+   const memoHtml = next.outputs[5];
+   const createdAt = next.lastSavedAt;
+   return memoHtml && createdAt && !next.isReadOnly
+     ? { ...next, memoSaveRequestId: undefined, savedMemo: { id: action.meta.requestId, memoHtml, createdAt } }
+     : { ...next, memoSaveRequestId: undefined, savedMemo: undefined };
+ }
+
+ if (next.isReadOnly || next.caseId !== state?.caseId || next.runId !== state?.runId) {
+   return next.savedMemo || next.memoSaveRequestId
+     ? { ...next, memoSaveRequestId: undefined, savedMemo: undefined }
+     : next;
+ }
+
+ if (saveDraftStep.pending.match(action)) {
+   const { routeId, stepNumber } = action.meta.arg;
+   if (stepNumber === 5 && (routeId === next.caseId || routeId === next.workflowId)) {
+     return { ...next, memoSaveRequestId: action.meta.requestId };
+   }
+ }
+ if (saveDraftStep.fulfilled.match(action) && next.memoSaveRequestId === action.meta.requestId) {
+   const memoHtml = readMemoHtml(action.meta.arg.payload);
+   const createdAt = action.payload?.lastSavedAt;
+   return {
+     ...next,
+     memoSaveRequestId: undefined,
+     savedMemo: memoHtml && createdAt ? { id: action.meta.requestId, memoHtml, createdAt } : next.savedMemo,
+   };
+ }
+ if (saveDraftStep.rejected.match(action) && next.memoSaveRequestId === action.meta.requestId) {
+   return { ...next, memoSaveRequestId: undefined };
+ }
+ return next;
+}

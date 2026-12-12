@@ -5,7 +5,7 @@ export type TStatsCard = {
  icon: React.ReactNode;
  iconColor: CSSProperties['color'],
  text: string;
- number: number;
+ number: number | '—';
 };
 
 const StatsCard = ({ icon, iconColor, text, number }: TStatsCard) => {

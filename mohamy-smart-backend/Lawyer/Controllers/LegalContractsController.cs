@@ -68,14 +68,38 @@ namespace Lawyer.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetContracts([FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10, CancellationToken cancellationToken = default)
+        public async Task<IActionResult> GetContracts([FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10, CancellationToken cancellationToken = default, [FromQuery] string? searchQuery = null, [FromQuery] Lawyer.Core.Enum.LegalContractStatus? status = null, [FromQuery] bool includeFailedDrafts = false)
         {
             var lawyerId = await GetLawyerIdAsync(cancellationToken);
             if (lawyerId == Guid.Empty)
                 return Unauthorized("Lawyer profile not found");
 
-            var result = await _contractService.GetLegalContractsAsync(lawyerId, pageNumber, pageSize, cancellationToken);
+            var result = await _contractService.GetLegalContractsAsync(lawyerId, pageNumber, pageSize, cancellationToken, searchQuery, status, includeFailedDrafts);
             return CreateResponse(result);
+        }
+
+        [HttpGet("templates")]
+        public async Task<IActionResult> GetTemplates(CancellationToken cancellationToken)
+        {
+            var lawyerId = await GetLawyerIdAsync(cancellationToken);
+            if (lawyerId == Guid.Empty) return Unauthorized();
+            return CreateResponse(await _contractService.GetOfficeTemplatesAsync(lawyerId, cancellationToken));
+        }
+
+        [HttpPost("templates")]
+        public async Task<IActionResult> SaveTemplate(SaveOfficeContractTemplateDto request, CancellationToken cancellationToken)
+        {
+            var lawyerId = await GetLawyerIdAsync(cancellationToken);
+            if (lawyerId == Guid.Empty) return Unauthorized();
+            return CreateResponse(await _contractService.SaveOfficeTemplateAsync(lawyerId, request, cancellationToken));
+        }
+
+        [HttpPut("{id:guid}/content")]
+        public async Task<IActionResult> ReviseContract(Guid id, ReviseLegalContractDto request, CancellationToken cancellationToken)
+        {
+            var lawyerId = await GetLawyerIdAsync(cancellationToken);
+            if (lawyerId == Guid.Empty) return Unauthorized();
+            return CreateResponse(await _contractService.ReviseContractAsync(lawyerId, id, request, cancellationToken));
         }
 
         [HttpGet("{id}")]

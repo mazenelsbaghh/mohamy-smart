@@ -1,0 +1,40 @@
+.office-analysis-loading {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+
+.office-analysis-loading p {
+  margin: 0;
+  color: var(--office-muted);
+}
+
+.office-analysis-loading h2 + p { margin-block-start: 4px; }
+
+.office-analysis-loading-track > span {
+  inline-size: 28%;
+  margin-inline: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .office-analysis-loading-track > span {
+    margin-inline: 0;
+    animation: office-analysis-progress 1.6s linear infinite;
+  }
+}
+
+@keyframes office-analysis-progress {
+  from { transform: translateX(100%); }
+  to { transform: translateX(-360%); }
+}
+
+.office-analysis-loading-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.office-analysis-loading-note svg {
+  flex: none;
+  margin-block-start: 3px;
+}

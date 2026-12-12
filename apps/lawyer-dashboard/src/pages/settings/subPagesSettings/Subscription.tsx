@@ -17,7 +17,7 @@ import { AiPointBalancePill, AiPointHistoryList } from '../../../components/aiPo
 import { format, parseISO } from'date-fns';
 import { ar } from'date-fns/locale/ar';
 import PaymentModal from'../../../components/payment/PaymentModal';
-import { useSearchParams } from'react-router-dom';
+import PaymentReturn from '../../subscription/PaymentReturn';
 import { LuCircleCheck, LuCircleX, LuCircleAlert, LuCheck } from'react-icons/lu';
 
 
@@ -28,38 +28,20 @@ type TSubscription = {
 
 const Subscription = ({ user }: TSubscription) => {
  const dispatch = useAppDispatch();
- const { plans, lawyerPlan, lawyerPlanLoading, plansLoading, paymentLoading, aiPointBalance, aiPointHistory } = useAppSelector((state) => state.subscription);
- const [searchParams, setSearchParams] = useSearchParams();
+ const { plans, lawyerPlan, lawyerPlanLoading, plansLoading, paymentLoading, aiPointBalance, aiPointBalanceLoading, aiPointHistory } = useAppSelector((state) => state.subscription);
+
 
  const [isModalOpen, setIsModalOpen] = useState(false);
  const [selectedPlan, setSelectedPlan] = useState<{ id: number; name: string; price: number } | null>(null);
 
  useEffect(() => {
- // Handle redirect from Paymob
- const pmStatus = searchParams.get('status');
- if (pmStatus) {
- if (pmStatus ==='success') {
- sileo.success({ title:'تم إتمام عملية الدفع بنجاح' });
- } else if (pmStatus ==='failed') {
- sileo.error({ title:'لم تكتمل عملية الدفع. لم يُخصم أي مبلغ.' });
- } else if (pmStatus ==='error') {
- sileo.error({ title:'تعذّر التحقق من الدفع. تواصل مع الدعم إن خُصم منك أي مبلغ.' });
- }
- 
- // Cleanup URL
- const params = new URLSearchParams(searchParams);
- params.delete('status');
- params.delete('transactionId');
- setSearchParams(params, { replace: true });
- }
-
  dispatch(thunkGetSubscriptionPlans());
  dispatch(thunkGetAiPointBalance());
  dispatch(thunkGetAiPointHistory());
  dispatch(thunkGetLawyerPlan({ lawyerId: user.profileId }))
  .unwrap()
  .catch((err: string) => sileo.error({ title: err }));
- }, [dispatch, searchParams, setSearchParams, user.profileId]);
+ }, [dispatch, user.profileId]);
 
  const openPaymentModal = (planId: number, planName: string, planPrice: number) => {
  setSelectedPlan({ id: planId, name: planName, price: planPrice });
@@ -72,9 +54,15 @@ const Subscription = ({ user }: TSubscription) => {
  try {
  const res = await dispatch(thunkAddSubscriptionPlan({ planId: selectedPlan.id, paymentMethod: method })).unwrap();
  if (res.paymentUrl) {
- window.location.href = res.paymentUrl;
+ const gateway = new URL(res.paymentUrl);
+ if (gateway.protocol !== 'https:') throw new Error('رابط الدفع غير صالح');
+ window.location.assign(gateway.href);
  } else {
- sileo.error({ title:'تعذّر إنشاء رابط الدفع. أعد المحاولة أو تواصل مع الدعم.' });
+ const active = await dispatch(thunkGetLawyerPlan({ lawyerId: user.profileId })).unwrap();
+ setIsModalOpen(false);
+ if (res.status === 'Success' && active?.isActive && active.planName === selectedPlan.name) {
+   sileo.success({ title: 'تم تفعيل باقة ' + selectedPlan.name });
+ } else sileo.info({ title: 'الطلب قيد التحقق. راجع حالة الاشتراك.' });
  }
  } catch (err: unknown) {
  sileo.error({ title: (err as string) ||'حدث خطأ. أعد المحاولة أو تواصل مع الدعم.' });
@@ -94,6 +82,7 @@ const Subscription = ({ user }: TSubscription) => {
  return (
  <div className='subscription pt-5 pb-10'>
 
+ <PaymentReturn />
  {/* Current Plan */}
  <SubTitle title='خطتك الحالية' />
 
@@ -119,8 +108,8 @@ const Subscription = ({ user }: TSubscription) => {
       <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--main-color)]/10 text-[var(--main-color)] font-medium">تجريبية</span>
     )}
   </div>
- <AiPointBalancePill balance={aiPointBalance} />
- <span className={`text-sm px-3 py-1 rounded-full font-medium ${lawyerPlan.isActive ?'bg-[var(--success-soft)] text-[var(--success-color)]' :'bg-[var(--danger-soft)] text-[var(--danger-color)]'}`}>
+ <AiPointBalancePill balance={aiPointBalance} status={aiPointBalanceLoading} />
+ <span className={`text-sm px-3 py-1 rounded-full font-medium ${lawyerPlan.isActive ?'bg-[var(--success-soft)] text-[var(--success-text)]' :'bg-[var(--danger-soft)] text-[var(--danger-text)]'}`}>
  <span className="flex items-center gap-1">{lawyerPlan.isActive ? <><LuCircleCheck size={14} />نشطة</> : <><LuCircleX size={14} />غير نشطة</>}</span>
  </span>
  </div>
@@ -140,7 +129,7 @@ const Subscription = ({ user }: TSubscription) => {
  {/* Progress */}
  <div className="mb-5">
  <div className="flex justify-between text-sm mb-2">
- <span className="text-[var(--text-color)]">طلبات الذكاء المتبقية</span>
+ <span className="text-[var(--text-color)]">نقاط الذكاء المتبقية</span>
  <span className="font-semibold text-[var(--title-color)]" dir="ltr">{Math.max(0, lawyerPlan.limit - lawyerPlan.usedAiRequests)} / {lawyerPlan.limit}</span>
  </div>
  <div className="w-full bg-[var(--surface-soft)] rounded-full h-2.5">
@@ -150,7 +139,7 @@ const Subscription = ({ user }: TSubscription) => {
  />
  </div>
  {usagePercentage >= 90 && (
- <p className="flex items-center gap-1 text-xs text-[var(--danger-color)] mt-1"><LuCircleAlert size={13} /> اقتربت من الحد الأقصى</p>
+ <p className="flex items-center gap-1 text-xs text-[var(--danger-text)] mt-1"><LuCircleAlert size={13} /> اقتربت من الحد الأقصى</p>
  )}
  </div>
 
@@ -205,7 +194,7 @@ const Subscription = ({ user }: TSubscription) => {
 
  <div className="space-y-3 mb-4 text-sm">
  <div className="flex items-center justify-between bg-[var(--surface-muted)] rounded-lg px-3 py-2">
- <span className="text-[var(--text-color)]">حد طلبات AI</span>
+ <span className="text-[var(--text-color)]">نقاط الذكاء الاصطناعي</span>
  <span className="font-semibold text-[var(--title-color)]">{plan.aiRequestsLimit}</span>
  </div>
  <div className="flex items-center justify-between bg-[var(--surface-muted)] rounded-lg px-3 py-2">
@@ -242,6 +231,7 @@ const Subscription = ({ user }: TSubscription) => {
  onClose={() => { setIsModalOpen(false); setSelectedPlan(null); }}
  planName={selectedPlan.name}
  planPrice={selectedPlan.price}
+ billingCycle="monthly"
  onConfirm={handleConfirmSubscription}
  loading={paymentLoading ==='pending'}
  />

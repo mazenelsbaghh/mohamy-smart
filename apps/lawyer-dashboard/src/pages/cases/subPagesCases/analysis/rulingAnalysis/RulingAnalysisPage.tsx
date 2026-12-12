@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Container } from '@mohamy/shared-ui';
-import { Tabs, Tab } from '@heroui/react';
+import WorkflowStagePicker from '../../../../../components/analysisWorkflow/WorkflowStagePicker';
+import WorkflowStageTabs from '../../../../../components/analysisWorkflow/WorkflowStageTabs';
 import { sileo } from 'sileo';
 import { useWorkflowOrchestrator } from '../../../../../hooks/useWorkflowOrchestrator';
 import { resetRulingAnalysis, rulingAnalysisThunks, restoreRulingAnalysisSnapshot } from '../../../../../redux/rulingAnalysis/rulingAnalysisWorkflowSlice';
@@ -12,7 +13,7 @@ import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkfl
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
-import SmartAnalysisLoader from '../../../../../components/skeleton/SmartAnalysisLoader';
+import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
 import { RULING_ANALYSIS_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
 import type { RootState } from '../../../../../redux/store';
 
@@ -23,17 +24,18 @@ const RULING_JOB_STEP_MAP = {
   RulingAnalysisFeasibilityReport: 4,
 } as const;
 
-const AUTO_RUN_STEP_MAP: Record<number, string> = {
+const AUTO_RUN_STEP_MAP = {
   1: 'RulingAnalysisOperative',
   2: 'RulingAnalysisReasoning',
   3: 'RulingAnalysisDefectEvaluation',
   4: 'RulingAnalysisFeasibilityReport',
-};
+} as const;
 
 const RulingAnalysisPage = () => {
   const {
     active,
-    setActive,
+    openStageFromContent,
+    stageFocus,
     nextStep,
     handleTabChange,
     caseId,
@@ -46,12 +48,12 @@ const RulingAnalysisPage = () => {
     setSelectedFacts,
     handleManualSave,
     isLoading,
+    openingFailure,
+    retryOpening,
     isSavingStep,
     isAutoSaving,
     autoSaveError,
     lastSavedAt,
-    tabsClassNames,
-    tabProps,
     isClickableTab,
     handleAdvanceStage,
     isAutoRunning,
@@ -107,18 +109,11 @@ const RulingAnalysisPage = () => {
   const maxSteps = 4;
   const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
 
-  if (isLoading) {
+  if (isLoading || openingFailure) {
     return (
       <section dir="rtl" className="py-8 min-h-screen">
         <Container>
-          <div className="w-full min-h-[300px] flex items-center justify-center bg-white dark:bg-[var(--white-color)] border app-border dark:app-border-strong shadow-sm rounded-xl">
-            <SmartAnalysisLoader
-              title="جاري تجهيز مساحة العمل"
-              subtitle="يرجى الانتظار بينما نقوم باسترجاع بيانات القضية..."
-              steps={RULING_ANALYSIS_STEP_DEFS.map(s => s.label)}
-              activeStepIndex={0}
-            />
-          </div>
+          <WorkflowOpeningLoader failure={openingFailure} onRetry={retryOpening} />
         </Container>
       </section>
     );
@@ -131,6 +126,7 @@ const RulingAnalysisPage = () => {
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
+              caseNumber={singleCase.number}
               title={singleCase.title}
               status={singleCase.status}
               facts={singleCase.facts}
@@ -151,7 +147,6 @@ const RulingAnalysisPage = () => {
             currentAccessibleStep={workflowState.currentAccessibleStep}
             lastCompletedStep={workflowState.lastCompletedStep}
             isAutoRunning={isAutoRunning}
-            onStopAutoRun={stopAutoRun}
           />
 
           <div className="w-full">
@@ -159,37 +154,18 @@ const RulingAnalysisPage = () => {
               <AutoRunProgressOverlay
                 steps={RULING_ANALYSIS_STEP_DEFS}
                 activeStep={active}
-                maxSteps={maxSteps}
                 completedSteps={autoRunCompletedSteps}
                 failedStep={autoRunFailedStep}
                 onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
                 isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); setActive(maxSteps); }}
+                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
               />
             )}
-            <div style={{ display: showAutoRunOverlay ? 'none' : undefined }}>
-              <Tabs
-                aria-label="مراحل تحليل الحكم"
-                selectedKey={active.toString()}
-                onSelectionChange={handleTabChange}
-                classNames={tabsClassNames}
-                {...tabProps}
-              >
-                {RULING_ANALYSIS_STEP_DEFS.map((step, index) => (
-                  <Tab
-                    key={index.toString()}
-                    title={
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg">{step.icon}</span>
-                        <span className="hidden md:inline text-nowrap">{step.label}</span>
-                      </div>
-                    }
-                    isDisabled={!isClickableTab(index)}
-                  >
-                    {renderedStep[index]}
-                  </Tab>
-                ))}
-              </Tabs>
+            <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
+              <WorkflowStagePicker steps={RULING_ANALYSIS_STEP_DEFS} active={active}
+                canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs label="مراحل تحليل الحكم" steps={RULING_ANALYSIS_STEP_DEFS} active={active}
+                content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>

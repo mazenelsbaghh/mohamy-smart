@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
 import { Container } from '@mohamy/shared-ui';
-import { Tabs, Tab } from '@heroui/react';
+import WorkflowStagePicker from '../../../../../components/analysisWorkflow/WorkflowStagePicker';
+import WorkflowStageTabs from '../../../../../components/analysisWorkflow/WorkflowStageTabs';
 import { sileo } from 'sileo';
-import { useAppDispatch } from '../../../../../hooks/reduxHooks';
 import { useWorkflowOrchestrator } from '../../../../../hooks/useWorkflowOrchestrator';
 import { abandonStatementOfClaimsWorkflow, resetStatementOfClaims, restoreStatementSnapshot, statementOfClaimsThunks } from '../../../../../redux/analysis/preparingStatementOfClaims/preparingStatementOfClaimsUnifiedSlice';
 import LawsuitCaseType from './steps/LawsuitCaseType';
@@ -14,8 +14,9 @@ import FinalStatementOfClaims from './steps/FinalStatementOfClaims';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
-import SmartAnalysisLoader from '../../../../../components/skeleton/SmartAnalysisLoader';
+import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
 import { STATEMENT_OF_CLAIMS_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
 import type { RootState } from '../../../../../redux/store';
 import type { TCaseDetails, TStatementOfClaimsOutputs } from '../../../../../redux/shared/workflowTypes';
@@ -29,14 +30,14 @@ const STATEMENT_JOB_STEP_MAP = {
   LawsuitRequests: 6,
 } as const;
 
-const AUTO_RUN_STEP_MAP: Record<number, string> = {
+const AUTO_RUN_STEP_MAP = {
   1: 'LawsuitCaseType',
   2: 'LawsuitParties',
   3: 'LawsuitSubjects',
   // Step 4 (LawsuitFacts) is hidden/null — skipped by orchestrator
   5: 'LawsuitLegalBasis',
   6: 'LawsuitRequests',
-};
+} as const;
 
 const STATEMENT_COMPUTE_MAX_STEP = (
   outputs: TStatementOfClaimsOutputs,
@@ -81,10 +82,11 @@ const mapStatementStepToVisibleStep = (step: number) => {
 };
 
 const PreparingStatementOfClaims = () => {
-  const dispatch = useAppDispatch();
   const {
     active,
-    setActive,
+    openStageFromContent,
+    draftExit,
+    stageFocus,
     nextStep,
     handleTabChange,
     caseId,
@@ -97,12 +99,12 @@ const PreparingStatementOfClaims = () => {
     setSelectedFacts,
     handleManualSave,
     isLoading,
+    openingFailure,
+    retryOpening,
     isSavingStep,
     isAutoSaving,
     autoSaveError,
     lastSavedAt,
-    tabsClassNames,
-    tabProps,
     isClickableTab,
     handleAdvanceStage,
     isAutoRunning,
@@ -119,6 +121,7 @@ const PreparingStatementOfClaims = () => {
     resetWorkflow: resetStatementOfClaims,
     workflowPrefix: 'statement',
     maxSteps: 7,
+    editorSavesFinalDraft: true,
     steps: STATEMENT_OF_CLAIMS_STEP_DEFS,
     isCaseIdBased: true,
     abandonThunk: abandonStatementOfClaimsWorkflow,
@@ -138,26 +141,10 @@ const PreparingStatementOfClaims = () => {
     handleAdvanceStage(active, active + 1);
   }, [active, handleAdvanceStage]);
 
-  const advanceToNextVisibleStep = useCallback(async () => {
-    if (active !== 3) {
-      await handleAdvanceStage(active, active + 1);
-      return;
-    }
-
-    const workflowId = workflowState.workflowId;
-    if (!workflowId) {
-      setActive(5);
-      return;
-    }
-
-    try {
-      await dispatch(statementOfClaimsThunks.advanceStage({ workflowId, fromStep: 3, toStep: 4 })).unwrap();
-      await dispatch(statementOfClaimsThunks.advanceStage({ workflowId, fromStep: 4, toStep: 5 })).unwrap();
-      setActive(5);
-    } catch (error) {
-      sileo.error({ title: typeof error === 'string' ? error : 'تعذر الانتقال إلى الأساس القانوني' });
-    }
-  }, [active, dispatch, handleAdvanceStage, setActive, workflowState.workflowId]);
+  const advanceToNextVisibleStep = useCallback(
+    () => handleAdvanceStage(active, active === 3 ? 5 : active + 1),
+    [active, handleAdvanceStage],
+  );
 
   const visibleActive = mapStatementStepToVisibleIndex(active);
   const selectedVisibleStep = mapStatementStepToVisibleStep(active);
@@ -176,52 +163,51 @@ const PreparingStatementOfClaims = () => {
       startLabel="إعداد نوع الدعوى"
       continueLabel={workflowState.outputs[1] ? 'الانتقال إلى نوع الدعوى' : 'إعداد نوع الدعوى'}
       onStart={nextStep}
-      emptyStateText="لا توجد وقائع محفوظة داخل القضية الحالية. أضف البيانات أولاً من تفاصيل القضية."
       onRunAll={() => startAutoRun(0)}
       isAutoRunning={isAutoRunning}
       estimatedSteps={6}
     />,
-      <LawsuitCaseType key="lawsuit-case-type" caseId={safeCaseId} nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
-    <LawsuitParties key="lawsuit-parties" caseId={safeCaseId} nextStep={advanceToNextStep} caseType={caseType} selectedFacts={selectedFacts} />,
-    <LawsuitSubjects key="lawsuit-subjects" caseId={safeCaseId} nextStep={advanceToNextVisibleStep} caseType={caseType} selectedFacts={selectedFacts} />,
+    <LawsuitCaseType key="lawsuit-case-type" caseId={safeCaseId} nextStep={advanceToNextStep}
+      prevStep={() => openStageFromContent(0)} selectedFacts={selectedFacts} />,
+    <LawsuitParties key="lawsuit-parties" caseId={safeCaseId} nextStep={advanceToNextStep}
+      prevStep={() => openStageFromContent(1)} caseType={caseType} selectedFacts={selectedFacts} />,
+    <LawsuitSubjects key="lawsuit-subjects" caseId={safeCaseId} nextStep={advanceToNextVisibleStep}
+      prevStep={() => openStageFromContent(2)} caseType={caseType} selectedFacts={selectedFacts} />,
     null,
-    <LawsuitLegalBasis key="lawsuit-legal-basis" caseId={safeCaseId} nextStep={advanceToNextStep} caseType={caseType} selectedFacts={selectedFacts} />,
-    <LawsuitRequests key="lawsuit-requests" caseId={safeCaseId} nextStep={advanceToNextStep} caseType={caseType} selectedFacts={selectedFacts} />,
-    <FinalStatementOfClaims key="final-statement-of-claims" caseId={safeCaseId} />,
+    <LawsuitLegalBasis key="lawsuit-legal-basis" caseId={safeCaseId} nextStep={advanceToNextStep}
+      prevStep={() => openStageFromContent(3)} caseType={caseType} selectedFacts={selectedFacts} />,
+    <LawsuitRequests key="lawsuit-requests" caseId={safeCaseId} nextStep={advanceToNextStep}
+      prevStep={() => openStageFromContent(5)} caseType={caseType} selectedFacts={selectedFacts} />,
+    <FinalStatementOfClaims key="final-statement-of-claims" caseId={safeCaseId}
+      prevStep={() => openStageFromContent(6)} />,
   ];
 
   const maxSteps = 7;
   const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
 
-  if (isLoading) {
+  if (isLoading || openingFailure) {
     return (
       <section dir="rtl" className="py-8 min-h-screen">
         <Container>
-          <div className="w-full min-h-[300px] flex items-center justify-center bg-white dark:bg-[var(--white-color)] border app-border dark:app-border-strong shadow-sm rounded-xl">
-            <SmartAnalysisLoader
-              title="جاري تجهيز مساحة العمل"
-              subtitle="يرجى الانتظار بينما نقوم باسترجاع بيانات القضية..."
-              steps={STATEMENT_VISIBLE_STEP_DEFS.map(s => s.label)}
-              activeStepIndex={0}
-            />
-          </div>
+          <WorkflowOpeningLoader failure={openingFailure} onRetry={retryOpening} />
         </Container>
       </section>
     );
   }
 
-  return (
+  return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
         <div className="flex flex-col gap-6">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
+              caseNumber={singleCase.number}
               title={singleCase.title}
               status={singleCase.status}
               facts={singleCase.facts}
               hideDocsButton={true}
-              versionLabel={isReadOnly ? (workflowState.snapshotLabel ?? 'نسخة سابقة — صحيفة دعوى') : null}
+              versionLabel={workflowState.snapshotLabel || (isReadOnly ? 'نسخة سابقة — صحيفة دعوى' : null)}
             />
           )}
 
@@ -232,12 +218,11 @@ const PreparingStatementOfClaims = () => {
             isAutoSaving={isAutoSaving}
             autoSaveError={autoSaveError}
             lastSavedAt={lastSavedAt}
-            onManualSave={handleManualSave}
+            onManualSave={active === 7 || isReadOnly ? undefined : handleManualSave}
             isSavingStep={isSavingStep}
             currentAccessibleStep={visibleCurrentAccessibleStep}
             lastCompletedStep={visibleLastCompletedStep}
             isAutoRunning={isAutoRunning}
-            onStopAutoRun={stopAutoRun}
           />
 
           <div className="w-full">
@@ -245,46 +230,24 @@ const PreparingStatementOfClaims = () => {
               <AutoRunProgressOverlay
                 steps={STATEMENT_VISIBLE_STEP_DEFS}
                 activeStep={mapStatementStepToVisibleIndex(active)}
-                maxSteps={maxSteps}
                 completedSteps={autoRunCompletedSteps.map(mapStatementStepToVisibleIndex)}
                 failedStep={autoRunFailedStep != null ? mapStatementStepToVisibleIndex(autoRunFailedStep) : null}
                 onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
                 isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); setActive(maxSteps); }}
+                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
               />
             )}
-            <div style={{ display: showAutoRunOverlay ? 'none' : undefined }}>
-              <Tabs
-                aria-label="مراحل إعداد صحيفة الدعوى"
-                selectedKey={selectedVisibleStep.toString()}
-                onSelectionChange={handleTabChange}
-                classNames={tabsClassNames}
-                {...tabProps}
-              >
-                {STATEMENT_VISIBLE_STEP_INDEXES.map((stepIndex, visibleIndex) => {
-                  const step = STATEMENT_VISIBLE_STEP_DEFS[visibleIndex];
-                  return (
-                  <Tab
-                    key={stepIndex.toString()}
-                    title={
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg">{step.icon}</span>
-                        <span className="hidden md:inline text-nowrap">{step.label}</span>
-                      </div>
-                    }
-                    isDisabled={!isClickableTab(stepIndex)}
-                  >
-                    {renderedSteps[stepIndex]}
-                  </Tab>
-                  );
-                })}
-              </Tabs>
+            <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
+              <WorkflowStagePicker steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
+                canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs label="مراحل إعداد صحيفة الدعوى" steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
+                content={renderedSteps} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>
       </Container>
     </section>
-  );
+  </WorkflowDraftExitContext.Provider>;
 };
 
 export default PreparingStatementOfClaims;

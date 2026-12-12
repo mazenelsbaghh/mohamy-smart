@@ -9,6 +9,7 @@ export type TClient = {
     governorate: string | null;
     lawyerId: string;
     caseId: string | null;
+    linkedCase?: { id: string; number: string; title: string } | null;
     creationDate: string;
 };
 
@@ -29,6 +30,7 @@ export type TDocumentRecord = {
 export type TLegalContract = {
   contractId: string;
   contractType: string;
+  categoryLabel?: string | null;
   clientName: string;
   status: 'Generated' | 'Failed' | 'DraftingRequested';
   createdAt: string;
@@ -56,6 +58,7 @@ export type TLegalContractDetails = {
 export type TContractTypeOption = {
   code: string;
   displayNameAr: string;
+  categoryLabel?: string;
   description: string | null;
   displayOrder: number;
 };

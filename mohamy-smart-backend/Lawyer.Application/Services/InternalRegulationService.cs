@@ -56,13 +56,20 @@ namespace Lawyer.Application.Services
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var normalizedSearch = search.Trim();
+                var term = search.Trim();
+                var digitNormalizedTerm = ClientPhoneSearch.Translate(
+                    term, ClientPhoneSearch.ArabicDigitCharacters, ClientPhoneSearch.AsciiDigitCharacters);
+                var hasDigits = digitNormalizedTerm.Any(char.IsAsciiDigit);
+
                 query = query.Where(x =>
-                    x.Title.Contains(normalizedSearch) ||
-                    (x.RegulationNumber != null && x.RegulationNumber.Contains(normalizedSearch)) ||
-                    (x.IssuingAuthority != null && x.IssuingAuthority.Contains(normalizedSearch)) ||
-                    (x.Summary != null && x.Summary.Contains(normalizedSearch)) ||
-                    x.Content.Contains(normalizedSearch));
+                    x.Title.Contains(term) ||
+                    (x.RegulationNumber != null && (x.RegulationNumber.Contains(term) ||
+                        (hasDigits && ClientPhoneSearch.Translate(x.RegulationNumber,
+                            ClientPhoneSearch.ArabicDigitCharacters, ClientPhoneSearch.AsciiDigitCharacters)
+                            .Contains(digitNormalizedTerm)))) ||
+                    (x.IssuingAuthority != null && x.IssuingAuthority.Contains(term)) ||
+                    (x.Summary != null && x.Summary.Contains(term)) ||
+                    x.Content.Contains(term));
             }
 
             var result = await query

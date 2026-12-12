@@ -11,10 +11,12 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -75,9 +77,21 @@ namespace Lawyer.Application.Services
                 if (!accessResult.Succeeded)
                     return Result<ClarifyFactsResponseDto>.Error(accessResult.StatusCode, accessResult.Message);
 
-                // Build case context for the AI
+                string? selectedFacts = null;
+                if (request.SelectedFacts is { } selection)
+                {
+                    if (selection.Count == 0 || selection.Any(string.IsNullOrWhiteSpace))
+                        return Result<ClarifyFactsResponseDto>.Error(HttpStatusCode.BadRequest, "اختَر واقعة واحدة على الأقل قبل المراجعة.");
+
+                    var currentFacts = NormalizeWhitespace(caseEntity.Facts);
+                    if (selection.Any(fact => !currentFacts.Contains(NormalizeWhitespace(fact), StringComparison.Ordinal)))
+                        return Result<ClarifyFactsResponseDto>.Error(HttpStatusCode.Conflict, "الوقائع اتحدّثت. حدّث الصفحة وراجع الوقائع من جديد.");
+
+                    selectedFacts = string.Join("\n\n", selection.Select(fact => fact.Trim()));
+                }
+
                 var caseTypeName = caseEntity.CaseType?.Title ?? string.Empty;
-                var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
+                var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName, selectedFacts);
 
                 // Load the clarify-facts prompt template
                 var promptPath = Path.Combine(_contentRootPath, "wwwroot", "prompts", "Global", "clarify-facts.txt");
@@ -158,20 +172,22 @@ namespace Lawyer.Application.Services
             }
         }
 
+        private static string NormalizeWhitespace(string? text) => Regex.Replace(text ?? string.Empty, @"\s+", " ").Trim();
+
         private ClarifyFactsResponseDto? ParseClarifyResponse(string jsonText)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(jsonText))
-                    return new ClarifyFactsResponseDto();
+                    return null;
 
                 using var doc = JsonDocument.Parse(jsonText);
                 var root = doc.RootElement;
 
                 var response = new ClarifyFactsResponseDto();
 
-                if (!root.TryGetProperty("questions", out var questionsElement))
-                    return response;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("questions", out var questionsElement) || questionsElement.ValueKind != JsonValueKind.Array)
+                    return null;
 
                 foreach (var q in questionsElement.EnumerateArray())
                 {
@@ -214,7 +230,7 @@ namespace Lawyer.Application.Services
                     }
                 }
 
-                return response;
+                return response.Questions.Count == questionsElement.GetArrayLength() ? response : null;
             }
             catch (Exception ex)
             {

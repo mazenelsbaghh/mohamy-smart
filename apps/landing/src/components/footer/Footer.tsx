@@ -26,9 +26,7 @@ const Footer = () => {
                         <li>
                             <a href="#features-section">المميزات</a>
                         </li>
-                        <li>
-                            <a href="#who-we-are-section">من نحن</a>
-                        </li>
+
                         <li>
                             <a href="#how-to-use-section">طريقة الاستخدام</a>
                         </li>

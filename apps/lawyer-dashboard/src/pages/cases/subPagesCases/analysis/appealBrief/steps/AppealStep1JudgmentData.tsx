@@ -5,6 +5,7 @@ import { IoArrowBackOutline } from'react-icons/io5';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
 import { hydrateStep } from'../../../../../../redux/appealBrief/appealBriefSlice';
 import { useAnalysisStep } from'../../../../../../hooks/useAnalysisStep';
+import { readAppealJudgment } from '../appealResults';
 import {
  UnifiedStepShell,
  AnalysisStageActionButton,
@@ -33,6 +34,8 @@ const AppealStep1JudgmentData = ({ nextStep, selectedFacts }: TAppealStep1Props)
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 1, result: parsed })),
  });
 
+ const { courtInformation, parties, verdict } = readAppealJudgment(judgmentData ?? null);
+
  return (
  <UnifiedStepShell
  isLoading={isLoading && !judgmentData}
@@ -45,9 +48,9 @@ const AppealStep1JudgmentData = ({ nextStep, selectedFacts }: TAppealStep1Props)
  <>
  <AnalysisStageSidebarCard
  label="منطوق الحكم"
- value={judgmentData?.judgmentData?.pronouncementExact || judgmentData?.verdict || (judgmentData?.Verdict as string | undefined) ||"غير متوفر"}
+ value={verdict ?? 'لم يرد في النتيجة'}
  valueClassName="text-xl"
- description="تم استخراج بيانات الحكم الأساسية بنجاح. أصبحت معطيات الحكم جاهزة للتحليل والمراجعة."
+ description={verdict ? 'راجع منطوق الحكم قبل تحليل أسبابه.' : 'راجع صورة الحكم للتأكد من منطوقه.'}
  />
  <AnalysisStageActionButton
  label="تحليل الأسباب"
@@ -61,13 +64,13 @@ const AppealStep1JudgmentData = ({ nextStep, selectedFacts }: TAppealStep1Props)
  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
  <AnalysisStageSectionCard label="معلومات المحكمة">
  <p className="text-sm leading-relaxed app-text-muted">
- {judgmentData?.judgmentData?.courtName ? `${judgmentData.judgmentData.courtName} - قضية رقم ${judgmentData.judgmentData.caseNumber ||''}` : (judgmentData.courtInformation || (judgmentData.CourtInformation as string | undefined) ||'جاري المعالجة...')}
+ {courtInformation ?? 'لم ترد بيانات المحكمة في نتيجة التحليل.'}
  </p>
  </AnalysisStageSectionCard>
 
  <AnalysisStageSectionCard label="أطراف الخصومة">
  <p className="text-sm leading-relaxed app-text-muted">
- {judgmentData?.judgmentData?.parties || judgmentData.parties || (judgmentData.Parties as string | undefined) ||'جاري المعالجة...'}
+ {parties ?? 'لم ترد أسماء الأطراف في نتيجة التحليل.'}
  </p>
  </AnalysisStageSectionCard>
  </div>

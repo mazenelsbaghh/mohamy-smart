@@ -7,6 +7,37 @@ type SnapshotPayload = {
   currentStep: number;
 };
 
+export type WorkflowSnapshotRecord = SnapshotPayload & {
+  id: number;
+  label: string | null;
+  createdAt: string;
+};
+
+export const snapshotDateFormat = new Intl.DateTimeFormat('ar-EG', {
+  day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+
+export function parseWorkflowSnapshotId(value: string): number | null {
+  const id = Number(value);
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(id) ? id : null;
+}
+
+export function isWorkflowSnapshotFor(
+  record: WorkflowSnapshotRecord | null | undefined,
+  { id, caseId, workflowType }: Pick<WorkflowSnapshotRecord, 'id' | 'caseId' | 'workflowType'>,
+): record is WorkflowSnapshotRecord {
+  return record?.id === id && typeof record.caseId === 'string' &&
+    record.caseId.toLowerCase() === caseId.toLowerCase() && record.workflowType === workflowType;
+}
+
+export function parseWorkflowSnapshotOutputs(outputsJson: string): Record<string, unknown> {
+  const outputs: unknown = JSON.parse(outputsJson);
+  if (outputs === null || typeof outputs !== 'object' || Array.isArray(outputs)) {
+    throw new Error('Invalid snapshot contents');
+  }
+  return outputs as Record<string, unknown>;
+}
+
 const hasSnapshotValue = (value: unknown): boolean => {
   if (value == null || value === '') return false;
   if (Array.isArray(value)) return value.some(hasSnapshotValue);

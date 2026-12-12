@@ -28,7 +28,7 @@ const columns = [
 
 const Home = () => {
   const dispatch = useAppDispatch();
-  const { lawyersReport, revenueReport, isLoadingLawyersReport, isLoadingRevenueReport } = useAppSelector(
+  const { lawyersReport, revenueReport, revenueUpdatedAt, revenuePeriod, errorLawyers, errorRevenue, isLoadingLawyersReport, isLoadingRevenueReport } = useAppSelector(
   (state) => state.reports
   );
   const { list: lawyers, isLoading: lawyersLoading } = useAppSelector(
@@ -43,7 +43,7 @@ const Home = () => {
   if (hasFetchedRef.current) return;
   hasFetchedRef.current = true;
   if (!lawyersReport) dispatch(fetchLawyersReport());
-  if (!revenueReport) dispatch(fetchRevenueReport("Weekly"));
+  dispatch(fetchRevenueReport("Weekly"));
   if (lawyersListLengthRef.current === 0) dispatch(fetchLawyers({ pageNumber: 1, pageSize: 5 }));
   }, [dispatch, lawyersReport, revenueReport]);
 
@@ -80,23 +80,26 @@ const Home = () => {
  icon: <FaUsers />,
  iconColor:"var(--main-color)",
  text:"إجمالي المحامين",
- number: lawyersReport?.totalLawyers ?? 0,
+ number: errorLawyers ? "—" : lawyersReport?.totalLawyers ?? "—",
  }}
  card2={{
  icon: <FaUserCheck />,
  iconColor:"#34BF49",
  text:"المحامين النشطين",
- number: lawyersReport?.totalActive ?? 0,
+ number: errorLawyers ? "—" : lawyersReport?.totalActive ?? "—",
  }}
  card3={{
  icon: <RiExchangeDollarLine />,
  iconColor:"#06B6D4",
- text:"إجمالي الإيرادات",
- number: revenueReport?.totalRevenue != null ? revenueReport.totalRevenue.toFixed(2) :"0.00",
+ text:"إيرادات هذا الأسبوع",
+ number: !errorRevenue && revenuePeriod === "Weekly" && revenueReport?.totalRevenue != null ? revenueReport.totalRevenue.toFixed(2) :"—",
  }}
  />
 
  <div className="w-full mt-5">
+ {revenueUpdatedAt && !errorRevenue && revenuePeriod === "Weekly" && <p>آخر تحديث للإيرادات · {new Date(revenueUpdatedAt).toLocaleString('ar-EG')}</p>}
+ {errorRevenue && <button onClick={() => dispatch(fetchRevenueReport("Weekly"))}>تعذّر تحميل الإيرادات · إعادة المحاولة</button>}
+ {errorLawyers && <button onClick={() => dispatch(fetchLawyersReport())}>تعذّر تحميل إحصاءات المحامين · إعادة المحاولة</button>}
  <SubTitle
  title="إدارة المحامين :"
  components={

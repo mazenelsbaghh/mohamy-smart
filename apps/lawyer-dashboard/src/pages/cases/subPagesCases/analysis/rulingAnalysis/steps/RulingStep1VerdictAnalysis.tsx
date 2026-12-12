@@ -13,6 +13,7 @@ import {
  AnalysisStageSidebarCard,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
 import { buildAnalysisInput } from'../../../../../../components/analysisWorkflow/analysisFacts';
+import { rulingResultLines, rulingResultText } from '../rulingResults';
 
 type TRulingStep1Props = {
  nextStep: () => void;
@@ -35,6 +36,10 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 1, result: parsed })),
  });
 
+ const charges = rulingResultLines(verdictAnalysis?.charges);
+ const points = rulingResultLines(verdictAnalysis?.verdictPoints);
+ const summary = rulingResultText(verdictAnalysis?.verdictSummary);
+
  return (
  <UnifiedStepShell
  isLoading={isLoading && !verdictAnalysis}
@@ -46,10 +51,9 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
  sidebar={verdictAnalysis ? (
  <>
  <AnalysisStageSidebarCard
- label="التهم المستخرجة"
- value={verdictAnalysis.charges?.length || 0}
+ label="التهم المذكورة في النتيجة"
+ value={charges.length.toLocaleString('ar-EG')}
  valueClassName="text-5xl"
- description="تم تحليل منطوق الحكم بنجاح واستخراج بيانات التهم الأساسية، جاهزين للانتقال إلى تحليل الأسباب."
  />
  <AnalysisStageActionButton
  label="تحليل الأسباب"
@@ -63,15 +67,15 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
   <>
   <AnalysisStageSectionCard label="ملخص المنطوق">
   <p className="text-sm leading-relaxed app-text-muted">
-  {verdictAnalysis.verdictSummary}
+  {summary || 'لم يرد ملخص لمنطوق الحكم في نتيجة التحليل.'}
   </p>
   </AnalysisStageSectionCard>
 
-  {verdictAnalysis.charges?.length > 0 && (
+  {charges.length > 0 && (
   <AnalysisStageSectionCard label="التهم الموجهة">
   <div className="flex flex-wrap gap-2">
-  {verdictAnalysis.charges.map((charge, idx) => (
-  <span key={idx} className="inline-block rounded-full px-4 py-1.5 text-sm font-bold app-surface-soft dark:app-surface-soft app-text-muted border app-border-strong dark:app-border-strong">
+  {charges.map((charge, idx) => (
+  <span key={idx} className="office-analysis-result-tag">
   {charge}
   </span>
   ))}
@@ -79,9 +83,9 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
   </AnalysisStageSectionCard>
   )}
 
-  {verdictAnalysis.verdictPoints?.length > 0 && (
+  {points.length > 0 && (
   <AnalysisStageSectionCard label="نقاط الحكم الأساسية">
-  <AnalysisStageNumberedList items={verdictAnalysis.verdictPoints} />
+  <AnalysisStageNumberedList items={points} />
   </AnalysisStageSectionCard>
   )}
   </>

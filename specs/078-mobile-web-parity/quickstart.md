@@ -20,7 +20,7 @@ http://localhost:8976
 From repository root:
 
 ```sh
-cd "/Users/mazenelsbagh/mazen mac/apps/mohamy smart/apps/mohamy_smart_mobile"
+cd apps/mohamy_smart_mobile
 flutter pub get
 flutter analyze
 flutter test

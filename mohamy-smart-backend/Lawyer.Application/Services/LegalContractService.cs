@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Lawyer.Application.Common;
 using Lawyer.Application.Dtos.Contracts;
 using Lawyer.Application.IServices;
@@ -354,32 +355,46 @@ namespace Lawyer.Application.Services
             Guid lawyerId,
             int pageNumber,
             int pageSize,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, string? searchQuery = null, Lawyer.Core.Enum.LegalContractStatus? status = null, bool includeFailedDrafts = false)
         {
-            var query = _unitOfWork.Repository<LegalContract>()
-                .AsQueryable()
-                .Where(c => c.LawyerId == lawyerId)
-                .OrderByDescending(c => c.CreatedAtUtc);
-
-            var totalCount = query.Count();
-
-            var contracts = query
-                .Skip((pageNumber - 1) * pageSize)
-                .Take(pageSize)
-                .Join(_unitOfWork.Repository<Client>().AsQueryable(),
-                    c => c.ClientId,
-                    cl => cl.Id,
-                    (c, cl) => new LegalContractDto
-                    {
-                        ContractId = c.Id,
-                        ContractType = c.ContractTypeName,
-                        ClientName = cl.ClientName,
-                        Status = c.Status.ToString(),
-                        CreatedAt = c.CreatedAtUtc,
-                        LastUpdatedAt = null,
-                        DetailAvailable = c.Status == LegalContractStatus.Generated,
-                    })
-                .ToList();
+            var query = from c in _unitOfWork.Repository<LegalContract>().AsQueryable()
+                        join cl in _unitOfWork.Repository<Client>().AsQueryable() on c.ClientId equals cl.Id
+                        where c.LawyerId == lawyerId
+                        select new { Contract = c, cl.ClientName };
+            if (status.HasValue)
+            {
+                query = includeFailedDrafts && status == LegalContractStatus.DraftingRequested
+                    ? query.Where(x => x.Contract.Status == LegalContractStatus.DraftingRequested || x.Contract.Status == LegalContractStatus.Failed)
+                    : query.Where(x => x.Contract.Status == status.Value);
+            }
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                var term = searchQuery.Trim();
+                query = query.Where(x => x.Contract.ContractTypeName.Contains(term) || x.ClientName.Contains(term));
+            }
+            var totalCount = await query.CountAsync(cancellationToken);
+            var rows = await query.OrderByDescending(x => x.Contract.CreatedAtUtc).ThenBy(x => x.Contract.Id)
+                .Skip((pageNumber - 1) * pageSize).Take(pageSize)
+                .Select(x => new
+                {
+                    x.Contract.Id,
+                    x.Contract.ContractTypeName,
+                    x.Contract.ContractTypeCode,
+                    x.ClientName,
+                    x.Contract.Status,
+                    x.Contract.CreatedAtUtc,
+                })
+                .ToListAsync(cancellationToken);
+            var contracts = rows.Select(row => new LegalContractDto
+            {
+                ContractId = row.Id,
+                ContractType = row.ContractTypeName,
+                CategoryLabel = ContractTypes.FirstOrDefault(type => type.Code == row.ContractTypeCode)?.CategoryLabel,
+                ClientName = row.ClientName,
+                Status = row.Status.ToString(),
+                CreatedAt = row.CreatedAtUtc,
+                DetailAvailable = row.Status == LegalContractStatus.Generated,
+            }).ToList();
 
             var paged = new PagedResponse<LegalContractDto>(contracts, pageNumber, pageSize, totalCount);
             return Result<PagedResponse<LegalContractDto>>.Success(paged);
@@ -407,6 +422,82 @@ namespace Lawyer.Application.Services
 
             return Result<LegalContractDetailsDto>.Success(
                 MapToDetailsDto(contract, client?.ClientName ?? "غير محدد"));
+        }
+
+        public async Task<Result<IReadOnlyList<OfficeContractTemplateDto>>> GetOfficeTemplatesAsync(
+            Guid lawyerId, CancellationToken cancellationToken)
+        {
+            var templates = await _unitOfWork.Repository<OfficeContractTemplate>().AsQueryable()
+                .Where(template => template.LawyerId == lawyerId)
+                .OrderBy(template => template.Title).ThenBy(template => template.Id)
+                .Select(template => new OfficeContractTemplateDto(template.Id, template.Title, template.ContractTypeCode, template.Clauses))
+                .ToListAsync(cancellationToken);
+
+            if (!templates.Any(template => template.ContractTypeCode == "lease"))
+            {
+                templates.Insert(0, new OfficeContractTemplateDto(Guid.Empty, "صيغة إيجار محل", "lease",
+                    "الأطراف\nوصف العين\nالقيمة الإيجارية\nالمدة"));
+            }
+            return Result<IReadOnlyList<OfficeContractTemplateDto>>.Success(templates);
+        }
+
+        public async Task<Result<OfficeContractTemplateDto>> SaveOfficeTemplateAsync(
+            Guid lawyerId, SaveOfficeContractTemplateDto request, CancellationToken cancellationToken)
+        {
+            if (!ContractTypes.Any(type => type.Code == request.ContractTypeCode) ||
+                string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Clauses))
+            {
+                return Result<OfficeContractTemplateDto>.Error(HttpStatusCode.BadRequest, "أدخل اسم الصيغة ونوع العقد والبنود.");
+            }
+
+            var title = request.Title.Trim();
+            var clauses = request.Clauses.Trim();
+            var repo = _unitOfWork.Repository<OfficeContractTemplate>();
+            var existing = await repo.FirstOrDefaultAsync(template => template.LawyerId == lawyerId &&
+                template.Title == title && template.ContractTypeCode == request.ContractTypeCode &&
+                template.Clauses == clauses, cancellationToken);
+            if (existing != null)
+                return Result<OfficeContractTemplateDto>.Success(new OfficeContractTemplateDto(existing.Id, existing.Title, existing.ContractTypeCode, existing.Clauses));
+
+            var template = new OfficeContractTemplate
+            {
+                Id = Guid.NewGuid(),
+                LawyerId = lawyerId,
+                Title = title,
+                ContractTypeCode = request.ContractTypeCode,
+                Clauses = clauses,
+            };
+            await repo.AddAsync(template);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return Result<OfficeContractTemplateDto>.Created(new(template.Id, template.Title, template.ContractTypeCode, template.Clauses));
+        }
+
+        public async Task<Result<LegalContractDetailsDto>> ReviseContractAsync(
+            Guid lawyerId, Guid contractId, ReviseLegalContractDto request, CancellationToken cancellationToken)
+        {
+            var contract = await _unitOfWork.Repository<LegalContract>().FirstOrDefaultTrackedAsync(
+                item => item.Id == contractId && item.LawyerId == lawyerId, cancellationToken);
+            if (contract == null)
+                return Result<LegalContractDetailsDto>.Error(HttpStatusCode.NotFound, "العقد غير موجود.");
+            if (contract.Status != LegalContractStatus.Generated || string.IsNullOrWhiteSpace(request.Content))
+                return Result<LegalContractDetailsDto>.Error(HttpStatusCode.BadRequest, "يمكن تعديل نص عقد اكتملت صياغته فقط.");
+
+            const string conflict = "تغيّر نص العقد منذ فتحه. حمّل أحدث نسخة قبل إعادة الحفظ.";
+            if (!string.Equals(contract.GeneratedContent, request.Content, StringComparison.Ordinal))
+            {
+                if (!string.Equals(contract.GeneratedContent, request.ExpectedContent, StringComparison.Ordinal))
+                    return Result<LegalContractDetailsDto>.Error(HttpStatusCode.Conflict, conflict);
+
+                contract.GeneratedContent = request.Content;
+                try { await _unitOfWork.SaveChangesAsync(cancellationToken); }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return Result<LegalContractDetailsDto>.Error(HttpStatusCode.Conflict, conflict);
+                }
+            }
+
+            var client = await _unitOfWork.Repository<Client>().FirstOrDefaultAsync(x => x.Id == contract.ClientId, cancellationToken);
+            return Result<LegalContractDetailsDto>.Success(MapToDetailsDto(contract, client?.ClientName ?? "غير محدد"));
         }
 
         // ─── Helpers ─────────────────────────────────────────────────────────────

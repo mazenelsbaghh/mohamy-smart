@@ -1,6 +1,6 @@
 /* ==========================================================================
    Auth Pages — Mohamy Smart Lawyer Dashboard
-   Editorial Split-Screen Layout  |  RTL-Native  |  Tajawal Typography
+   Centered Account Forms  |  RTL-Native  |  Tajawal Typography
    ========================================================================== */
 
 /* ── Auth-scoped Design Tokens ──────────────────────────────────────────────
@@ -16,7 +16,7 @@
     flex-direction: row;
     overflow: hidden;
     background-color: #0F0D08;
-    background-image: url("/images/auth-robot-bg.png");
+    background-image: none;
     background-size: cover;
     background-position: left center;
     background-repeat: no-repeat;
@@ -1042,91 +1042,10 @@
    RESPONSIVE
 ══════════════════════════════════════════════════════ */
 
-/* ── Desktop (≥1024px): split screen visible ─────────────────────────────── */
-@media (min-width: 1024px) {
-    .auth-form-panel-container {
-        width: 48%;
-        min-width: 440px;
-        display: flex;
-        position: relative;
-        filter: drop-shadow(-2px 0px 0px #EF950A) drop-shadow(-8px 0px 15px rgba(239, 149, 10, 0.3));
-        z-index: 10;
-    }
-
-    .auth-form-panel {
-        width: 100%;
-        padding: 1.5rem clamp(1.75rem, 3.5vw, 3.5rem) 1.25rem;
-        align-items: center;
-        background-color: #FAF7F0;
-        clip-path: ellipse(95% 130% at 100% 50%);
-    }
-
-    .dark .auth-form-panel {
-        background-color: #12110E;
-    }
-
-    .auth-visual-panel {
-        display: block;
-        background: transparent !important;
-    }
-
-    .auth-brand {
-        display: none !important;
-    }
-
-    .auth-form-wrapper {
-        margin-inline: auto;
-        padding: 0;
-    }
-
-    .auth-header {
-        margin-bottom: 1.25rem;
-    }
-}
-
-@media (min-width: 1400px) {
-    .auth-form-panel-container {
-        width: 44%;
-    }
-    .auth-form-panel {
-        padding-inline: clamp(2.5rem, 3.2vw, 4.5rem);
-    }
-}
-
-/* ── Tablet (680px – 1023px): centered form card ─────────────────────────────
-   Without this rule the 26rem form floats in a full-width cream void.
-   Elevate it into a framed card so the negative space feels editorial,
-   not forgotten. Dark mode: --white-color resolves to #1D1D1D — the card
-   sits slightly above the #0A0A0A background, no extra work needed.
-   ────────────────────────────────────────────────────────────────────────── */
-@media (min-width: 680px) and (max-width: 1023px) {
-    .auth-form-panel {
-        align-items: center;
-    }
-
-    .auth-form-wrapper {
-        max-width: 34rem;
-        width: 100%;
-        flex: none;
-        margin: 0;
-        padding: 2.5rem 2.75rem 2.75rem;
-        background-color: var(--white-color);
-        border-radius: var(--lg-radius);
-        border: 1px solid var(--auth-badge-border);
-        box-shadow:
-            0 4px 32px oklch(0.6 0.05 55 / 0.10),
-            0 1px 4px oklch(0.6 0.05 55 / 0.06);
-    }
-
-    /* Footer loses its margin-top: auto push in the centered layout —
-       anchor it to the panel bottom instead */
-    .auth-page-footer {
-        position: absolute;
-        bottom: 1rem;
-        left: 50%;
-        transform: translateX(-50%);
-        white-space: nowrap;
-    }
+@media (min-width: 680px) {
+    .auth-form-wrapper { padding: 0; }
+    .auth-brand-logo { width: 2rem; height: 2rem; }
+    .auth-brand-text { font-size: 1.125rem; }
 }
 
 /* ── Mobile (≤679px): inline-brand + top-anchored form + sticky CTA feel ─────
@@ -1469,14 +1388,14 @@
 /* Style the primary button inside auth forms to use gold theme */
 .auth-form-panel button[type="submit"],
 .auth-form-panel .custom-btn-primary {
-    background: var(--main-gradient) !important;
-    color: #ffffff !important;
+    background: var(--main-color) !important;
+    color: #211809 !important;
     font-weight: 700;
 }
 
 .auth-form-panel button[type="submit"]:hover,
 .auth-form-panel .custom-btn-primary:hover {
-    background: var(--main-gradient-hover) !important;
+    background: #e59d32 !important;
 }
 
 /* Style bottom footer columns */
@@ -1563,4 +1482,39 @@
     .auth-footer-feature-icon-box {
         flex-shrink: 0;
     }
+}
+
+.auth-layout {
+    display: grid;
+    place-items: center;
+    min-height: 100svh;
+    background: var(--bg-color);
+    padding: clamp(12px, 3vw, 36px);
+    --auth-cta-text: #211809;
+}
+
+.auth-layout .auth-form-panel-container {
+    width: min(100%, 30rem);
+    min-width: 0;
+    margin: auto;
+}
+
+.auth-layout .auth-form-panel {
+    width: 100%;
+    min-height: auto;
+    margin: 0;
+    border: 1px solid var(--auth-badge-border);
+    border-radius: 18px;
+    padding: clamp(18px, 4vw, 32px);
+    background: var(--white-color);
+    box-shadow: 0 8px 32px rgb(30 28 24 / 6%);
+}
+
+.auth-layout .auth-brand,
+.auth-layout .auth-header {
+    margin-block: 0 1rem;
+}
+
+@media (max-width: 679px) {
+    .auth-layout { align-content: start; }
 }

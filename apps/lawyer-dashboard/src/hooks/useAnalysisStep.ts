@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from'react';
 import { useAppDispatch, useAppSelector } from'./reduxHooks';
-import type { AiStepType } from'../redux/aiJobs/aiJobsSlice';
+import { readAiJobSubmission, type AiStepType } from'../redux/aiJobs/aiJobsSlice';
 import type { AiChargeMetadata } from'../redux/aiJobs/aiPointTypes';
 import thunkSubmitAiJob from'../redux/aiJobs/thunk/thunkSubmitAiJob';
 import {  parseWorkflowJobResult  } from"@mohamy/shared-utils";
@@ -37,7 +37,6 @@ export function useAnalysisStep<T = unknown>({
  const dispatch = useAppDispatch();
 
  const [isSubmitting, setIsSubmitting] = useState(false);
- const [localError, setLocalError] = useState<string | null>(null);
  const retryInFlightRef = useRef(false);
 
  // Track if hydration has occurred to prevent infinite loops (only hydrate once per job success)
@@ -45,12 +44,13 @@ export function useAnalysisStep<T = unknown>({
 
  // 2. Select the specific job from Redux
  const job = useAppSelector((state) => state.aiJobs.jobs[stepType]);
+ const submission = useAppSelector((state) => readAiJobSubmission(state.aiJobs, caseId, stepType));
 
  // Derived statuses
  const isJobActive = job?.status ==='Queued' || job?.status ==='Processing';
- const hasJobFailed = !isJobActive && (job?.status ==='Failed' || localError !== null);
- const isLoading = isSubmitting || isJobActive;
- const errorMessage = localError || job?.errorMessage ||'حدث خطأ غير متوقع';
+ const hasJobFailed = !isJobActive && (job?.status ==='Failed' || Boolean(submission?.errorMessage));
+ const isLoading = isSubmitting || isJobActive || Boolean(submission && !submission.errorMessage);
+ const errorMessage = submission?.errorMessage || job?.errorMessage ||'حدث خطأ غير متوقع';
 
  // 3. Optional result parsing
  const parsedResult: T | null = job?.status ==='Completed' && job.resultJson 
@@ -72,33 +72,32 @@ export function useAnalysisStep<T = unknown>({
  if (!caseId) return;
 
  setIsSubmitting(true);
- setLocalError(null);
 
  try {
  await dispatch(thunkSubmitAiJob({
  caseId,
  stepType,
  inputJson: inputJson ||"{}"
- })).unwrap();
- } catch (error: unknown) {
- setLocalError(typeof error ==='string' ? error :'فشل إرسال الطلب');
+ }));
  } finally {
  setIsSubmitting(false);
  }
  }, [caseId, stepType, inputJson, dispatch]);
 
  const retry = useCallback(async () => {
- if (isJobActive || isSubmitting || retryInFlightRef.current) return;
+ if (!caseId || isLoading || retryInFlightRef.current) return;
+ if (!job && submission?.errorMessage) {
+   await submit();
+   return;
+ }
 
  const confirmed = window.confirm(
  'إعادة المحاولة ستنشئ طلب ذكاء اصطناعي جديد.\nسيتم خصم نقطة واحدة من رصيدك إذا اكتملت النتيجة بنجاح.\nلن يتم خصم أي نقاط إذا فشلت المحاولة.'
  );
  if (!confirmed) return;
 
- if (!caseId) return;
  retryInFlightRef.current = true;
  setIsSubmitting(true);
- setLocalError(null);
 
  try {
  await dispatch(thunkSubmitAiJob({
@@ -107,24 +106,22 @@ export function useAnalysisStep<T = unknown>({
  inputJson: inputJson ||"{}",
  repeatIntent:'RetryAfterFailure',
  confirmationAcceptedAt: new Date().toISOString(),
- })).unwrap();
- } catch (error: unknown) {
- setLocalError(typeof error ==='string' ? error :'فشل إرسال الطلب');
+ }));
  } finally {
  retryInFlightRef.current = false;
  setIsSubmitting(false);
  }
- }, [caseId, stepType, inputJson, dispatch, isJobActive, isSubmitting]);
+ }, [caseId, stepType, inputJson, dispatch, isLoading, job, submission, submit]);
 
  // 6. Auto-submit logic
  const hasAttemptedAutoSubmit = useRef(false);
 
  useEffect(() => {
- if (autoSubmit && caseId && !job && !hasAttemptedAutoSubmit.current && !isSubmitting) {
+ if (autoSubmit && caseId && !job && !submission && !hasAttemptedAutoSubmit.current && !isSubmitting) {
  hasAttemptedAutoSubmit.current = true;
  submit();
  }
- }, [autoSubmit, caseId, job, submit, isSubmitting]);
+ }, [autoSubmit, caseId, job, submission, submit, isSubmitting]);
 
  return {
  isLoading,

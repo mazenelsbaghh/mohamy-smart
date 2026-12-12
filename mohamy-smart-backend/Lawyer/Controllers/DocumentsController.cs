@@ -1,47 +1,63 @@
+using Lawyer.Application.Common;
 using Lawyer.Application.IServices;
+using Lawyer.Application.Services;
 using Lawyer.Controllers.Base;
-using Lawyer.Core.Exceptions;
-using Lawyer.Core.IRepositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
+using System.Text;
 
-namespace Lawyer.Controllers
+namespace Lawyer.Controllers;
+
+[Route("api/v1/[controller]")]
+[ApiController]
+[Authorize(Roles = "Lawyer")]
+public class DocumentsController(
+    IDocumentWorkspaceService documentService,
+    ILawyerIdResolver lawyerResolver,
+    IUserContextProvider userContextProvider) : AppControllerBase
 {
-    [Route("api/v1/[controller]")]
-    [ApiController]
-    public class DocumentsController : AppControllerBase
+    [HttpGet]
+    public async Task<IActionResult> GetDocuments(
+        [FromQuery] Guid? caseId, [FromQuery] string state = "", [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10, CancellationToken ct = default)
     {
-        private readonly IDocumentWorkspaceService _documentWorkspaceService;
-        private readonly IUnitOfWork _unitOfWork;
+        var lawyer = await lawyerResolver.ResolveAsync(userContextProvider.GetCurrentContext(), null, ct);
+        if (!lawyer.Succeeded) return CreateResponse(lawyer);
+        return CreateResponse(await documentService.GetDocumentsAsync(lawyer.Data, caseId, state, pageNumber, pageSize, ct));
+    }
 
-        public DocumentsController(IDocumentWorkspaceService documentWorkspaceService, IUnitOfWork unitOfWork)
+    [HttpPost("case/{caseId:guid}")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(DocumentWorkspaceService.MaxUploadBytes + 16_384)]
+    public async Task<IActionResult> Attach(Guid caseId, IFormFile file, CancellationToken cancellationToken)
+    {
+        var lawyer = await lawyerResolver.ResolveAsync(userContextProvider.GetCurrentContext(), null, cancellationToken);
+        if (!lawyer.Succeeded) return CreateResponse(lawyer);
+        if (file.Length is 0 or > DocumentWorkspaceService.MaxUploadBytes)
+            return BadRequest("حجم المستند المسموح به حتى ٢٠ م.ب.");
+        using var buffer = new MemoryStream((int)file.Length);
+        await file.CopyToAsync(buffer, cancellationToken);
+        return CreateResponse(await documentService.AttachFileAsync(lawyer.Data, caseId, file.FileName, buffer.ToArray(), cancellationToken));
+    }
+
+    [HttpGet("{id:guid}/content")]
+    public async Task<IActionResult> GetContent(Guid id, CancellationToken cancellationToken, [FromQuery] string? format = null)
+    {
+        var lawyer = await lawyerResolver.ResolveAsync(userContextProvider.GetCurrentContext(), null, cancellationToken);
+        if (!lawyer.Succeeded) return CreateResponse(lawyer);
+        var doc = await documentService.GetDocumentAsync(lawyer.Data, id, cancellationToken);
+        if (doc == null) return NotFound();
+        var readReviewedText = string.Equals(format, "text", StringComparison.OrdinalIgnoreCase);
+        if (readReviewedText && string.IsNullOrWhiteSpace(doc.ReviewedText)) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        if (!readReviewedText && doc.Content is { } bytes && doc.ContentType is { } mediaType)
         {
-            _documentWorkspaceService = documentWorkspaceService;
-            _unitOfWork = unitOfWork;
+            var name = doc.SourceType == "ocr"
+                ? Path.GetFileNameWithoutExtension(doc.Title) + (doc.PageNumber.HasValue ? $"-{doc.PageNumber}" : "") + ".jpg"
+                : doc.Title;
+            return File(bytes, mediaType, name);
         }
-
-        [Authorize]
-        [HttpGet]
-        public async Task<IActionResult> GetDocuments(
-            [FromQuery] Guid? caseId,
-            [FromQuery] string state,
-            [FromQuery] int pageNumber = 1,
-            [FromQuery] int pageSize = 10,
-            CancellationToken ct = default)
-        {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId))
-                return Unauthorized(Result<string>.Error(System.Net.HttpStatusCode.Unauthorized, "User not authenticated."));
-
-            var lawyer = await _unitOfWork.Repository<Core.Models.Lawyer>()
-                .FirstOrDefaultAsync(l => l.ApplicationUserId == Guid.Parse(userId));
-
-            if (lawyer == null)
-                return BadRequest(Result<string>.Error(System.Net.HttpStatusCode.BadRequest, "Lawyer profile not found."));
-
-            var result = await _documentWorkspaceService.GetDocumentsAsync(lawyer.Id, caseId, state, pageNumber, pageSize, ct);
-            return CreateResponse(result);
-        }
+        return File(Encoding.UTF8.GetBytes(doc.ReviewedText ?? ""), "text/plain; charset=utf-8", Path.ChangeExtension(doc.Title, ".txt"));
     }
 }

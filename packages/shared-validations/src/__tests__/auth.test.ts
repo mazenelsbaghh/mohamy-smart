@@ -9,12 +9,12 @@ import {
 } from '../auth';
 
 describe('lawyerLoginSchema', () => {
-    it('validates correct input', () => {
-        const result = lawyerLoginSchema.safeParse({
-            phone: '01012345678',
-            password: 'Test@1234',
-        });
-        expect(result.success).toBe(true);
+    it.each([
+        ['a current password', 'Test@1234'],
+        ['a password with a symbol outside the signup rules', 'Office~2026'],
+    ])('passes %s through unchanged', (_, password) => {
+        const result = lawyerLoginSchema.parse({ phone: '01012345678', password });
+        expect(result.password).toBe(password);
     });
 
     it('rejects invalid phone', () => {
@@ -25,10 +25,10 @@ describe('lawyerLoginSchema', () => {
         expect(result.success).toBe(false);
     });
 
-    it('rejects missing password', () => {
+    it.each(['', '   '])('rejects a blank password (%j)', password => {
         const result = lawyerLoginSchema.safeParse({
             phone: '01012345678',
-            password: '',
+            password,
         });
         expect(result.success).toBe(false);
     });

@@ -26,6 +26,7 @@ export const legalWarningSlice = createWorkflowSlice<TLegalWarningOutputs>({
  3: (state, result) => { state.outputs[3] = result as TWarningFinalDocument; },
  },
  maxSteps: 3,
+ syncSavedDraftSteps: [2, 3],
 });
 
 export const { hydrateStep, resetWorkflow: resetLegalWarning, restoreSnapshot: restoreLegalWarningSnapshot } = legalWarningSlice.actions;

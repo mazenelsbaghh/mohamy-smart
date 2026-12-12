@@ -3,6 +3,29 @@ section.court-fees-calculator {
     --fee-panel-bg: var(--white-color);
     --fee-soft-bg: color-mix(in srgb, var(--main-color) 8%, transparent);
     --fee-border: var(--opacity-color);
+    font-size: 19px;
+    line-height: 1.55;
+}
+
+.court-fees-calculator .office-heading p { line-height: 1.55; color: var(--fee-trail, #686b60); }
+.fee-estimate-panel:has(.office-calculation-form) { padding-block-end: 39px; }
+.fee-estimate-panel .office-calculation-form { padding-block-start: 18px; }
+.fee-estimate-panel .office-calculation-form h2 { margin-bottom: 14px; }
+.fee-estimate-panel .office-field { margin: 0; }
+.fee-estimate-panel .office-field select { appearance: none; cursor: pointer; }
+.fee-estimate-panel .office-field input::placeholder { color: var(--office-text); opacity: 1; }
+.fee-estimate-panel .office-field :is(input, select)[aria-invalid=true] { border-color: var(--danger-text); }
+.fee-estimate-panel .fee-form { margin-top: 13px; }
+.fee-estimate-submit { flex-direction: row-reverse; margin-top: clamp(24px, 3.3vw, 47px); }
+.fee-estimate-submit svg { width: 17px; height: 17px; }
+.fee-form-error { margin-top: 10px; color: var(--danger-text); font-size: 16px; }
+.dark .court-fees-calculator {
+    --fee-trail: var(--office-muted);
+}
+
+@media (max-width: 760px) {
+    .fee-estimate-panel .office-numbered-steps { gap: 8px; margin-block-start: 0; }
+    .fee-estimate-panel .office-calculation-form { padding-block-start: 0; }
 }
 
 section.court-fees-calculator .fee-shell {
@@ -192,7 +215,7 @@ section.court-fees-calculator .fee-summary-item.is-success {
 }
 
 section.court-fees-calculator .fee-row-success td {
-    color: var(--success-color);
+    color: var(--success-text);
     font-weight: 800;
 }
 

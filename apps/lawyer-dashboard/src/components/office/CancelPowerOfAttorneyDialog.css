@@ -1,0 +1,8 @@
+.poa-cancel-form { overflow-wrap: anywhere; }
+.poa-cancel-reference { margin-block-end: 17px; color: var(--office-muted); }
+.poa-cancel-form .office-save-options { gap: 8px; }
+.poa-cancel-form legend { font-weight: 700; margin-block-end: 8px; }
+.poa-cancel-form .office-save-option { padding: 0; }
+.poa-cancel-form .office-save-option > label { min-block-size: 44px; padding: 8px 14px; }
+.poa-cancel-form fieldset:disabled label { cursor: default; }
+.poa-cancel-error { margin-block-start: 12px; color: var(--danger-text); }

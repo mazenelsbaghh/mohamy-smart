@@ -15,11 +15,18 @@ import { Table, TableHeader, TableColumn, TableBody, TableRow, TableCell } from 
 import { GoLaw } from 'react-icons/go';
 import { FiCheckCircle } from 'react-icons/fi';
 import { FaUsers } from 'react-icons/fa';
-import { LuCircleCheck } from 'react-icons/lu';
+import { LuCircleCheck, LuCircleX } from 'react-icons/lu';
 import { MdOutlineStars } from 'react-icons/md';
 
 const SkeletonPreview = () => {
     if (import.meta.env.PROD) return null;
+
+    const homeStats = <StatsCards
+        card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 42 }}
+        card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'القضايا المفتوحة', number: 18 }}
+        card3={{ icon: <FaUsers />, iconColor: '#8B5CF6', text: 'الموكلين', number: 25 }}
+        card4={{ icon: <LuCircleX />, iconColor: '#8B5CF6', text: 'القضايا المنتهية', number: 24 }}
+    />;
 
     return (
         <div style={{ padding: 24, background: '#f5f5f5', minHeight: '100vh', direction: 'rtl' }}>
@@ -28,16 +35,8 @@ const SkeletonPreview = () => {
             {/* 1. home-stats */}
             <section style={{ marginBottom: 32 }}>
                 <h2 style={{ marginBottom: 12 }}>home-stats</h2>
-                <Skeleton name="home-stats" loading={false} fixture={<StatsCards card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 42 }} card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'القضايا المفتوحة', number: 18 }} card3={{ icon: <FaUsers />, iconColor: '#8B5CF6', text: 'الموكلين', number: 25 }} />}>
-                    <StatsCards card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 42 }} card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'القضايا المفتوحة', number: 18 }} card3={{ icon: <FaUsers />, iconColor: '#8B5CF6', text: 'الموكلين', number: 25 }} />
-                </Skeleton>
-            </section>
-
-            {/* 2. cases-stats */}
-            <section style={{ marginBottom: 32 }}>
-                <h2 style={{ marginBottom: 12 }}>cases-stats</h2>
-                <Skeleton name="cases-stats" loading={false} fixture={<StatsCards card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 0 }} card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'قضايا متداولة', number: 0 }} card3={{ icon: <FiCheckCircle />, iconColor: '#8B5CF6', text: 'القضايا المنتهية', number: 0 }} />}>
-                    <StatsCards card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 0 }} card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'قضايا متداولة', number: 0 }} card3={{ icon: <FiCheckCircle />, iconColor: '#8B5CF6', text: 'القضايا المنتهية', number: 0 }} />
+                <Skeleton name="home-stats" loading={false} fixture={homeStats}>
+                    {homeStats}
                 </Skeleton>
             </section>
 

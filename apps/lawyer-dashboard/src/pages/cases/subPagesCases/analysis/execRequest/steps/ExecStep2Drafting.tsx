@@ -9,12 +9,12 @@ import {
  AnalysisStageActionButton,
  AnalysisStageNumberedList,
  AnalysisStageSectionCard,
+ AnalysisStageTextEditor,
  AnalysisStageSidebarCard,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
 import { buildAnalysisInput } from'../../../../../../components/analysisWorkflow/analysisFacts';
-import { useWorkflowAutoSave } from'../../../../../../hooks/useWorkflowAutoSave';
+import { useAnalysisDraftText } from'../../../../../../components/analysisWorkflow/useAnalysisDraftText';
 import { execRequestThunks } from'../../../../../../redux/execRequest/execRequestSlice';
-import { useState, useEffect } from'react';
 
 type TExecStep2Props = {
  nextStep: () => void;
@@ -38,32 +38,24 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 2, result: parsed })),
  });
 
- const [localText, setLocalText] = useState('');
  const workflowId = useAppSelector(s => s.execRequest.workflowId);
  const lastSavedAt = useAppSelector(s => s.execRequest.lastSavedAt);
  const lastSaved = lastSavedAt
  ? new Date(lastSavedAt).toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit' })
  : null;
 
- useEffect(() => {
- if (drafting?.requestBody && !localText) {
- setLocalText(drafting.requestBody);
- }
- }, [drafting?.requestBody, localText]);
-
- const { isAutoSaving } = useAppSelector(s => s.execRequest.loadingState);
-
- const { debouncedSave } = useWorkflowAutoSave({
- mode:'immediate',
- onSave: async (payload) => {
- if (!workflowId || !drafting) return;
- await dispatch(execRequestThunks.saveDraftStep({
- routeId: workflowId,
- stepNumber: 2,
- payload: { ...drafting, requestBody: payload }
- })).unwrap();
- }
- });
+ const isReadOnly = useAppSelector(s => s.execRequest.isReadOnly);
+ const { text, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
+   workflowId, drafting?.requestBody, async value => {
+     if (!workflowId || !drafting) return;
+     await dispatch(execRequestThunks.saveDraftStep({
+       routeId: workflowId,
+       stepNumber: 2,
+       payload: { ...drafting, requestBody: value },
+     })).unwrap();
+   },
+ );
+ const canAdvance = isReadOnly || (Boolean(text.trim()) && !isSaving && !saveFailed);
 
  return (
  <UnifiedStepShell
@@ -76,7 +68,7 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  sidebar={drafting ? (
  <>
  <AnalysisStageSidebarCard
- label={isAutoSaving ?'جارِ الحفظ...' : (lastSaved ?'المبررات القانونية' :'المبررات القانونية')}
+ label={isSaving ? 'جارٍ الحفظ…' : 'المبررات القانونية'}
  value={drafting.keyArguments?.length || 0}
  valueClassName="text-5xl"
  description={lastSaved ? `آخر حفظ ${lastSaved}` :"تم استكمال المبررات ومتن الطلب التنفيذي بنجاح. الخطوة التالية هي دمج المخرجات في مسودة واحدة نهائية."}
@@ -85,23 +77,15 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  label="الطلب النهائي ومرفقاته"
  icon={IoArrowBackOutline}
  onClick={nextStep}
+ disabled={!canAdvance}
  />
  </>
  ) : undefined}
  >
  {drafting && (
  <>
- <AnalysisStageSectionCard label="متن الطلب وموضوعه">
- <textarea
- className="text-sm leading-[2.2] app-text-muted w-full outline-none bg-transparent resize-none border border-transparent hover:app-border-strong focus:border-[var(--main-color)] focus:ring-1 focus:ring-[var(--main-color)]/20 rounded p-2 transition-colors min-h-[300px]"
-
- value={localText}
- onChange={(e) => {
- setLocalText(e.target.value);
- debouncedSave(e.target.value);
- }}
- />
- </AnalysisStageSectionCard>
+ <AnalysisStageTextEditor label="متن الطلب وموضوعه" value={text} readOnly={isReadOnly || !workflowId}
+   saveFailed={saveFailed} onChange={changeText} retrySave={retrySave} />
 
  {drafting.keyArguments?.length > 0 && (
  <AnalysisStageSectionCard label="المبررات القانونية والعملية لتنفيذ الطلب">

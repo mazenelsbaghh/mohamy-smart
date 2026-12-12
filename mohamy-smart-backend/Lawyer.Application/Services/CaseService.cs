@@ -1,4 +1,5 @@
 using Lawyer.Application.Dtos.Case;
+using Lawyer.Application.Dtos.Documents;
 using Lawyer.Application.Dtos.InternalRegulations;
 using Lawyer.Application.Dtos.LawyerReport;
 using Lawyer.Application.IServices;
@@ -39,6 +40,9 @@ namespace Lawyer.Application.Services
         {
             if (dto.CaseTypeIds == null || dto.CaseTypeIds.Count == 0)
                 return ApiExceptionResponse.BadRequest<CaseDto>("يجب تحديد نوع القضية");
+
+            if (!DocumentWorkspaceService.ValidReviewedDocuments(dto.SourceDocuments))
+                return ApiExceptionResponse.BadRequest<CaseDto>("تجاوزت مستندات المراجعة الحد المسموح به.");
 
             var primaryTypeId = dto.CaseTypeIds[0];
 
@@ -130,6 +134,12 @@ namespace Lawyer.Application.Services
                     }
                 }
 
+                if (dto.SourceDocuments is { Count: > 0 })
+                {
+                    await DocumentWorkspaceService.AddReviewedDocumentsAsync(_unitOfWork, entity.Id, dto.SourceDocuments, cancellationToken);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                }
+
                 _logger.LogInformation("Case created successfully: {CaseNumber}", entity.Number);
 
                 var caseType = await _unitOfWork.Repository<Core.Models.CaseType>()
@@ -170,7 +180,7 @@ namespace Lawyer.Application.Services
 			Guid? lawyerId,
 			bool? isActive,
 			string? searchQuery,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken, Lawyer.Core.Enum.CaseStatus? status = null)
 		{
 			if (pageNumber <= 0) pageNumber = 1;
 			pageSize = PaginationDefaults.ClampPageSize(pageSize);
@@ -184,6 +194,8 @@ namespace Lawyer.Application.Services
 
 			if (isActive.HasValue)
 				query = query.Where(x => x.IsActive == isActive.Value);
+
+			if (status.HasValue) query = query.Where(x => x.Status == status.Value);
 
 			if (!string.IsNullOrWhiteSpace(searchQuery))
 			{
@@ -234,6 +246,106 @@ namespace Lawyer.Application.Services
 			);
 
 			return ApiExceptionResponse.Success(pagedResult, "Cases retrieved successfully");
+		}
+
+        public async Task<Result<bool>> AppendFactsAsync(Guid id, string facts, Guid lawyerId, CancellationToken cancellationToken, IReadOnlyList<ReviewedDocumentDto>? documents = null)
+        {
+            if (string.IsNullOrWhiteSpace(facts))
+                return ApiExceptionResponse.BadRequest<bool>("أضف الوقائع التي تريد حفظها أولًا.");
+
+            if (!DocumentWorkspaceService.ValidReviewedDocuments(documents))
+                return ApiExceptionResponse.BadRequest<bool>("تجاوزت مستندات المراجعة الحد المسموح به.");
+
+            var addition = facts.Trim();
+            await using var transaction = await _unitOfWork.BeginSerializableTransactionAsync(cancellationToken);
+            var current = await _unitOfWork.Repository<Case>().FirstOrDefaultTrackedAsync(
+                c => c.Id == id && c.LawyerId == lawyerId, cancellationToken);
+            if (current == null)
+                return ApiExceptionResponse.NotFound<bool>("تعذّر العثور على القضية.");
+
+            // Keep facts and reviewed pages in the same save, including idempotent retries.
+            var alreadyAdded = ("\n\n" + current.Facts + "\n\n").Contains("\n\n" + addition + "\n\n", StringComparison.Ordinal);
+            if (alreadyAdded && documents is not { Count: > 0 })
+                return ApiExceptionResponse.Success(true);
+
+            if (!alreadyAdded)
+                current.Facts = string.IsNullOrEmpty(current.Facts) ? addition : current.Facts + "\n\n" + addition;
+            if (documents is { Count: > 0 })
+                await DocumentWorkspaceService.AddReviewedDocumentsAsync(_unitOfWork, id, documents, cancellationToken);
+            try
+            {
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                if (transaction != null) await transaction.CommitAsync(cancellationToken);
+                return ApiExceptionResponse.Success(true);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Result<bool>.Error(System.Net.HttpStatusCode.Conflict, "تغيّرت وقائع القضية أثناء الحفظ. أعد المحاولة لإضافة الوقائع إلى أحدث نسخة.");
+            }
+        }
+
+        public async Task<Result<bool>> ReplaceFactsAsync(Guid id, ReplaceCaseFactsDto model, Guid lawyerId, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(model.Facts))
+                return ApiExceptionResponse.BadRequest<bool>("اكتب الوقائع التي تريد حفظها.");
+
+            await using var transaction = await _unitOfWork.BeginSerializableTransactionAsync(cancellationToken);
+            var current = await _unitOfWork.Repository<Case>().FirstOrDefaultTrackedAsync(
+                item => item.Id == id && item.LawyerId == lawyerId, cancellationToken);
+            if (current == null)
+                return ApiExceptionResponse.NotFound<bool>("تعذّر العثور على القضية.");
+
+            if (string.Equals(current.Facts, model.Facts, StringComparison.Ordinal))
+                return ApiExceptionResponse.Success(true);
+
+            const string conflict = "وقائع القضية اتحدّثت. حدّث الصفحة وراجع الوقائع قبل الحفظ.";
+            if (!string.Equals(current.Facts ?? string.Empty, model.ExpectedFacts, StringComparison.Ordinal))
+                return Result<bool>.Error(System.Net.HttpStatusCode.Conflict, conflict);
+
+            current.Facts = model.Facts;
+            try
+            {
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                if (transaction != null) await transaction.CommitAsync(cancellationToken);
+                return ApiExceptionResponse.Success(true);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Result<bool>.Error(System.Net.HttpStatusCode.Conflict, conflict);
+            }
+        }
+
+		public async Task<Result<CaseDetailsUpdateResult>> UpdateDetailsAsync(
+			Guid id, UpdateCaseDetailsDto dto, Guid lawyerId, CancellationToken cancellationToken)
+		{
+			if (dto.CaseTypeIds == null || dto.CaseTypeIds.Count == 0)
+				return ApiExceptionResponse.BadRequest<CaseDetailsUpdateResult>("اختر نوع القضية.");
+
+			var entity = await _unitOfWork.Repository<Case>().FirstOrDefaultTrackedAsync(
+				item => item.Id == id && item.LawyerId == lawyerId, cancellationToken);
+			if (entity == null)
+				return ApiExceptionResponse.NotFound<CaseDetailsUpdateResult>("تعذّر العثور على القضية.");
+
+			var typeIds = dto.CaseTypeIds.Distinct().ToList();
+			var types = await _unitOfWork.Repository<Core.Models.CaseType>().AsQueryable()
+				.Where(type => typeIds.Contains(type.Id))
+				.ToDictionaryAsync(type => type.Id, type => type.Title, cancellationToken);
+			if (types.Count != typeIds.Count)
+				return ApiExceptionResponse.BadRequest<CaseDetailsUpdateResult>("اختر نوع القضية من الأنواع المتاحة.");
+
+			entity.Number = dto.Number.Trim();
+			entity.CaseTypeId = typeIds[0];
+			entity.CaseTypeIds = JsonSerializer.Serialize(typeIds);
+			entity.Court = dto.Court.Trim();
+			entity.ClientName = dto.ClientName.Trim();
+			entity.ApponentName = dto.ApponentName.Trim();
+			if (dto.CreationDate.HasValue)
+				entity.Created = dto.CreationDate.Value;
+
+			await _unitOfWork.SaveChangesAsync(cancellationToken);
+			return ApiExceptionResponse.Success(new CaseDetailsUpdateResult(
+				entity.Id, entity.Number, typeIds, typeIds.Select(typeId => types[typeId]).ToList(),
+				entity.Court, entity.ClientName, entity.ApponentName, entity.Created));
 		}
 
 		public async Task<Result<CaseDto>> UpdateCaseAsync(Guid id, UpdateCaseDto dto, Guid lawyerId, bool isLawyer, CancellationToken cancellationToken)
@@ -314,6 +426,40 @@ namespace Lawyer.Application.Services
 			return ApiExceptionResponse.Success(MapToDto(entity, caseType?.Title, internalRegulations: internalRegulations), "تم تحديث اللوائح الداخلية المرتبطة بالقضية");
 		}
 
+		public async Task<Result<bool>> LinkInternalRegulationAsync(Guid caseId, Guid regulationId, Guid lawyerId, CancellationToken cancellationToken)
+		{
+			await using var transaction = await _unitOfWork.BeginSerializableTransactionAsync(cancellationToken);
+			var entity = await _unitOfWork.Repository<Case>()
+				.FirstOrDefaultTrackedAsync(x => x.Id == caseId && x.LawyerId == lawyerId, cancellationToken);
+			if (entity == null)
+				return ApiExceptionResponse.NotFound(false, "القضية غير موجودة.");
+
+			var regulation = await LoadOwnedActiveRegulationsAsync(new List<Guid> { regulationId }, lawyerId, cancellationToken);
+			if (!regulation.Succeeded)
+				return ApiExceptionResponse.BadRequest(false, regulation.Message);
+
+			var links = _unitOfWork.Repository<CaseInternalRegulation>();
+			var activeRegulations = await links.AsQueryable().AsNoTracking()
+				.Where(link => link.CaseId == caseId && link.InternalRegulation.IsActive)
+				.Select(link => link.InternalRegulation).ToListAsync(cancellationToken);
+			if (!activeRegulations.Any(item => item.Id == regulationId))
+			{
+				await links.AddAsync(new CaseInternalRegulation
+				{
+					CaseId = caseId,
+					InternalRegulationId = regulationId,
+					CreatedByUserId = lawyerId
+				});
+				activeRegulations.Add(regulation.Data!.Single());
+				entity.InternalRegulationsContext = BuildInternalRegulationsContext(activeRegulations);
+				await _unitOfWork.SaveChangesAsync(cancellationToken);
+			}
+
+			if (transaction != null)
+				await transaction.CommitAsync(cancellationToken);
+			return ApiExceptionResponse.Success(true, "تم ربط اللائحة بالقضية");
+		}
+
 		public async Task<Result<CaseDto>> SetArchiveStatusAsync(Guid id, bool isArchived, Guid lawyerId, bool isLawyer, CancellationToken cancellationToken)
 		{
 			var entity = await _unitOfWork.Repository<Case>().FirstOrDefaultAsync(x => x.Id == id);
@@ -358,16 +504,14 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<LawyerDashboardReportDto>> GetLawyerDashboardReportAsync(Guid lawyerId, CancellationToken cancellationToken)
 		{
-			var totalCases = await _unitOfWork.Repository<Case>()
-				.AsQueryable()
-				.AsNoTracking()
-				.CountAsync(x => x.LawyerId == lawyerId, cancellationToken);
-
-			var totalActiveCases = await _unitOfWork.Repository<Case>()
-				.AsQueryable()
-				.AsNoTracking()
-				.CountAsync(x => x.LawyerId == lawyerId && x.IsActive && x.Status == CaseStatus.Open, cancellationToken);
-
+			var counts = await _unitOfWork.Repository<Case>().AsQueryable().AsNoTracking()
+				.Where(x => x.LawyerId == lawyerId)
+				.GroupBy(x => x.LawyerId)
+				.Select(g => new { Total = g.Count(), Open = g.Count(x => x.IsActive && x.Status == CaseStatus.Open),
+					Closed = g.Count(x => x.IsActive && x.Status == CaseStatus.Closed) })
+				.FirstOrDefaultAsync(cancellationToken);
+			var totalCases = counts?.Total ?? 0;
+			var totalActiveCases = counts?.Open ?? 0;
 			var totalClients = await _unitOfWork.Repository<Client>()
 				.AsQueryable()
 				.AsNoTracking()
@@ -377,6 +521,7 @@ namespace Lawyer.Application.Services
 			{
 				TotalCases = totalCases,
 				TotalActiveCases = totalActiveCases,
+				TotalClosedCases = counts?.Closed ?? 0,
 				TotalClients = totalClients
 			};
 

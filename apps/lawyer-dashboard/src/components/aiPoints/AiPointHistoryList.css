@@ -1,0 +1,41 @@
+.ai-point-history {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--office-text, var(--title-color));
+    font: 17px/1.5 Tajawal, sans-serif;
+    overflow-wrap: anywhere;
+}
+
+.ai-point-history > li { padding-block: 14px; }
+.ai-point-history > li + li { border-block-start: 1px solid var(--office-line, var(--border-color)); }
+
+.ai-point-history-heading,
+.ai-point-history-values {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 16px;
+    row-gap: 2px;
+}
+
+.ai-point-history-values { margin-block: 5px 0; }
+.ai-point-history-values > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+}
+
+.ai-point-history-heading > :is(time, span),
+.ai-point-history-values {
+    color: var(--office-muted, var(--text-color));
+    font-size: 15px;
+}
+
+.ai-point-history-values dd {
+    margin: 0;
+    color: var(--office-text, var(--title-color));
+    font-weight: 700;
+}

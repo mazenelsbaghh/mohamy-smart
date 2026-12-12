@@ -1,10 +1,12 @@
-import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button } from '@heroui/react';
-import { CustomInput, CustomButton } from '@mohamy/shared-ui';
-import { useState } from 'react';
+import { normalizeDigits } from '@mohamy/shared-utils';
+import { useRef, useState, type FormEvent } from 'react';
+import { sileo } from 'sileo';
+import { OfficeButton } from '../../../components/office/OfficeUI';
+import FormModal from '../../../components/ui/form/FormModal';
 import { useAppDispatch, useAppSelector } from '../../../hooks/reduxHooks';
 import thunkChangePhoneRequest from '../../../redux/settings/thunk/thunkChangePhoneRequest';
 import thunkChangePhoneVerify from '../../../redux/settings/thunk/thunkChangePhoneVerify';
-import { sileo } from "sileo";
+import AccountCodeField from '../../auth/AccountCodeField';
 
 interface ChangePhoneModalProps {
   isOpen: boolean;
@@ -13,125 +15,92 @@ interface ChangePhoneModalProps {
 
 const ChangePhoneModal = ({ isOpen, onOpenChange }: ChangePhoneModalProps) => {
   const dispatch = useAppDispatch();
-  const { changePhoneLoading } = useAppSelector((state) => state.settings);
-  
+  const loading = useAppSelector(state => state.settings.changePhoneLoading === 'pending');
+  const pending = useRef(false);
   const [step, setStep] = useState<'request' | 'verify'>('request');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [error, setError] = useState('');
 
-  const handleRequest = () => {
-    if (!currentPassword || !newPhoneNumber) {
-      sileo.error({ title: 'يرجى إدخال كلمة المرور ورقم الهاتف الجديد' });
-      return;
-    }
+  const verifying = step === 'verify';
+  const canSubmit = verifying ? otpCode.length === 6 : Boolean(currentPassword && newPhoneNumber.trim());
 
-    dispatch(thunkChangePhoneRequest({ currentPassword, newPhoneNumber }))
-      .unwrap()
-      .then(() => {
-        sileo.success({ title: 'تم إرسال رمز التحقق إلى رقم الهاتف الجديد' });
-        setStep('verify');
-      })
-      .catch((err) => {
-        sileo.error({ title: err || 'حدث خطأ أثناء طلب التغيير' });
-      });
-  };
-
-  const handleVerify = () => {
-    if (!otpCode) {
-      sileo.error({ title: 'يرجى إدخال رمز التحقق' });
-      return;
-    }
-
-    dispatch(thunkChangePhoneVerify({ otpCode }))
-      .unwrap()
-      .then(() => {
-        sileo.success({ title: 'تم تغيير رقم الهاتف بنجاح' });
-        handleClose();
-        // Option to reload profile here
-        window.location.reload();
-      })
-      .catch((err) => {
-        sileo.error({ title: err || 'حدث خطأ أثناء التحقق' });
-      });
-  };
-
-  const handleClose = () => {
+  const close = () => {
     onOpenChange(false);
     setStep('request');
     setCurrentPassword('');
     setNewPhoneNumber('');
     setOtpCode('');
+    setError('');
   };
 
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canSubmit || pending.current || loading) return;
+    pending.current = true;
+    setError('');
+    try {
+      if (verifying) {
+        await dispatch(thunkChangePhoneVerify({ otpCode })).unwrap();
+        sileo.success({ title: 'تم تغيير رقم الهاتف بنجاح' });
+        close();
+        window.location.reload();
+      } else {
+        await dispatch(thunkChangePhoneRequest({ currentPassword, newPhoneNumber: newPhoneNumber.trim() })).unwrap();
+        setCurrentPassword('');
+        setStep('verify');
+      }
+    } catch (failure) {
+      if (failure === 'OTP is invalid or expired.') setError('رمز التحقق غير صحيح أو انتهت صلاحيته.');
+      else if (typeof failure === 'string' && failure.trim()) setError(failure);
+      else setError(verifying ? 'تعذّر التحقق من الرمز. جرّب مرة تانية.' : 'تعذّر إرسال رمز التحقق. جرّب مرة تانية.');
+    } finally {
+      pending.current = false;
+    }
+  };
+
+  const actionLabel = verifying ? 'تحقق وحفظ' : 'إرسال رمز التحقق';
+  const pendingLabel = verifying ? 'جارٍ التحقق من الرمز…' : 'جارٍ إرسال الرمز…';
+
   return (
-    <Modal isOpen={isOpen} onOpenChange={handleClose} dir="rtl" placement="center" classNames={{ base: "rounded-3xl mx-4 my-4" }}>
-      <ModalContent>
-        {() => (
+    <FormModal isOpen={isOpen} onClose={close} isDismissable={!loading} appearance="office"
+      title={verifying ? 'التحقق من رقم الهاتف' : 'تغيير رقم الهاتف'}>
+      <form dir="rtl" className="office-save-facts office-reference-fields" aria-busy={loading} onSubmit={submit}>
+        {verifying ? (
           <>
-            <ModalHeader className="flex flex-col gap-1">
-              {step === 'request' ? 'تغيير رقم الهاتف' : 'التحقق من رقم الهاتف'}
-            </ModalHeader>
-            <ModalBody>
-              {step === 'request' ? (
-                <div className="flex flex-col gap-4">
-                  <CustomInput
-                    label="كلمة المرور الحالية"
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                  />
-                  <CustomInput
-                    label="رقم الهاتف الجديد"
-                    type="text"
-                    value={newPhoneNumber}
-                    onChange={(e) => setNewPhoneNumber(e.target.value)}
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  <p className="text-sm text-gray-500">
-                    أدخل رمز التحقق (OTP) الذي تم إرساله إلى رقم هاتفك الجديد.
-                  </p>
-                  <CustomInput
-                    label="رمز التحقق"
-                    type="text"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                  />
-                </div>
-              )}
-            </ModalBody>
-            <ModalFooter>
-              <Button color="danger" variant="light" onPress={handleClose}>
-                إلغاء
-              </Button>
-              {step === 'request' ? (
-                <CustomButton
-                  type="button"
-                  radius="md"
-                  size="md"
-                  text="متابعة"
-                  color="primary"
-                  onClick={handleRequest}
-                  isLoading={changePhoneLoading === 'pending'}
-                />
-              ) : (
-                <CustomButton
-                  type="button"
-                  radius="md"
-                  size="md"
-                  text="تحقق وحفظ"
-                  color="primary"
-                  onClick={handleVerify}
-                  isLoading={changePhoneLoading === 'pending'}
-                />
-              )}
-            </ModalFooter>
+            <p className="mb-4 text-center text-[var(--office-muted)]">أرسلنا الرمز إلى <bdi>{newPhoneNumber.trim()}</bdi></p>
+            <AccountCodeField name="otpCode" value={otpCode} autoFocus readOnly={loading} error={error} onInvalidPaste={setError}
+              onChange={code => {
+                setOtpCode(code);
+                setError('');
+              }} />
+          </>
+        ) : (
+          <>
+            <label className="office-field">كلمة المرور الحالية
+              <input type="password" autoComplete="current-password" value={currentPassword} dir="ltr" autoFocus required
+                disabled={loading} onChange={event => {
+                  setCurrentPassword(event.currentTarget.value);
+                  setError('');
+                }} />
+            </label>
+            <label className="office-field">رقم الهاتف الجديد
+              <input type="tel" autoComplete="tel" value={newPhoneNumber} dir="ltr" required disabled={loading}
+                onChange={event => {
+                  setNewPhoneNumber(normalizeDigits(event.currentTarget.value));
+                  setError('');
+                }} />
+            </label>
+            {error && <p role="alert" className="mt-2 text-[var(--danger-text)]">{error}</p>}
           </>
         )}
-      </ModalContent>
-    </Modal>
+        <div className="office-save-actions">
+          <OfficeButton type="submit" disabled={loading || !canSubmit}>{loading ? pendingLabel : actionLabel}</OfficeButton>
+          <OfficeButton secondary onClick={close} disabled={loading}>إلغاء</OfficeButton>
+        </div>
+      </form>
+    </FormModal>
   );
 };
 

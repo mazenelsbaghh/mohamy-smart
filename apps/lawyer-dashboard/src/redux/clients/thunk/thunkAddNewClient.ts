@@ -2,6 +2,7 @@ import { createAsyncThunk } from"@reduxjs/toolkit";
 import api from"../../../APIs/api";
 import { axiosErrorHandler } from"@mohamy/shared-api";
 import { normalizeDigits } from"@mohamy/shared-utils";
+import type { TClient } from '../../../types/types';
 
 
 type TPropsData = {
@@ -23,7 +24,7 @@ const thunkAddNewClient = createAsyncThunk('clients/thunkAddNewClient', async (d
  return trimmed ? trimmed : undefined;
  };
 
- const res = await api.post('/Client/create', {
+ const res = await api.post<{ data?: TClient }>('/Client/create', {
  clientName: data.clientName.trim(),
  phoneNumber: normalizeDigits(data.phoneNumber).trim(),
  email: cleanOptional(data.email),

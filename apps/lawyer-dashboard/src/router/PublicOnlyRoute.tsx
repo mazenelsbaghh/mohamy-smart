@@ -1,10 +1,13 @@
+import { planSelection } from '../pages/auth/planSelection';
+import AuthLayout from '../pages/auth/AuthLayout';
 import { useEffect } from"react";
-import { Navigate, Outlet } from"react-router-dom";
+import { Navigate, Outlet, useLocation } from"react-router-dom";
 import { useAppDispatch, useAppSelector } from"../hooks/reduxHooks";
 import thunkAuthMe from"../redux/auth/thunk/thunkAuthMe";
-import { Spinner } from"@heroui/react";
+import { FullPageLoading, RouteLoading } from '../components/loading/RouteLoading';
 
 const PublicOnlyRoute = () => {
+  const location = useLocation();
   const dispatch = useAppDispatch();
   const { status, user } = useAppSelector((state) => state.auth);
 
@@ -15,14 +18,18 @@ const PublicOnlyRoute = () => {
   }, [dispatch, status]);
 
   if (status ==="unknown") {
-  return (
-  <div className="flex items-center justify-center min-h-screen">
-  <Spinner size="lg" color="primary" />
-  </div>
-  );
+    const [section, page] = location.pathname.toLowerCase().split('/').filter(Boolean);
+    if (section !== 'auth') return <FullPageLoading />;
+    const variant = page === 'verify-phone' || page === 'forgot-password'
+      ? 'recovery' : page === 'login' ? 'login' : 'signup';
+    return (
+      <AuthLayout variant={variant}>
+        <RouteLoading label="جارٍ التحقق من الجلسة…" />
+      </AuthLayout>
+    );
   }
 
-  if (status ==="authenticated" && Boolean(user)) return <Navigate to='/' replace />;
+  if (status ==="authenticated" && Boolean(user)) return <Navigate to={location.state?.from || (planSelection(location.search) ? '/subscription?' + planSelection(location.search) : '/')} replace />;
 
   return <Outlet />;
 };

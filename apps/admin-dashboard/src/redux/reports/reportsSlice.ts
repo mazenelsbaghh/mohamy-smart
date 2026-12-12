@@ -17,7 +17,9 @@ type TReportsState = {
  revenueReport: TRevenueReport | null;
  accountMessagingAudit: TAccountMessagingAudit | null;
  lawyerCasesStats: TPagedLawyerCasesStats | null;
- isLoadingLawyersReport: boolean;
+  revenueUpdatedAt?: string;
+  revenuePeriod?: string;
+  isLoadingLawyersReport: boolean;
  isLoadingSubscriptionsReport: boolean;
  isLoadingRevenueReport: boolean;
  isLoadingAccountMessaging: boolean;
@@ -59,6 +61,7 @@ const reportsSlice = createSlice({
  state.isLoadingLawyersReport = true;
  })
  .addCase(fetchLawyersReport.fulfilled, (state, action) => {
+  state.errorLawyers = null;
  state.isLoadingLawyersReport = false;
  state.lawyersReport = action.payload;
  })
@@ -89,8 +92,11 @@ const reportsSlice = createSlice({
  state.isLoadingRevenueReport = true;
  })
  .addCase(fetchRevenueReport.fulfilled, (state, action) => {
+  state.errorRevenue = null;
  state.isLoadingRevenueReport = false;
  state.revenueReport = action.payload;
+  state.revenuePeriod = action.meta.arg || "Weekly";
+  state.revenueUpdatedAt = new Date().toISOString();
  })
   .addCase(fetchRevenueReport.rejected, (state, action) => {
   state.isLoadingRevenueReport = false;

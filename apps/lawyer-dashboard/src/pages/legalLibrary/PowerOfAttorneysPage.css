@@ -1,120 +1,66 @@
 .power-attorneys-page {
-    --pa-card: var(--white-color);
-    --pa-muted: #F9F9F9;
-    --pa-text: var(--title-color);
-    --pa-subtle: var(--text-color);
-    --pa-outline: var(--opacity-color);
+    --pa-status-bg: #e5efe4;
+    --pa-status-text: #3a593a;
+    --pa-canceled-bg: #f8e7e2;
+    --pa-canceled-text: #84291e;
+    --pa-table-header: #f6f7f3;
+    --pa-table-heading: #5b6158;
+    --pa-table-divider: #e5e5dc;
+    --pa-table-ink: #242a28;
 }
-
 .dark .power-attorneys-page {
-    --pa-card: rgba(255, 255, 255, 0.05);
-    --pa-muted: rgba(255, 255, 255, 0.04);
+    --pa-status-bg: var(--office-chip);
+    --pa-status-text: var(--office-chip-text);
+    --pa-canceled-bg: var(--danger-soft);
+    --pa-canceled-text: var(--danger-text);
+    --pa-table-header: var(--office-soft);
+    --pa-table-heading: var(--office-muted);
+    --pa-table-divider: var(--office-line);
+    --pa-table-ink: var(--office-text);
 }
-
-.pa-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-}
-
-.pa-subtitle {
-    color: var(--pa-subtle);
-    font-size: 0.85rem;
-    margin-top: -0.35rem;
-}
-
-.pa-form,
-.pa-card {
-    background: var(--pa-card);
-    border: 1px solid var(--pa-outline);
-    border-radius: var(--sm-radius);
-}
-
-.pa-form {
-    padding: 1.25rem;
-    margin-bottom: 1rem;
-}
-
+.power-attorneys-page .office-split { align-items: stretch; }
+.power-attorneys-page .office-tabs { margin-block: 13px 23px; }
+.pa-form { margin-bottom: 16px; }
 .pa-form-grid {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 1rem;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 16px;
 }
-
-.pa-form-actions,
-.pa-table-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
+.pa-form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pa-table-section { padding-block: 18px; }
+.pa-table-section h2 { margin-bottom: 14px; }
+.pa-table { min-width: 510px; line-height: normal; }
+.pa-table :is(th,td) { padding: 12px 8px; }
+.pa-table th {
+    background: var(--pa-table-header);
+    border-color: var(--pa-table-divider);
+    color: var(--pa-table-heading);
+    font-size: 16px;
 }
-
-.pa-form-actions {
-    margin-top: 1rem;
-}
-
-.pa-card {
-    overflow: hidden;
-}
-
-.pa-title {
-    font-weight: 700;
-    color: var(--pa-text);
-}
-
+.office-workspace .pa-table td { color: var(--pa-table-ink); }
+.pa-table tbody tr:last-child td { border-bottom: 0; }
+.pa-table .office-link { color: inherit; text-align: start; }
+.pa-open-record > svg { display: none; }
 .pa-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 3rem;
-    border-radius: 9999px;
-    padding: 0.25rem 0.65rem;
-    font-size: 0.72rem;
-    font-weight: 700;
+    display: inline-block;
+    border-radius: 7px;
+    padding: 3px 11px;
+    white-space: nowrap;
+    font-size: 16px;
 }
-
-.pa-badge-active {
-    color: #1a7a30;
-    background: rgba(52, 191, 73, 0.1);
-}
-
-.pa-badge-canceled {
-    color: #BA1A1A;
-    background: rgba(186, 26, 26, 0.08);
-}
-
-.pa-empty {
-    min-height: 18rem;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.75rem;
-    color: var(--pa-subtle);
-    text-align: center;
-}
-
-.pa-empty svg {
-    font-size: 3rem;
-    color: var(--main-color);
-    opacity: 0.45;
-}
-
-.pa-empty button {
-    color: var(--main-color);
-    font-size: 0.82rem;
-    font-weight: 700;
-}
-
-@media (min-width: 768px) {
-    .pa-form-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+.pa-badge-active { color: var(--pa-status-text); background: var(--pa-status-bg); }
+.pa-badge-canceled { color: var(--pa-canceled-text); background: var(--pa-canceled-bg); }
+.pa-empty { display: grid; justify-items: center; gap: 10px; padding: 24px; color: var(--office-muted); }
+.pa-empty button { color: var(--office-text); font-weight: 700; }
+@container office-records (max-width: 739px) {
+    .pa-open-record {
+        inline-size: 100%;
+        min-block-size: 44px;
+        justify-content: space-between;
+        font-size: inherit;
     }
+    .pa-open-record > svg { display: block; color: var(--office-muted); }
 }
-
-@media (max-width: 640px) {
-    .pa-header {
-        flex-direction: column;
-    }
+@media (max-width: 620px) {
+    .pa-form-grid { grid-template-columns: 1fr; }
 }

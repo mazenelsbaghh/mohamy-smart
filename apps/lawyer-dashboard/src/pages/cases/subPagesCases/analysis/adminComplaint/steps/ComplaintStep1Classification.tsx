@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { IoArrowBackOutline } from 'react-icons/io5';
 import { useAppDispatch, useAppSelector } from '../../../../../../hooks/reduxHooks';
 import thunkSubmitAiJob from '../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
+import { readAiJobSubmission } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import { hydrateStep } from '../../../../../../redux/adminComplaint/adminComplaintSlice';
 import {
   UnifiedStepShell,
@@ -26,12 +27,14 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
   const dispatch = useAppDispatch();
   const aiJobsState = useAppSelector((s) => s.aiJobs);
   const classification = useAppSelector((s) => s.adminComplaint.outputs[1]);
-  const job = aiJobsState.jobs['AdminComplaintClassification'];
+  const stepType = 'AdminComplaintClassification';
+  const job = aiJobsState.jobs[stepType];
+  const submission = readAiJobSubmission(aiJobsState, caseId, stepType);
 
   const isProcessingJob = job?.status === 'Queued' || job?.status === 'Processing';
   const isWaitingForHydration = job?.status === 'Completed' && !classification;
-  const isLoading = isProcessingJob || isWaitingForHydration || (!job && !classification);
-  const hasFailed = job?.status === 'Failed';
+  const isLoading = !submission?.errorMessage && (Boolean(submission) || isProcessingJob || isWaitingForHydration || (!job && !classification));
+  const hasFailed = Boolean(submission?.errorMessage) || job?.status === 'Failed';
 
   const hasAutoSubmitted = useRef(false);
 
@@ -45,23 +48,22 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
   }, [job?.status, job?.resultJson, classification, dispatch]);
 
   useEffect(() => {
-    if (hasAutoSubmitted.current || classification || job) return;
-    if (aiJobsState.loading === 'idle' || aiJobsState.loading === 'pending') return;
+    if (hasAutoSubmitted.current || classification || job || submission) return;
     hasAutoSubmitted.current = true;
     if (!caseId) return;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintClassification',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
-  }, [classification, job, aiJobsState.loading, caseId, dispatch, selectedFacts]);
+  }, [classification, job, submission, caseId, dispatch, selectedFacts]);
 
   const handleRetry = () => {
     if (!caseId) return;
     hasAutoSubmitted.current = true;
     dispatch(thunkSubmitAiJob({
       caseId,
-      stepType: 'AdminComplaintClassification',
+      stepType,
       inputJson: buildAnalysisInput(caseId, selectedFacts),
     }));
   };
@@ -70,7 +72,7 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
     <UnifiedStepShell
       isLoading={isLoading}
       hasFailed={hasFailed}
-      errorMessage={job?.errorMessage || 'تعذّر تصنيف الشكوى. أعد المحاولة أو راجع بيانات القضية.'}
+      errorMessage={submission?.errorMessage || job?.errorMessage || 'تعذّر تصنيف الشكوى. أعد المحاولة أو راجع بيانات القضية.'}
       onRetry={handleRetry}
       loadingTitle="جاري تصنيف الشكوى..."
       loadingSubtitle="يقوم النظام بدراسة وقائع الشكوى وتحديد جهة الاختصاص والأساس القانوني."
@@ -94,7 +96,7 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
       }
     >
       <AnalysisStageSectionCard label="نوع الشكوى">
-        <span className="inline-block rounded-full px-4 py-1.5 text-sm font-bold bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300">
+        <span className="office-analysis-result-tag">
           {classification?.complaintType}
         </span>
       </AnalysisStageSectionCard>

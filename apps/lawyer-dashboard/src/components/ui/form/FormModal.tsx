@@ -1,5 +1,5 @@
 import { Modal, ModalContent, ModalHeader, ModalBody } from"@heroui/react";
-import type { ReactNode } from"react";
+import { useLayoutEffect, useRef, type ReactNode } from"react";
 
 type FormModalProps = {
  isOpen: boolean;
@@ -12,8 +12,27 @@ type FormModalProps = {
  icon?: ReactNode;
  iconBg?: string;
  size?:"sm" |"md" |"lg" |"xl" |"2xl" |"3xl" |"4xl" | "full";
+ appearance?: "office";
+ isDismissable?: boolean;
+ 'aria-describedby'?: string;
+ className?: string;
+ backdropClassName?: string;
  children: ReactNode;
 };
+
+function revealFocusedField(body: HTMLElement) {
+ const field = document.activeElement;
+ if (!field?.matches('input, textarea, [contenteditable=true]') || !body.contains(field)) return;
+
+ const top = body.getBoundingClientRect().top + body.clientTop;
+ const endPadding = parseFloat(getComputedStyle(body).scrollPaddingBlockEnd) || 0;
+ const bottom = top + body.clientHeight - endPadding;
+ const bounds = field.getBoundingClientRect();
+ if (bounds.top >= top && bounds.bottom <= bottom) return;
+
+ const alignStart = bounds.top < top || bounds.height > bottom - top;
+ body.scrollBy({ top: alignStart ? bounds.top - top : bounds.bottom - bottom, behavior: 'instant' });
+}
 
 /**
  * Standard brand-styled modal for all form dialogs.
@@ -30,22 +49,68 @@ const FormModal = ({
  icon,
  iconBg ="var(--main-color)",
  size ="lg",
+ appearance,
+ isDismissable = true,
+ 'aria-describedby': descriptionId,
+ className,
+ backdropClassName,
  children,
 }: FormModalProps) => {
+ const modalRef = useRef<HTMLDivElement>(null);
+
+ useLayoutEffect(() => {
+   if (!isOpen) return;
+   const viewport = window.visualViewport;
+   const wrapper = modalRef.current?.closest<HTMLElement>('.office-modal-viewport');
+   const body = modalRef.current?.querySelector<HTMLElement>('.office-modal-body');
+   if (!viewport || !wrapper || !body) return;
+
+   // The keyboard can pan the visual viewport independently of the page and its fixed wrapper.
+   const syncViewportTop = () => {
+     const top = viewport.scale === 1 ? Math.max(0, viewport.offsetTop) : 0;
+     wrapper.style.setProperty('--office-viewport-top', `${top}px`);
+   };
+
+   const bodyResize = new ResizeObserver(() => {
+     if (viewport.scale === 1 && viewport.height < window.innerHeight) revealFocusedField(body);
+   });
+   bodyResize.observe(body);
+   syncViewportTop();
+   viewport.addEventListener('resize', syncViewportTop);
+   viewport.addEventListener('scroll', syncViewportTop);
+   return () => {
+     bodyResize.disconnect();
+     viewport.removeEventListener('resize', syncViewportTop);
+     viewport.removeEventListener('scroll', syncViewportTop);
+     wrapper.style.removeProperty('--office-viewport-top');
+   };
+ }, [isOpen]);
+
  return (
  <Modal
+ ref={modalRef}
  isOpen={isOpen}
  onClose={onClose}
  onOpenChange={onOpenChange}
  size={size}
+ aria-describedby={descriptionId}
+ isDismissable={isDismissable}
+ isKeyboardDismissDisabled={!isDismissable}
+ hideCloseButton={!isDismissable}
  scrollBehavior="inside"
  backdrop="blur"
  placement="center"
  classNames={{
- base: "rounded-3xl overflow-hidden app-surface border app-border mx-4 my-4 max-h-[90dvh]",
+ base: [
+ "office-modal-frame",
+ appearance === "office" ? "office-form-dialog" : "rounded-3xl overflow-hidden app-surface border app-border mx-4 my-4",
+ className,
+ ].filter(Boolean).join(" "),
  header:"p-0 border-b-0",
- body:"p-0 app-surface",
- wrapper: "items-center",
+ body: appearance === "office" ? "p-0 office-modal-body" : "p-0 app-surface office-modal-body",
+ closeButton:"office-modal-close",
+ wrapper: "items-center office-modal-viewport",
+ backdrop: backdropClassName,
  }}
  >
  <ModalContent>

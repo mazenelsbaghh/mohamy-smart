@@ -29,6 +29,7 @@ namespace Lawyer.Application.Services
         public async Task<Result<List<ProcessServerPaperDto>>> GetAllAsync(Guid lawyerId, Guid? clientId = null, Guid? caseId = null, ProcessServerPaperStatus? status = null, ProcessServerPaperType? type = null, CancellationToken cancellationToken = default)
         {
             var query = _unitOfWork.Repository<ProcessServerPaper>().AsQueryable()
+                .AsNoTracking()
                 .Include(p => p.Client)
                 .Include(p => p.Case)
                 .Where(p => p.LawyerId == lawyerId);
@@ -45,7 +46,7 @@ namespace Lawyer.Application.Services
             if (type.HasValue)
                 query = query.Where(p => p.PaperType == type.Value);
 
-            var papers = await query.OrderByDescending(p => p.Created).ToListAsync();
+            var papers = await query.OrderByDescending(p => p.Created).ToListAsync(cancellationToken);
             
             var dtos = papers.Select(p => 
             {
@@ -61,9 +62,10 @@ namespace Lawyer.Application.Services
         public async Task<Result<ProcessServerPaperDto>> GetByIdAsync(Guid id, Guid lawyerId, CancellationToken cancellationToken = default)
         {
             var paper = await _unitOfWork.Repository<ProcessServerPaper>().AsQueryable()
+                .AsNoTracking()
                 .Include(p => p.Client)
                 .Include(p => p.Case)
-                .FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId);
+                .FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId, cancellationToken);
 
             if (paper == null)
                 return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
@@ -100,7 +102,7 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<ProcessServerPaperDto>> UpdateAsync(Guid id, UpdateProcessServerPaperDto dto, Guid lawyerId, CancellationToken cancellationToken = default)
         {
-            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId);
+            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultTrackedAsync(p => p.Id == id && p.LawyerId == lawyerId, cancellationToken);
             if (paper == null) return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
 
             if (dto.PaperType.HasValue) paper.PaperType = dto.PaperType.Value;
@@ -110,12 +112,12 @@ namespace Lawyer.Application.Services
             if (dto.ProcessServerName != null) paper.ProcessServerName = dto.ProcessServerName;
             if (dto.DeliveryNumber != null) paper.DeliveryNumber = dto.DeliveryNumber;
             if (dto.Status.HasValue) paper.Status = dto.Status.Value;
+            if (dto.ServedDate.HasValue) paper.ServedDate = dto.ServedDate;
             if (dto.Notes != null) paper.Notes = dto.Notes;
 
             paper.Updated = DateTime.UtcNow;
             paper.UpdatedBy = lawyerId;
 
-            await _unitOfWork.Repository<ProcessServerPaper>().Update(paper);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             return await GetByIdAsync(paper.Id, lawyerId, cancellationToken);
@@ -123,7 +125,7 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<bool>> DeleteAsync(Guid id, Guid lawyerId, CancellationToken cancellationToken = default)
         {
-            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId);
+            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId, cancellationToken);
             if (paper == null) return ApiExceptionResponse.NotFound<bool>("الورقة غير موجودة.");
 
             _unitOfWork.Repository<ProcessServerPaper>().Delete(paper);
@@ -134,7 +136,7 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<ProcessServerPaperDto>> UploadAttachmentAsync(Guid id, IFormFile file, Guid lawyerId, CancellationToken cancellationToken = default)
         {
-            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId);
+            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultTrackedAsync(p => p.Id == id && p.LawyerId == lawyerId, cancellationToken);
             if (paper == null) return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
 
             var fileUrl = await _fileUploadService.UploadGeneralFileAsync(file, "process-server-papers");
@@ -145,7 +147,6 @@ namespace Lawyer.Application.Services
             paper.Updated = DateTime.UtcNow;
             paper.UpdatedBy = lawyerId;
 
-            await _unitOfWork.Repository<ProcessServerPaper>().Update(paper);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             return await GetByIdAsync(paper.Id, lawyerId, cancellationToken);
@@ -153,7 +154,7 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<ProcessServerPaperDto>> MarkServedAsync(Guid id, MarkServedDto dto, Guid lawyerId, CancellationToken cancellationToken = default)
         {
-            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultAsync(p => p.Id == id && p.LawyerId == lawyerId);
+            var paper = await _unitOfWork.Repository<ProcessServerPaper>().FirstOrDefaultTrackedAsync(p => p.Id == id && p.LawyerId == lawyerId, cancellationToken);
             if (paper == null) return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
 
             paper.Status = ProcessServerPaperStatus.Served;
@@ -161,7 +162,6 @@ namespace Lawyer.Application.Services
             paper.Updated = DateTime.UtcNow;
             paper.UpdatedBy = lawyerId;
 
-            await _unitOfWork.Repository<ProcessServerPaper>().Update(paper);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             return await GetByIdAsync(paper.Id, lawyerId, cancellationToken);

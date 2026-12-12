@@ -8,6 +8,7 @@ type TInitialState = {
  reports: {
  totalCases: number;
  totalActiveCases: number;
+ totalClosedCases?: number;
  totalClients: number;
  } | null;
  loading: TLoading;

@@ -204,6 +204,7 @@ namespace Lawyer.Application.Services.Workflows
 
                 foreach (var wf in activeWorkflows)
                 {
+                    await CreateWorkflowSnapshotAsync(wf, lawyerId, ct);
                     wf.Status = WorkflowStatus.Abandoned;
                     wf.UpdatedAt = DateTime.UtcNow;
                     await _unitOfWork.Repository<TWorkflow>().Update(wf);

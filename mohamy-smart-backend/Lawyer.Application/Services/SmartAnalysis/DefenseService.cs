@@ -600,11 +600,15 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 if (factAnalysis == null)
                     return Result<FinalRequirementsResponseDto>.Error(System.Net.HttpStatusCode.BadRequest, "لم يتم تحليل وقائع القضية بعد");
 
-                if (!defenses.Any())
+                var defensesForPrompt = SelectFinalRequirementsDefenses(request, defenses);
+                if (defensesForPrompt == null)
+                    return Result<FinalRequirementsResponseDto>.Error(HttpStatusCode.BadRequest, "الدفوع المختارة غير متاحة. ارجع إلى الدفوع واخترها مرة أخرى.");
+
+                if (defensesForPrompt.Count == 0)
                     return Result<FinalRequirementsResponseDto>.Error(System.Net.HttpStatusCode.BadRequest, "لم يتم توليد الدفوع بعد");
 
                 var finalPrompt = await BuildFinalRequirementsPromptAsync(
-                    caseEntity, factAnalysis, defenses, cancellationToken);
+                    caseEntity, factAnalysis, defensesForPrompt, cancellationToken);
 
                 if (finalPrompt == null)
                     return Result<FinalRequirementsResponseDto>.Error(HttpStatusCode.InternalServerError, "Final requirements prompt file not found");
@@ -913,7 +917,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 + $"\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
         }
 
-        private Core.Models.Defense CreateDefenseEntity(Guid caseId, Core.Enum.DefenseType type, DefenseDetailDto dto)
+        private static Core.Models.Defense CreateDefenseEntity(Guid caseId, Core.Enum.DefenseType type, DefenseDetailDto dto)
         {
             return new Core.Models.Defense
             {
@@ -924,6 +928,33 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 Scope = dto.Scope,
                 Strength = ParseStrength(dto.Strength)
             };
+        }
+
+        private static List<Core.Models.Defense>? SelectFinalRequirementsDefenses(
+            FinalRequirementsRequestDto request, IEnumerable<Core.Models.Defense> storedDefenses)
+        {
+            // Requests queued before defense selection was supported did not carry a selection.
+            if (request.SelectedDefenses == null) return storedDefenses.ToList();
+            if (request.SelectedDefenses.Count == 0) return null;
+
+            var storedById = storedDefenses.ToDictionary(defense => defense.Id);
+            var selectedDefenses = new List<Core.Models.Defense>();
+            foreach (var selection in request.SelectedDefenses)
+            {
+                if (selection == null) return null;
+                if (selection.Id is Guid id)
+                {
+                    if (!storedById.Remove(id, out var defense)) return null;
+                    selectedDefenses.Add(defense);
+                }
+                else
+                {
+                    if (!Enum.TryParse<DefenseType>(selection.Type, out var type) || !Enum.IsDefined(type) ||
+                        string.IsNullOrWhiteSpace(selection.DefenseTitle)) return null;
+                    selectedDefenses.Add(CreateDefenseEntity(request.CaseId, type, selection));
+                }
+            }
+            return selectedDefenses;
         }
 
         private async Task<string?> BuildDefenseAnalysisPromptAsync(

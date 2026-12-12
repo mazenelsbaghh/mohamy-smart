@@ -1,123 +1,27 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from'react';
+import './FinalNote.css';
+import OfficeReader from '../../../../../../components/office/OfficeReader';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from'react';
+import { sileo } from 'sileo';
 import { sanitizeHtml } from"@mohamy/shared-utils";
-import {
- Document,
- Packer,
- Paragraph,
- TextRun,
- AlignmentType,
- BorderStyle,
- UnderlineType,
-} from'docx';
-import { IoCloudDownloadOutline, IoCheckmarkCircleOutline, IoSaveOutline, IoSparklesOutline, IoRefreshOutline } from'react-icons/io5';
+import { buildDefenseMemoDocument } from '../../../../../../components/analysisWorkflow/workflowDraftDocuments';
+import { IoCloudDownloadOutline, IoCheckmarkCircleOutline, IoSparklesOutline, IoRefreshOutline } from'react-icons/io5';
 import SmartAnalysisLoader from'../../../../../../components/skeleton/SmartAnalysisLoader';
-import {
- UnifiedStepShell,
- AnalysisStageDocumentCard,
- AnalysisStageSidebarCard,
- AnalysisStageActionButton,
-} from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
-import { useWorkflowAutoSave } from'../../../../../../hooks/useWorkflowAutoSave';
+import { AnalysisStageActionButton } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
+import { SanitizedContentEmpty } from '../../../../../../components/ui/SanitizedContentEmpty';
+import { usePreparedDocx } from '../../../../../../hooks/usePreparedDocx';
 import { hydrateStep, smartAnalysisThunks } from'../../../../../../redux/analysis/smartAnalysisSlice';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
 import thunkSubmitAiJob from'../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
+import { readAiJobSubmission, type AiJob } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import type { AiRepeatIntent } from '../../../../../../redux/aiJobs/aiPointTypes';
-import { DEFENSE_MEMO_STEPS } from '../../../../../../components/analysisWorkflow/workflowConstants';
 import { AiPointConfirmDialog } from '../../../../../../components/aiPoints';
-import MemoConfirmModal from'./MemoConfirmModal';
-
-type TDefense = {
- id: string;
- defenseTitle: string;
- basisFromCase: string;
- scope: string;
- strength:'Strong' |'Medium' |'Weak';
-};
-type TDefenses = {
- defensesFormal: TDefense[];
- defensesSubstantive: TDefense[];
- defensesEvidentiary: TDefense[];
-};
-type TFactAnalysis = {
- caseType: string;
- caseNumber: string;
- courtName: string;
- legalFactsSummary: string[];
- defendantsPositions: { defendantName: string; relationshipToClient: string; positionSummary: string }[];
- evidenceMap: { source: string; proves: string; doesNotProve: string; limitations: string }[];
- legalAndTechnicalReviewPoints: string[];
- potentialLegalCharacterization: {
- chargeDescription: string;
- elementsReliedUpon: string[];
- elementsLackingProof: string[];
- };
-};
-type TFinalRequirements = { id: string; requestLevel: string; requestText: string };
-type TDefenseExplanation = {
- introduction: string;
- factualBasis: string;
- legalTextsFull: { lawName: string; articleNumber: string; fullText: string }[];
- legalTextsUnavailableReason: string;
- linkingTextsToFacts: string;
- cassationPrecedentsFull: { appealNumber: string; judicialYear: string; sessionDate: string; fullText: string }[];
- cassationPrecedentsUnavailableReason: string;
- legalApplication: string;
- counterArgumentsAndResponse: string;
- legalEffectOfAcceptance: string;
- strengthsAndRisks: string;
-};
-type TSummary = {
- caseId: string;
- caseNumber: string;
- caseType: string;
- courtName: string;
- clientName: string;
- apponentName: string;
- factAnalysis: TFactAnalysis;
- defenses: TDefenses;
- finalRequirements: { finalPrayers: TFinalRequirements[] };
- explanationsCache: Record<string, TDefenseExplanation>;
- defendingParty:'client' |'opponent';
-} | null;
+import { listMemoDefenses, selectMemoDefenses } from '../memoDefenses';
 
 type DefenseMemoSnapshot = {
  id: string;
  createdAt: string;
  memoHtml: string;
- currentStep?: number;
- lastSavedAt?: string | null;
 };
-
-type DocxRun = { text: string; bold?: boolean; underline?: boolean };
-
-
-
-const FONT ='Traditional Arabic';
-const BODY_SIZE = 32;
-const HEADING_SIZE = 36;
-const LINE_SPACING = 360;
-
-
-const bodyPara = (runs: { text: string; bold?: boolean; underline?: boolean }[], alignment: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.JUSTIFIED) =>
- new Paragraph({
- alignment,
- spacing: { after: 80, line: LINE_SPACING },
- children: runs.map(r => new TextRun({
- text: r.text,
- bold: r.bold ?? true,
- underline: r.underline ? { type: UnderlineType.SINGLE } : undefined,
- size: BODY_SIZE,
- font: FONT,
- })),
- });
-
-const dividerPara = () => new Paragraph({
- spacing: { before: 200, after: 200 },
- border: { bottom: { style: BorderStyle.SINGLE, size: 1, space: 1, color:'999999' } },
- children: [],
-});
-
-
 
 const stripHtmlTags = (html: string): string => {
  const tmp = document.createElement('div');
@@ -145,14 +49,7 @@ const readSnapshots = (caseId?: string): DefenseMemoSnapshot[] => {
  typeof snapshot?.id === 'string'
  && typeof snapshot.createdAt === 'string'
  && typeof snapshot.memoHtml === 'string')
- .slice(0, MAX_LOCAL_MEMO_SNAPSHOTS)
- .map(({ id, createdAt, memoHtml, currentStep, lastSavedAt }) => ({
- id,
- createdAt,
- memoHtml,
- currentStep,
- lastSavedAt,
- }));
+ .slice(0, MAX_LOCAL_MEMO_SNAPSHOTS);
  } catch {
  return [];
  }
@@ -166,261 +63,84 @@ const writeSnapshots = (caseId: string | undefined, snapshots: DefenseMemoSnapsh
  }
 };
 
-const buildDocxFromHtml = (html: string): Document => {
- const paragraphs: Paragraph[] = [];
- const container = document.createElement('div');
- container.innerHTML = html;
-
- const appendDocxParagraph = (
- runs: DocxRun[],
- alignment: (typeof AlignmentType)[keyof typeof AlignmentType],
- size = BODY_SIZE,
- spacingAfter = 80,
- ) => {
- const lines: DocxRun[][] = [[]];
- runs.forEach((run) => {
- const parts = run.text.split(/\r?\n/);
- parts.forEach((part, index) => {
- if (index > 0) lines.push([]);
- if (part) lines[lines.length - 1].push({ ...run, text: part });
- });
- });
-
- lines
- .filter(line => line.some(run => run.text.trim()))
- .forEach(line => {
- paragraphs.push(new Paragraph({
- alignment,
- spacing: { after: spacingAfter, line: LINE_SPACING },
- children: line.map(r => new TextRun({
- text: r.text,
- bold: r.bold ?? false,
- underline: r.underline ? { type: UnderlineType.SINGLE } : undefined,
- size,
- font: FONT,
- })),
- }));
- });
- };
-
- const blockSelector ='p, h1, h2, h3, h4, h5, h6, hr, div, ul, ol, li';
- const blockElements = container.querySelectorAll(blockSelector);
- const blockNodes: Element[] = [];
- const pushElementBlocks = (element: Element) => {
- const tag = element.tagName.toLowerCase();
- const nestedBlocks = Array.from(element.children).filter(child => child.matches(blockSelector));
- if (tag ==='div' && nestedBlocks.length > 0) {
- nestedBlocks.forEach(pushElementBlocks);
- return;
- }
- blockNodes.push(element);
- };
- container.childNodes.forEach((node) => {
- if (node.nodeType === Node.TEXT_NODE) {
- const text = node.textContent?.trim();
- if (text) {
- const wrapper = document.createElement('p');
- wrapper.textContent = text;
- blockNodes.push(wrapper);
- }
- } else if (node.nodeType === Node.ELEMENT_NODE) {
- pushElementBlocks(node as Element);
- }
- });
-
- if (blockNodes.length === 0 && blockElements.length > 0) {
- blockElements.forEach((el) => blockNodes.push(el));
- }
-
- for (const block of blockNodes) {
- const tagName = block.tagName.toLowerCase();
-
- if (tagName ==='hr') {
- paragraphs.push(dividerPara());
- continue;
- }
-
- const isHeading = ['h1','h2','h3','h4','h5','h6'].includes(tagName);
- const textContent = block.textContent?.trim() ||'';
-
- if (!textContent && tagName !=='p') continue;
-
- if (isHeading) {
- const runs: DocxRun[] = [];
- block.childNodes.forEach((child) => {
- if (child.nodeType === Node.TEXT_NODE) {
- const t = child.textContent?.trim();
- if (t) runs.push({ text: t, bold: true });
- } else if (child.nodeType === Node.ELEMENT_NODE) {
- const el = child as Element;
- const childTag = el.tagName.toLowerCase();
- const isBold = childTag ==='strong' || childTag ==='b';
- const isUnderlined = childTag ==='u';
- runs.push({ text: el.textContent ||'', bold: isBold, underline: isUnderlined });
- }
- });
- if (runs.length > 0 && runs.some(r => r.text)) {
- const isMajorHeading = tagName ==='h1' || tagName ==='h2';
- const isCategoryHeading = tagName ==='h3';
- const headingSize = isMajorHeading ? HEADING_SIZE : tagName ==='h4' ? BODY_SIZE + 2 : BODY_SIZE;
- const headingAlignment = tagName ==='h4' ? AlignmentType.RIGHT : AlignmentType.CENTER;
- appendDocxParagraph(
- runs.map(r => ({ ...r, bold: true, underline: isMajorHeading || isCategoryHeading || r.underline })),
- headingAlignment,
- headingSize,
- 120,
- );
- }
- continue;
- }
-
- const runs: DocxRun[] = [];
- if (tagName ==='li') {
- runs.push({ text:'- ', bold: false });
- }
- const collectRuns = (node: Node, inherited: Omit<DocxRun, 'text'> = {}) => {
- if (node.nodeType === Node.TEXT_NODE) {
- const t = node.textContent ||'';
- if (t) runs.push({ text: t, bold: inherited.bold ?? false, underline: inherited.underline });
- } else if (node.nodeType === Node.ELEMENT_NODE) {
- const el = node as Element;
- const elTag = el.tagName.toLowerCase();
- if (elTag ==='strong' || elTag ==='b') {
- el.childNodes.forEach(child => collectRuns(child, { ...inherited, bold: true }));
- } else if (elTag ==='u') {
- el.childNodes.forEach(child => collectRuns(child, { ...inherited, underline: true }));
- } else if (elTag ==='br') {
- runs.push({ text:'\n' });
- } else {
- el.childNodes.forEach(child => collectRuns(child, inherited));
- }
- }
- };
- block.childNodes.forEach(child => collectRuns(child));
-
- if (runs.length === 0 && textContent) {
- runs.push({ text: textContent, bold: false });
- }
-
- const nonEmptyRuns = runs.filter(r => r.text || r.bold);
- if (nonEmptyRuns.length > 0) {
- appendDocxParagraph(nonEmptyRuns, AlignmentType.JUSTIFIED);
- }
- }
-
- if (paragraphs.length === 0) {
- paragraphs.push(bodyPara([{ text: stripHtmlTags(html) }]));
- }
-
- return new Document({
- sections: [{
- properties: {
- page: {
- margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
- },
- },
- children: paragraphs,
- }],
- });
-};
-
-const FinalNote = ({ caseId, isActiveTab }: { caseId?: string; isActiveTab?: boolean }) => {
+const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, excludedRequestIds, onEditDefenses, onEditRequests, showReview, setShowReview }: {
+ caseId?: string;
+ aiJob?: AiJob;
+ onMemoSubmitted: (jobId: string) => void;
+ excludedDefenseIds: string[];
+ excludedRequestIds: string[];
+ onEditDefenses: () => void;
+ onEditRequests: () => void;
+ showReview: boolean;
+ setShowReview: (show: boolean) => void;
+}) => {
  const dispatch = useAppDispatch();
  const smartOutputs = useAppSelector((state) => state.smartAnalysis.outputs);
  const loadingState = useAppSelector((state) => state.smartAnalysis.loadingState);
  const singleCase = useAppSelector((state) => state.cases.singleCase);
- const aiJob = useAppSelector((state) => state.aiJobs.jobs['DefenseMemoDraft']);
  const aiPointBalance = useAppSelector((state) => state.subscription.aiPointBalance);
 
  const factAnalysis = smartOutputs[1];
  const defenses = smartOutputs[2];
  const explanationsCache = useMemo(() => smartOutputs[3] || {}, [smartOutputs]);
  const finalRequirements = smartOutputs[4];
- const memoHtml = (smartOutputs[5] as string | undefined) ||'';
+ const memoHtml = typeof smartOutputs[5] === 'string' ? smartOutputs[5] : '';
+ const hasMemoText = useMemo(() => Boolean(stripHtmlTags(sanitizeHtml(memoHtml)).trim()), [memoHtml]);
+ const { isReady: isDocxReady, error: docxError, download: downloadDocx, retry: retryDocx } = usePreparedDocx(
+   hasMemoText ? memoHtml : '', buildDefenseMemoDocument,
+ );
 
- const summary = useMemo(() => (factAnalysis || defenses || finalRequirements) ? ({
- caseId:'',
- caseNumber: factAnalysis?.caseNumber ||'',
- caseType: factAnalysis?.caseType ||'',
- courtName: normalizeMemoCourtName(factAnalysis?.courtName || singleCase?.court),
- clientName: singleCase?.clientName ||'',
- apponentName: singleCase?.apponentName ||'',
- factAnalysis,
- defenses,
- finalRequirements,
- explanationsCache,
- defendingParty: (singleCase as unknown as { defendingParty?: string })?.defendingParty ||'client',
- } as TSummary) : null, [factAnalysis, defenses, finalRequirements, explanationsCache, singleCase]);
+ const snapshotState = useAppSelector(state => state.smartAnalysis);
+ const [approving, setApproving] = useState(false);
+ const [approvalError, setApprovalError] = useState<string | null>(null);
+ const approvalLock = useRef(false);
+ const readOnly = snapshotState.isReadOnly;
+ const memoSubmission = useAppSelector(state => readOnly ? undefined : readAiJobSubmission(state.aiJobs, caseId, 'DefenseMemoDraft'));
+ const approvalDate = smartOutputs.approvedAt;
+ const versionLabel = approvalDate ? 'نسخة معتمدة' : readOnly ? 'نسخة سابقة' : 'مسودة';
+ const fileName = (version: string) => [version, 'مذكرة دفاع', singleCase?.number || caseId].filter(Boolean).join(' - ') + '.docx';
  const editorRef = useRef<HTMLDivElement>(null);
- const [generationError, setGenerationError] = useState<string | null>(null);
+ const editorId = useId();
+ const emptyHintId = useId();
+ const approvedEditHintId = useId();
+ const [approvedEdit, setApprovedEdit] = useState<{ caseId?: string; approvedAt: string } | null>(null);
+ const viewHeadingRef = useRef<HTMLHeadingElement>(null);
+ const focusViewHeading = useRef(false);
  const [snapshots, setSnapshots] = useState<DefenseMemoSnapshot[]>([]);
+ const [previewSnapshot, setPreviewSnapshot] = useState<DefenseMemoSnapshot | null>(null);
+ const historyHeadingRef = useRef<HTMLHeadingElement>(null);
+ const toolsSummaryRef = useRef<HTMLElement>(null);
  const [isRegenConfirmOpen, setIsRegenConfirmOpen] = useState(false);
  const [repeatIntent, setRepeatIntent] = useState<AiRepeatIntent>('RegenerateAfterSuccess');
- const [isMemoConfirmOpen, setIsMemoConfirmOpen] = useState(false);
- const hasAutoSubmitted = useRef(false);
- const lastSnapshotContentRef = useRef('');
+ const submissionLock = useRef(false);
 
+ const isSubmitting = Boolean(memoSubmission && !memoSubmission.errorMessage);
  const isGenerating = aiJob?.status ==='Queued' || aiJob?.status ==='Processing';
+ const isEditingApprovedMemo = Boolean(approvedEdit && approvedEdit.caseId === caseId && approvedEdit.approvedAt === approvalDate);
+ const isEditorReadOnly = readOnly || approving || isGenerating || !!previewSnapshot
+   || Boolean(approvalDate && !isEditingApprovedMemo);
+ const generationFailed = aiJob?.status === 'Failed';
+ const generationError = memoSubmission?.errorMessage ?? (generationFailed ? aiJob.errorMessage || 'تعذّر إنشاء المذكرة. حاول مرة أخرى.' : null);
  const hasContent = !!memoHtml;
+ const isReviewingContent = !hasContent || (showReview && !isGenerating);
  const memoPointCost = aiJob?.charge?.pointCost ?? 1;
 
- const hasApprovedDefenses = useMemo(() => {
- if (!defenses || !explanationsCache) return false;
- const allDefenses = [
- ...(defenses.defensesFormal || []),
- ...(defenses.defensesSubstantive || []),
- ...(defenses.defensesEvidentiary || []),
- ];
- return allDefenses.some(d => explanationsCache[d.id]);
- }, [defenses, explanationsCache]);
+ const selectedDefenses = useMemo(() => selectMemoDefenses(listMemoDefenses(defenses), explanationsCache, excludedDefenseIds),
+ [defenses, explanationsCache, excludedDefenseIds]);
+ const selectedRequests = useMemo(() => (finalRequirements?.finalPrayers || [])
+   .filter(request => !excludedRequestIds.includes(request.id)), [finalRequirements, excludedRequestIds]);
+ const canGenerate = selectedDefenses.length > 0 && selectedRequests.length > 0 && !readOnly;
+ const { savedMemo } = snapshotState;
 
- const lastSavedState = useAppSelector((state) => state.smartAnalysis.lastSavedAt);
- const lastSavedStr = lastSavedState
- ? new Date(lastSavedState).toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit' })
- :'محفوظة تلقائياً';
-
- const isSaving = loadingState.isAutoSaving;
+ const isSaving = loadingState.isAutoSaving || loadingState.isSavingStep;
 
  useEffect(() => {
  setSnapshots(readSnapshots(caseId));
+ setPreviewSnapshot(null);
  }, [caseId]);
 
- const handleSaveBackend = useCallback(async (payload: unknown) => {
- if (!caseId) return;
- await dispatch(smartAnalysisThunks.saveDraftStep({
- routeId: caseId,
- stepNumber: 5,
- payload
- })).unwrap();
- }, [dispatch, caseId]);
-
- const { debouncedSave } = useWorkflowAutoSave({
- mode:'immediate',
- onSave: handleSaveBackend
- });
-
- const handleSave = () => {
- if (editorRef.current?.innerHTML) {
- handleSaveBackend(editorRef.current.innerHTML);
- }
- };
-
- const buildAiInputJson = useCallback((filteredDefenseIds?: string[], filteredRequestIds?: string[]) => {
- if (!defenses || !explanationsCache || !caseId) return'';
-
- const allDefenses = [
- ...(defenses.defensesFormal || []).map(d => ({ ...d, type:'Formal' })),
- ...(defenses.defensesSubstantive || []).map(d => ({ ...d, type:'Substantive' })),
- ...(defenses.defensesEvidentiary || []).map(d => ({ ...d, type:'Evidentiary' })),
- ];
-
- const defensePool = filteredDefenseIds
- ? allDefenses.filter(d => filteredDefenseIds.includes(d.id))
- : allDefenses;
-
- const approvedDefenses = defensePool
- .filter(d => explanationsCache[d.id])
- .map(d => {
+ const buildAiInputJson = () => {
+ const approvedDefenses = selectedDefenses.map(d => {
  const exp = explanationsCache[d.id];
  return {
  defenseTitle: d.defenseTitle,
@@ -448,10 +168,6 @@ const FinalNote = ({ caseId, isActiveTab }: { caseId?: string; isActiveTab?: boo
  };
  });
 
- const requestPool = filteredRequestIds
- ? (finalRequirements?.finalPrayers || []).filter(r => filteredRequestIds.includes(r.id))
- : (finalRequirements?.finalPrayers || []);
-
  const input = {
  caseId,
  caseNumber: factAnalysis?.caseNumber || singleCase?.number ||'',
@@ -467,341 +183,308 @@ const FinalNote = ({ caseId, isActiveTab }: { caseId?: string; isActiveTab?: boo
  positionSummary: p.positionSummary,
  })),
  approvedDefenses,
- finalRequests: requestPool.map(r => ({
+ finalRequests: selectedRequests.map(r => ({
  requestLevel: r.requestLevel,
  requestText: r.requestText,
  })),
  };
 
  return JSON.stringify(input);
- }, [defenses, explanationsCache, factAnalysis, finalRequirements, singleCase, caseId]);
+ };
 
- const handleGenerateAiMemo = useCallback((filteredDefenseIds?: string[], filteredRequestIds?: string[]) => {
- if (!caseId) return;
- setGenerationError(null);
- setIsMemoConfirmOpen(false);
- const inputJson = buildAiInputJson(filteredDefenseIds, filteredRequestIds);
- dispatch(thunkSubmitAiJob({
- caseId,
- stepType:'DefenseMemoDraft',
- inputJson,
- }));
- }, [dispatch, caseId, buildAiInputJson]);
+ const submitMemo = async (repeat?: AiRepeatIntent) => {
+   if (!caseId || !canGenerate || isGenerating || isSaving || isSubmitting || submissionLock.current) return;
+   submissionLock.current = true;
+   setIsRegenConfirmOpen(false);
+   try {
+     const submitted = await dispatch(thunkSubmitAiJob({
+       caseId,
+       stepType: 'DefenseMemoDraft',
+       inputJson: buildAiInputJson(),
+       ...(repeat && { repeatIntent: repeat, confirmationAcceptedAt: new Date().toISOString() }),
+     }));
+     if (thunkSubmitAiJob.fulfilled.match(submitted)) {
+       onMemoSubmitted(submitted.payload.id);
+       setShowReview(false);
+     }
+   } finally {
+     submissionLock.current = false;
+   }
+ };
 
- const handleOpenMemoConfirm = useCallback(() => {
- setIsMemoConfirmOpen(true);
- }, []);
-
- const handleMemoConfirmSubmit = useCallback((selectedDefenseIds: string[], selectedRequestIds: string[]) => {
- handleGenerateAiMemo(selectedDefenseIds, selectedRequestIds);
- }, [handleGenerateAiMemo]);
-
- const handleRegenerateAiMemo = useCallback(() => {
- if (!caseId) return;
- setRepeatIntent('RegenerateAfterSuccess');
- setIsRegenConfirmOpen(true);
- }, [caseId]);
-
- const handleRetryAiMemo = useCallback(() => {
- if (!caseId || isGenerating) return;
- setRepeatIntent('RetryAfterFailure');
- setIsRegenConfirmOpen(true);
- }, [caseId, isGenerating]);
-
- const performRegenerateAiMemo = useCallback(() => {
- if (!caseId || isGenerating) return;
- setIsRegenConfirmOpen(false);
- setGenerationError(null);
- const inputJson = buildAiInputJson();
- dispatch(thunkSubmitAiJob({
- caseId,
- stepType:'DefenseMemoDraft',
- inputJson,
- repeatIntent,
- confirmationAcceptedAt: new Date().toISOString(),
- }));
- }, [dispatch, caseId, buildAiInputJson, repeatIntent, isGenerating]);
-
-  // Reset the auto-submit flag when user navigates away from this tab
-  // so the modal re-opens when they return
-  useEffect(() => {
-    if (!isActiveTab) {
-      hasAutoSubmitted.current = false;
-    }
-  }, [isActiveTab]);
-
-  useEffect(() => {
-    if (!isActiveTab) return;
-    if (hasAutoSubmitted.current) return;
-    if (!hasApprovedDefenses) return;
-    if (hasContent) return;
-    if (isGenerating) return;
-    hasAutoSubmitted.current = true;
-    setIsMemoConfirmOpen(true);
-  }, [isActiveTab, hasApprovedDefenses, hasContent, isGenerating]);
+ const confirmRepeat = (intent: AiRepeatIntent) => {
+   setRepeatIntent(intent);
+   setIsRegenConfirmOpen(true);
+ };
 
  useEffect(() => {
- if (memoHtml && editorRef.current && editorRef.current.innerHTML !== memoHtml) {
- editorRef.current.innerHTML = sanitizeHtml(memoHtml);
- }
- }, [memoHtml]);
+   const editor = editorRef.current;
+   if (!editor) return;
+   const content = sanitizeHtml(previewSnapshot?.memoHtml ?? memoHtml);
+   if (editor.innerHTML !== content) editor.innerHTML = content;
+ }, [memoHtml, previewSnapshot, showReview, isGenerating]);
 
  useEffect(() => {
- if (!caseId || !hasContent || !memoHtml || !summary) return;
- if (lastSnapshotContentRef.current === memoHtml) return;
- const current = readSnapshots(caseId);
- if (current[0]?.memoHtml === memoHtml) {
- lastSnapshotContentRef.current = memoHtml;
- setSnapshots(current);
- return;
- }
- const next = [{
- id: `${Date.now()}`,
- createdAt: new Date().toISOString(),
- memoHtml,
- currentStep: 5,
- lastSavedAt: lastSavedState,
- }, ...current].slice(0, MAX_LOCAL_MEMO_SNAPSHOTS);
- writeSnapshots(caseId, next);
- setSnapshots(next);
- lastSnapshotContentRef.current = memoHtml;
- }, [caseId, hasContent, memoHtml, summary, lastSavedState]);
+   if (!caseId || caseId !== snapshotState.caseId || readOnly || !savedMemo) return;
+   if (!stripHtmlTags(savedMemo.memoHtml).trim()) return;
+   const current = readSnapshots(caseId);
+   if (current[0]?.memoHtml === savedMemo.memoHtml) return;
+   const previous = current.filter(snapshot => snapshot.memoHtml !== savedMemo.memoHtml);
+   const next = [savedMemo, ...previous].slice(0, MAX_LOCAL_MEMO_SNAPSHOTS);
+   writeSnapshots(caseId, next);
+   setSnapshots(next);
+ }, [caseId, readOnly, savedMemo, snapshotState.caseId]);
 
  useEffect(() => {
- if (aiJob?.status ==='Failed' && aiJob.errorMessage) {
- setGenerationError(aiJob.errorMessage);
- }
- }, [aiJob]);
+   if (previewSnapshot) historyHeadingRef.current?.focus();
+ }, [previewSnapshot]);
 
-const handleInput = () => {
- if (editorRef.current) {
- const html = sanitizeHtml(editorRef.current.innerHTML);
- dispatch(hydrateStep({ stepNumber: 5, result: html }));
- debouncedSave(html);
- }
+ useEffect(() => {
+   if (isEditingApprovedMemo && !isEditorReadOnly) editorRef.current?.focus();
+ }, [isEditingApprovedMemo, isEditorReadOnly]);
+
+ useEffect(() => {
+   const heading = viewHeadingRef.current;
+   if (!focusViewHeading.current || !heading) return;
+   focusViewHeading.current = false;
+   heading.focus({ preventScroll: true });
+   heading.scrollIntoView({ block: 'start' });
+ }, [isReviewingContent]);
+
+ const changeMemoView = (review: boolean) => {
+   setApprovedEdit(null);
+   focusViewHeading.current = true;
+   setShowReview(review);
  };
 
- const downloadDocx = async () => {
- const html = editorRef.current?.innerHTML || memoHtml;
- if (!html) return;
- const doc = buildDocxFromHtml(html);
- const blob = await Packer.toBlob(doc);
- const url = URL.createObjectURL(blob);
- const a = document.createElement('a');
- a.href = url;
- a.download ='مذكرة_دفاع.docx';
- a.click();
- URL.revokeObjectURL(url);
+ const handleInput = () => {
+   if (!editorRef.current || isEditorReadOnly || approvalLock.current) return;
+   const editedHtml = sanitizeHtml(editorRef.current.innerHTML) || '<p><br></p>';
+   if (isEditingApprovedMemo) {
+     if (editedHtml === sanitizeHtml(memoHtml)) return;
+     setApprovedEdit(null);
+   }
+   setApprovalError(null);
+   dispatch(hydrateStep({ stepNumber: 5, result: editedHtml }));
  };
 
- const approveAndDownload = () => {
- handleSave();
- downloadDocx();
+ const pasteIntoMemo = (event: ClipboardEvent<HTMLDivElement>) => {
+   const editor = event.currentTarget;
+   const editorDocument = editor.ownerDocument;
+   if (isEditorReadOnly || approvalLock.current || editorDocument.activeElement !== editor) return;
+
+   const clipboardHtml = event.clipboardData.getData('text/html');
+   if (!clipboardHtml) return;
+   const cleanHtml = sanitizeHtml(clipboardHtml);
+   const content = cleanHtml || event.clipboardData.getData('text/plain');
+
+   // Native insertion preserves the caret and undo history after filtering clipboard markup.
+   if (content && editorDocument.execCommand(cleanHtml ? 'insertHTML' : 'insertText', false, content)) {
+     event.preventDefault();
+   }
  };
 
- const showGenerateButton = !hasContent && !isGenerating && summary && hasApprovedDefenses;
- const showRegenerateButton = hasContent && !isGenerating;
-
- const sidebarStatusValue = (() => {
- if (isGenerating) return'قيد الإنشاء بالذكاء الاصطناعي';
- if (hasContent) return'تم الإنشاء بالذكاء الاصطناعي — جاهزة للمراجعة';
- if (summary) return'جاهزة للإنشاء';
- return'قيد الانتظار';
- })();
-
- const sidebarStatusTone:'accent' |'success' |'danger' = (() => {
- if (isGenerating) return'accent';
- if (hasContent) return'success';
- return'accent';
- })();
-
- const editorStyle: React.CSSProperties = {
- padding:'clamp(20px, 4vw, 40px)',
- width:'100%',
- minHeight:'50vh',
- caretColor:'var(--main-color)',
- lineHeight: 2,
- fontSize:'1rem',
- color:'var(--title-color)',
+ const approveMemo = async () => {
+   if (approvalDate || readOnly) return;
+   if (!caseId || !hasMemoText || approvalLock.current || isSaving || isGenerating) return;
+   approvalLock.current = true;
+   setApproving(true);
+   setApprovalError(null);
+   try {
+     const receipt = await dispatch(smartAnalysisThunks.saveDraftStep({
+       routeId: caseId, stepNumber: 5, payload: { memoHtml, isApproved: true, outputs: smartOutputs },
+     })).unwrap();
+     if (!receipt?.lastSavedAt) throw new Error('Missing approval receipt');
+     dispatch(hydrateStep({ stepNumber: 5, result: { memoHtml, isApproved: true, approvedAt: receipt.lastSavedAt } }));
+     sileo.success({ title: 'تم اعتماد المذكرة وحفظ نسخة في سجل القضية.' });
+   } catch {
+     setApprovalError('تعذّر تأكيد اعتماد المذكرة. أعد المحاولة.');
+   } finally {
+     approvalLock.current = false;
+     setApproving(false);
+   }
  };
 
- if (isGenerating) {
+ const cannotSave = approving || isSaving || !hasMemoText;
+
+ if (isGenerating && !hasMemoText) {
  return (
  <SmartAnalysisLoader
  title="جاري إنشاء مذكرة الدفاع بالذكاء الاصطناعي..."
  subtitle="يقوم النظام بتحليل الدفوع والطلبات وصياغة مذكرة دفاع شاملة ومفصلة. قد تستغرق هذه العملية دقيقة أو أكثر."
- steps={DEFENSE_MEMO_STEPS}
- activeStepIndex={4}
+ steps={[]}
  />
  );
  }
 
+ const confirmPoints = (
+   <AiPointConfirmDialog isOpen={isRegenConfirmOpen} onCancel={() => setIsRegenConfirmOpen(false)}
+     onConfirm={() => { void submitMemo(repeatIntent); }} repeatIntent={repeatIntent}
+     pointCost={memoPointCost} balance={aiPointBalance} isSubmitting={isSubmitting || isGenerating} />
+ );
+
+ if (isReviewingContent) {
+   const submitLabel = generationFailed ? 'إعادة المحاولة' : hasContent ? 'أعد إنشاء المسودة' : 'أنشئ المسودة';
+   return (
+     <section className="office-panel office-memo-stage">
+       <div className="office-panel-head">
+         <h2 ref={viewHeadingRef} tabIndex={-1} className="office-memo-view-heading">راجع محتوى المذكرة</h2>
+         {hasContent && <button className="office-link" type="button" onClick={() => changeMemoView(false)}>العودة للمذكرة المحفوظة</button>}
+       </div>
+       <div className="office-memo-review">
+         <section>
+           <div className="office-panel-head">
+             <h3>الدفوع المختارة ({selectedDefenses.length.toLocaleString('ar-EG')})</h3>
+             {!readOnly && <button type="button" className="office-link" onClick={onEditDefenses}>تعديل الدفوع</button>}
+           </div>
+           {selectedDefenses.length ? <ul>{selectedDefenses.map(defense => <li key={defense.id}>{defense.defenseTitle}</li>)}</ul>
+             : <p className="office-memo-muted">حلّل واختر دفعًا واحدًا على الأقل.</p>}
+         </section>
+         <section>
+           <div className="office-panel-head">
+             <h3>الطلبات المختارة ({selectedRequests.length.toLocaleString('ar-EG')})</h3>
+             {!readOnly && <button type="button" className="office-link" onClick={onEditRequests}>تعديل الطلبات</button>}
+           </div>
+           {selectedRequests.length ? <ul>{selectedRequests.map(request => (
+             <li key={request.id}>{request.requestLevel && <strong>{request.requestLevel} · </strong>}{request.requestText}</li>
+           ))}</ul> : <p className="office-memo-muted">اختر طلبًا واحدًا على الأقل.</p>}
+         </section>
+       </div>
+       {generationError && <p role="alert" className="office-memo-error">{generationError}</p>}
+       {!readOnly && (
+         <div className="office-memo-stage-footer">
+           <p className="office-memo-muted">تكلفة الإنشاء حتى نقطة واحدة حسب حساب المسار.</p>
+           <AnalysisStageActionButton label={isSubmitting ? 'جارٍ بدء الإنشاء…' : submitLabel}
+             icon={IoSparklesOutline} disabled={!canGenerate || isSubmitting || isSaving} isBusy={isSubmitting}
+             onClick={() => {
+               if (generationFailed) confirmRepeat('RetryAfterFailure');
+               else if (hasContent) confirmRepeat('RegenerateAfterSuccess');
+               else void submitMemo();
+             }} />
+         </div>
+       )}
+       {confirmPoints}
+     </section>
+   );
+ }
+
+ const downloadAction = hasMemoText && (
+   <AnalysisStageActionButton
+     label={docxError ? 'إعادة تجهيز ملف Word' : isDocxReady ? 'تنزيل ' + versionLabel + ' Word' : 'جارٍ تجهيز ملف Word…'}
+     icon={IoCloudDownloadOutline} onClick={docxError ? retryDocx : () => downloadDocx(fileName(versionLabel))}
+     disabled={approving || (!docxError && !isDocxReady)}
+     variant={approvalDate || readOnly ? 'primary' : 'secondary'} />
+ );
+ const localHistory = snapshots.filter(item => item.memoHtml !== memoHtml);
+ const isVisibleMemoEmpty = previewSnapshot
+   ? !stripHtmlTags(sanitizeHtml(previewSnapshot.memoHtml)).trim()
+   : !hasMemoText;
+
+ const closePreview = () => {
+   setPreviewSnapshot(null);
+   requestAnimationFrame(() => toolsSummaryRef.current?.focus());
+ };
+
+ const restorePreview = () => {
+   if (!previewSnapshot || readOnly || isSaving || approvalLock.current) return;
+   setApprovalError(null);
+   dispatch(hydrateStep({ stepNumber: 5, result: sanitizeHtml(previewSnapshot.memoHtml) }));
+   closePreview();
+ };
+
  return (
- <UnifiedStepShell
- isLoading={false}
- hasFailed={false}
- steps={DEFENSE_MEMO_STEPS}
- currentStepIndex={4}
- title="المذكرة الختامية"
- actions={
- <div className="flex items-center gap-2">
- <span className="text-xs app-text-subtle">
- آخر حفظ: {lastSavedStr}
- </span>
- </div>
- }
- sidebar={
- <>
- <AnalysisStageSidebarCard
- label="حالة المذكرة"
- value={sidebarStatusValue}
- description={summary ? `القضية رقم ${summary.caseNumber} — ${summary.courtName}` :'في انتظار اكتمال البيانات'}
- tone={sidebarStatusTone}
- icon={<IoCheckmarkCircleOutline />}
- />
-
- {snapshots.length > 0 && (
- <div className="rounded-xl border app-border dark:app-border-strong bg-white dark:app-surface-muted p-4">
- <h3 className="text-sm font-bold text-[var(--title-color)] mb-3">نسخ التشغيل</h3>
- <div className="flex flex-col gap-2">
- {snapshots.map((snapshot, index) => (
- <button
- key={snapshot.id}
- type="button"
- onClick={() => {
- if (editorRef.current) editorRef.current.innerHTML = sanitizeHtml(snapshot.memoHtml);
- dispatch(hydrateStep({ stepNumber: 5, result: snapshot.memoHtml }));
- }}
- className="flex items-center justify-between gap-3 rounded-lg border app-border dark:app-border-strong px-3 py-2 text-xs font-bold app-text-subtle hover:border-[var(--main-color)]"
- >
- <span>نسخة {snapshots.length - index}</span>
- <span>{new Date(snapshot.createdAt).toLocaleString('ar-EG')}</span>
- </button>
- ))}
- </div>
- </div>
- )}
-
- {generationError && (
- <div className="p-3 rounded-lg bg-[var(--danger-soft)] dark:bg-red-950/30 border border-[var(--danger-soft)] dark:border-red-800/50 text-sm text-[var(--danger-color)] dark:text-red-300">
- <p className="font-bold mb-1">حدث خطأ أثناء الإنشاء</p>
- <p>{generationError}</p>
- <button
- onClick={handleRetryAiMemo}
- disabled={isGenerating}
- className="mt-2 px-3 py-1.5 bg-[var(--danger-soft)] dark:bg-red-900/40 hover:bg-red-200 dark:hover:bg-red-900/60 rounded text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
- >
- إعادة المحاولة
- </button>
- </div>
- )}
-
- <div className="flex flex-col gap-3">
- {showGenerateButton && (
- <AnalysisStageActionButton
- label="إنشاء المذكرة بالذكاء الاصطناعي"
- icon={IoSparklesOutline}
- onClick={handleOpenMemoConfirm}
- disabled={!hasApprovedDefenses}
- variant="primary"
- />
- )}
-
- {!hasApprovedDefenses && !hasContent && summary && (
- <p className="text-xs text-amber-600 dark:text-amber-400 text-center">
- يجب تحليل دفع واحد على الأقل قبل إنشاء المذكرة
- </p>
- )}
-
- {showRegenerateButton && (
- <AnalysisStageActionButton
- label="إعادة إنشاء المذكرة"
- icon={IoRefreshOutline}
- onClick={handleRegenerateAiMemo}
- disabled={isGenerating}
- variant="secondary"
- />
- )}
-
- {hasContent && (
- <>
- <AnalysisStageActionButton
- label="تحميل المذكرة (.docx)"
- icon={IoCloudDownloadOutline}
- onClick={downloadDocx}
- variant="secondary"
- />
-
- <AnalysisStageActionButton
- label="حفظ التعديلات"
- icon={IoSaveOutline}
- onClick={handleSave}
- disabled={isSaving}
- variant="secondary"
- />
-
- <AnalysisStageActionButton
- label={isSaving ?'جاري الحفظ والتحميل...' :'اعتماد المذكرة'}
- icon={IoCheckmarkCircleOutline}
- onClick={approveAndDownload}
- disabled={isSaving}
- variant="primary"
- />
- </>
- )}
- </div>
- </>
- }
- >
- {hasContent && (
- <AnalysisStageDocumentCard
- label="مسودة مذكرة الدفاع"
- badge="ذكاء اصطناعي"
- badgeTone="accent"
- >
- <div
- ref={editorRef}
- style={editorStyle}
- className="memo-editor focus:ring-2 focus:ring-[var(--main-color)] focus:ring-offset-2 rounded-lg"
- contentEditable
- suppressContentEditableWarning
- dir="rtl"
- spellCheck={false}
- onInput={handleInput}
- />
- </AnalysisStageDocumentCard>
- )}
-
- {!hasContent && !isGenerating && (
- <div className="flex flex-col items-center justify-center py-16 text-center">
- <IoSparklesOutline className="text-5xl text-gray-300 dark:app-text-muted mb-4" />
- <p className="text-sm app-text-subtle dark:app-text-subtle mb-2">لم يتم إنشاء المذكرة بعد</p>
- {summary && hasApprovedDefenses && (
- <p className="text-xs app-text-subtle dark:app-text-subtle">اضغط على زر"إنشاء المذكرة بالذكاء الاصطناعي" للبدء</p>
- )}
- </div>
- )}
- <AiPointConfirmDialog
- isOpen={isRegenConfirmOpen}
- onCancel={() => setIsRegenConfirmOpen(false)}
- onConfirm={performRegenerateAiMemo}
- repeatIntent={repeatIntent}
- pointCost={memoPointCost}
- balance={aiPointBalance}
- isSubmitting={isGenerating}
- />
- <MemoConfirmModal
- isOpen={isMemoConfirmOpen}
- onClose={() => setIsMemoConfirmOpen(false)}
- onConfirm={handleMemoConfirmSubmit}
- defensesFormal={defenses?.defensesFormal || []}
- defensesSubstantive={defenses?.defensesSubstantive || []}
- defensesEvidentiary={defenses?.defensesEvidentiary || []}
- explanationsCache={explanationsCache}
- finalRequests={finalRequirements?.finalPrayers || []}
- isLoading={isGenerating}
- />
- </UnifiedStepShell>
+   <section className="office-memo-work" aria-label="المذكرة الختامية">
+     {!isGenerating && generationError && (
+       <div className="office-memo-regeneration">
+         <p role="alert" className="office-memo-error">{generationError}</p>
+         {hasMemoText && <p className="office-memo-muted">المسودة الحالية لسه موجودة.</p>}
+         {generationFailed && canGenerate && !previewSnapshot && (
+           <button type="button" className="office-link min-h-11" onClick={() => changeMemoView(true)}>راجع الاختيارات وأعد المحاولة</button>
+         )}
+       </div>
+     )}
+     {isGenerating ? (
+       <p role="status" className="office-memo-regeneration">جارٍ إنشاء نسخة جديدة. المسودة الحالية متاحة للقراءة.</p>
+     ) : <div className="office-memo-actions" aria-label="إجراءات المذكرة">
+       {previewSnapshot ? (
+         <>
+           <div className="office-memo-primary">
+             <AnalysisStageActionButton label="استرجاع كمسودة" icon={IoRefreshOutline}
+               onClick={restorePreview} disabled={readOnly || approving || isSaving} />
+           </div>
+           <button type="button" className="office-link min-h-11 self-center" onClick={closePreview}>العودة للمذكرة الحالية</button>
+         </>
+       ) : <div className="office-memo-primary">
+         {hasMemoText && !readOnly && !approvalDate && (
+           <AnalysisStageActionButton label={approving ? 'جارٍ اعتماد المذكرة…' : 'اعتماد المذكرة'}
+             icon={IoCheckmarkCircleOutline} onClick={approveMemo} disabled={cannotSave} isBusy={approving} />
+         )}
+         {(approvalDate || readOnly) && downloadAction}
+       </div>}
+       {approvalDate && hasMemoText && !readOnly && !previewSnapshot && (
+         <button type="button" className="office-link min-h-11" aria-controls={editorId}
+           disabled={approving || isSaving}
+           onClick={() => setApprovedEdit(isEditingApprovedMemo ? null : { caseId, approvedAt: approvalDate })}>
+           {isEditingApprovedMemo ? 'رجوع للعرض' : 'تعديل كمسودة'}
+         </button>
+       )}
+       {!readOnly && (
+         <details className="office-memo-tools" hidden={!!previewSnapshot}>
+           <summary ref={toolsSummaryRef}>أدوات المذكرة</summary>
+           {!approvalDate && downloadAction}
+           {canGenerate && (
+             <AnalysisStageActionButton label="إعادة إنشاء المذكرة" icon={IoRefreshOutline}
+               onClick={() => changeMemoView(true)}
+               disabled={approving || isSaving || isSubmitting} variant="secondary" />
+           )}
+           {localHistory.map((snapshot, index) => (
+             <button key={snapshot.id} type="button" className="office-link" disabled={approving || isSaving}
+               onClick={() => {
+                 setApprovedEdit(null);
+                 setPreviewSnapshot(snapshot);
+               }}>
+               {`مسودة سابقة ${(index + 1).toLocaleString('ar-EG')} · ${new Date(snapshot.createdAt).toLocaleString('ar-EG')}`}
+             </button>
+           ))}
+         </details>
+       )}
+     </div>}
+     {approvalError && <p role="alert" className="office-memo-error">{approvalError}</p>}
+     {docxError && <p role="alert" className="office-memo-error">{docxError}</p>}
+     <section className="office-panel office-memo-document">
+       <div className="office-panel-head">
+         {previewSnapshot ? (
+           <>
+             <h2 ref={historyHeadingRef} tabIndex={-1}>معاينة مسودة سابقة</h2>
+             <span>{new Date(previewSnapshot.createdAt).toLocaleString('ar-EG')}</span>
+           </>
+         ) : (
+           <>
+             <h2 ref={viewHeadingRef} tabIndex={-1} className="office-memo-view-heading">
+               {isGenerating ? 'المسودة الحالية' : 'المذكرة الختامية'}
+             </h2>
+             {approvalDate && <span>اعتمدت في {new Date(approvalDate).toLocaleString('ar-EG')}</span>}
+           </>
+         )}
+         <OfficeReader title="مذكرة الدفاع" read={() => editorRef.current?.innerText || ''}/>
+       </div>
+       {isEditingApprovedMemo && !isEditorReadOnly && (
+         <p id={approvedEditHintId} className="office-memo-muted office-memo-edit-hint">
+           تعديلاتك هتتحفظ كمسودة. النسخة المعتمدة موجودة في سجل القضية.
+         </p>
+       )}
+       {isVisibleMemoEmpty && (isEditorReadOnly ? <SanitizedContentEmpty /> : (
+         <p className="office-draft-empty" id={emptyHintId}>المذكرة فارغة. اكتب النص في المساحة بالأسفل.</p>
+       ))}
+       <div ref={editorRef} id={editorId} className="memo-editor office-memo-editor" contentEditable={!isEditorReadOnly}
+         hidden={isEditorReadOnly && isVisibleMemoEmpty} data-empty={isVisibleMemoEmpty}
+         role="textbox" aria-label="نص مذكرة الدفاع" aria-multiline="true" aria-readonly={isEditorReadOnly}
+         aria-describedby={isEditorReadOnly ? undefined : isEditingApprovedMemo ? approvedEditHintId :
+           isVisibleMemoEmpty ? emptyHintId : undefined}
+         suppressContentEditableWarning dir="rtl" spellCheck={false} onInput={handleInput} onPaste={pasteIntoMemo} />
+     </section>
+     {confirmPoints}
+   </section>
  );
 };
 

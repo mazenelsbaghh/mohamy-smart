@@ -37,6 +37,7 @@ type InternalRegulationsState = {
  pageNumber: number;
  totalPages: number;
  loading: 'idle' | 'pending' | 'succeeded' | 'failed';
+ listRequest?: string;
  saving: boolean;
  ocrSaving: boolean;
  error: string | null;
@@ -66,9 +67,9 @@ const buildInternalRegulationsUrl = ({ search, includeArchived, page, pageSize }
 
 export const fetchInternalRegulations = createAsyncThunk(
  'internalRegulations/fetchAll',
- async ({ search, includeArchived = false, page = 1, pageSize = 10 }: FetchArgs = {}, { rejectWithValue }) => {
+ async ({ search, includeArchived = false, page = 1, pageSize = 10 }: FetchArgs = {}, { rejectWithValue, signal }) => {
  try {
- const response = await api.get<ApiResponse<PagedResponse<TInternalRegulation>>>(buildInternalRegulationsUrl({ search, includeArchived, page, pageSize }));
+ const response = await api.get<ApiResponse<PagedResponse<TInternalRegulation>>>(buildInternalRegulationsUrl({ search, includeArchived, page, pageSize }), { signal });
  if (response.data.succeeded) {
  const firstPage = response.data.data;
  const requestedEnd = page + Math.max(1, Math.ceil(pageSize / Math.max(firstPage.pageSize, 1))) - 1;
@@ -83,7 +84,7 @@ export const fetchInternalRegulations = createAsyncThunk(
  includeArchived,
  page: nextPage,
  pageSize,
- })))
+ }), { signal }))
  );
 
  const remainingPages: TInternalRegulation[] = [];
@@ -213,11 +214,13 @@ const internalRegulationsSlice = createSlice({
  },
  extraReducers: (builder) => {
  builder
- .addCase(fetchInternalRegulations.pending, (state) => {
+ .addCase(fetchInternalRegulations.pending, (state, action) => {
+ state.listRequest = action.meta.requestId;
  state.loading ='pending';
  state.error = null;
  })
  .addCase(fetchInternalRegulations.fulfilled, (state, action) => {
+ if (state.listRequest !== action.meta.requestId) return;
  state.loading ='succeeded';
  state.regulations = action.payload.data;
  state.totalRecords = action.payload.totalRecords;
@@ -225,6 +228,11 @@ const internalRegulationsSlice = createSlice({
  state.totalPages = action.payload.totalPages;
  })
  .addCase(fetchInternalRegulations.rejected, (state, action) => {
+ if (state.listRequest !== action.meta.requestId) return;
+ if (action.meta.aborted) {
+ state.loading = 'idle';
+ return;
+ }
  state.loading ='failed';
  state.error = action.payload as string;
  })

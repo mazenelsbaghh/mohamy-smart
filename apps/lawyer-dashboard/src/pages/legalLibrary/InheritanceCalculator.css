@@ -1,17 +1,31 @@
-section.inheritance-calculator .estate-card {
-    margin-bottom: 1.5rem;
+section.inheritance-calculator {
+    font-size: 19px;
+    line-height: 1.55;
 }
-
-section.inheritance-calculator .estate-inputs {
+.inheritance-calculator .office-heading p { color: var(--inheritance-trail, #686b60); }
+.dark .inheritance-calculator {
+    --inheritance-trail: var(--office-muted);
+}
+.inheritance-calculator .estate-card { padding-block: 18px 16px; }
+.inheritance-panel :is(.estate-card, .heir-card, .results-card) h2 { margin-bottom: 14px; }
+.inheritance-panel .office-field { margin: 0; }
+.inheritance-panel .office-field > input { height: calc(1.55em + 28px); }
+.inheritance-panel .office-field > input[aria-invalid=true] { border-color: var(--danger-text); }
+.inheritance-panel .office-field > input::placeholder { color: var(--office-text); opacity: 1; }
+.inheritance-panel .estate-inputs {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 13px;
 }
-
-@media (min-width: 768px) {
-    section.inheritance-calculator .estate-inputs {
-        grid-template-columns: repeat(3, 1fr);
-    }
+.inheritance-panel .inheritance-next { margin-top: 18px; flex-direction: row-reverse; }
+.inheritance-panel .inheritance-next svg { width: 17px; height: 17px; }
+.inheritance-panel .estate-card .inheritance-next { margin-top: 52px; }
+.inheritance-panel .inheritance-error { margin-top: 12px; color: var(--danger-text); }
+@media (max-width: 760px) {
+    .inheritance-panel .office-numbered-steps { gap: 8px; margin-block-start: 0; }
+    .inheritance-calculator .estate-card { padding-block: 0; }
+    .inheritance-panel .estate-card .inheritance-next { margin-top: 24px; }
 }
 
 section.inheritance-calculator .heir-card {
@@ -231,12 +245,6 @@ section.inheritance-calculator .warnings-list p {
 
 .dark section.inheritance-calculator .warnings-list p {
     color: #ffb74d;
-}
-
-section.inheritance-calculator .error-message {
-    color: var(--danger-color);
-    font-size: 0.85rem;
-    margin-top: 0.5rem;
 }
 
 section.inheritance-calculator .empty-results {

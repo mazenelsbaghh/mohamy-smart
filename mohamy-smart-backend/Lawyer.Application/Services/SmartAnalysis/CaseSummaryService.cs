@@ -1,6 +1,8 @@
+using Microsoft.EntityFrameworkCore;
 using Lawyer.Application.Common;
 using Lawyer.Application.Dtos.SmartAnalysis;
 using Lawyer.Application.IServices;
+using Lawyer.Core.Enum;
 using Lawyer.Core.Exceptions;
 using Lawyer.Core.IRepositories;
 using Microsoft.Extensions.Configuration;
@@ -69,6 +71,34 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 },
                 RequestText = prayer.RequestText
             };
+        }
+
+        private static bool TryReadMemoDraft(string? payload, out bool isApproved)
+        {
+            isApproved = false;
+            if (string.IsNullOrWhiteSpace(payload)) return false;
+
+            try
+            {
+                using var document = JsonDocument.Parse(payload);
+                var value = document.RootElement;
+                if (value.ValueKind == JsonValueKind.String)
+                    return !string.IsNullOrWhiteSpace(value.GetString());
+
+                if (value.ValueKind != JsonValueKind.Object ||
+                    !(value.TryGetProperty("memoHtml", out var html) || value.TryGetProperty("MemoHtml", out html)) ||
+                    html.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(html.GetString()))
+                    return false;
+
+                isApproved = value.TryGetProperty("isApproved", out var approved) && approved.ValueKind == JsonValueKind.True;
+                return true;
+            }
+            catch (JsonException)
+            {
+                // Legacy drafts may be stored directly rather than wrapped in JSON.
+                var raw = payload.TrimStart();
+                return !raw.StartsWith('{') && !raw.StartsWith('[');
+            }
         }
 
         public async Task<Result<CaseSmartAnalysisSummaryDto>> GetCaseSmartAnalysisSummaryAsync(
@@ -174,24 +204,34 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     }).ToList();
                 }
 
-                var draftJob = await _unitOfWork.Repository<Core.Models.AiJob>()
-                    .FirstOrDefaultAsync(x => x.CaseId == caseId && x.StepType == Core.Enum.AiStepType.DefenseMemoDraft, cancellationToken);
-                
-                if (draftJob != null)
-                {
-                    summary.DefenseMemoDraft = draftJob.ResultJson;
-                    summary.LastSavedAt = draftJob.CompletedAt ?? draftJob.CreatedAt;
+                var memoJobs = _unitOfWork.Repository<Core.Models.AiJob>().AsQueryable()
+                    .Where(x => x.CaseId == caseId && x.StepType == AiStepType.DefenseMemoDraft)
+                    .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
+                    .Select(x => new { x.ResultJson, x.Status, x.CompletedAt, x.CreatedAt });
 
-                    if (!string.IsNullOrEmpty(draftJob.ResultJson))
-                    {
-                        try
-                        {
-                            using var doc = System.Text.Json.JsonDocument.Parse(draftJob.ResultJson);
-                            summary.IsMemoApproved = doc.RootElement.TryGetProperty("isApproved", out var approvedEl) && approvedEl.GetBoolean();
-                        }
-                        catch { }
-                    }
+                await foreach (var job in memoJobs.AsAsyncEnumerable().WithCancellation(cancellationToken))
+                {
+                    var savedAt = job.CompletedAt ?? job.CreatedAt;
+                    summary.LastSavedAt ??= savedAt;
+                    if (job.Status is AiJobStatus.Queued or AiJobStatus.Processing ||
+                        !TryReadMemoDraft(job.ResultJson, out var isApproved))
+                        continue;
+
+                    summary.DefenseMemoDraft = job.ResultJson;
+                    summary.LastSavedAt = savedAt;
+                    summary.IsMemoApproved = isApproved;
+                    break;
                 }
+
+                var latestContentSavedAt = defenses.Select(defense => defense.Updated ?? (DateTime?)defense.Created)
+                    .Concat(finalPrayers.Select(prayer => prayer.Updated ?? (DateTime?)prayer.Created))
+                    .Append(factAnalysis?.Updated ?? factAnalysis?.Created)
+                    .Append(string.IsNullOrWhiteSpace(summary.DefenseMemoDraft) ? null : summary.LastSavedAt)
+                    .Where(timestamp => timestamp > DateTime.MinValue)
+                    .Max();
+                summary.LatestContentSavedAt = latestContentSavedAt.HasValue
+                    ? DateTime.SpecifyKind(latestContentSavedAt.Value, DateTimeKind.Utc)
+                    : null;
 
                 _logger.LogInformation("Retrieved smart analysis summary for Case ID: {CaseId}", caseId);
 

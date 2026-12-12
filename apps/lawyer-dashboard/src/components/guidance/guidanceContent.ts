@@ -171,7 +171,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  'إذا ظهرت القوائم فارغة فانتقل إلى القضايا أو الموكلين لإضافة البيانات الأساسية.',
  'لو فشل تحميل الإحصائيات استخدم إعادة المحاولة قبل اتخاذ قرار مبني على الأرقام.',
  ],
- tourSteps: manualTour('إدارة القضايا الجارية', 'إدارة الموكلين', 'مواعيد اليوم'),
+ tourSteps: manualTour('إدارة القضايا الجارية', 'إدارة الموكلين', 'مواعيد'),
  },
  cases: {
  key:'cases',
@@ -256,7 +256,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  defenseMemo: {
  key:'defenseMemo',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'جهز مذكرة دفاع على مراحل قابلة للمراجعة',
  summary:'مسار مذكرة الدفاع يحول الوقائع والدفوع والطلبات إلى مسودة منظمة يمكن تعديلها وتحميلها بعد مراجعتك.',
  primaryActions: [
@@ -279,7 +279,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  statementOfClaims: {
  key:'statementOfClaims',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'حوّل الوقائع إلى صحيفة دعوى منظمة',
  summary:'مسار صحيفة الدعوى يساعدك في تحديد الأطراف والطلبات والأساس القانوني ثم تجهيز مسودة صحيفة قابلة للمراجعة.',
  primaryActions: [
@@ -302,7 +302,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  appealBrief: {
  key:'appealBrief',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'استخرج أسباب الطعن من الحكم والوقائع',
  summary:'مسار الاستئناف أو الطعن يساعدك في تحليل الحكم والوقائع واستخراج أسباب قابلة للمناقشة قبل صياغة المذكرة.',
  primaryActions: [
@@ -325,7 +325,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  adminComplaint: {
  key:'adminComplaint',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'صغ شكوى إدارية واضحة وموجهة',
  summary:'هذا المسار يساعدك في ترتيب الوقائع وتحديد الجهة الإدارية والطلبات قبل إنشاء مسودة شكوى قابلة للإرسال.',
  primaryActions: [
@@ -348,7 +348,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  rulingAnalysis: {
  key:'rulingAnalysis',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'حلل الحكم قبل قرار الطعن أو التنفيذ',
  summary:'مسار تحليل الحكم يقرأ الأسباب والمنطوق لاستخراج نقاط القوة والضعف وفرص الطعن أو الخطوات التالية.',
  primaryActions: [
@@ -371,7 +371,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  legalWarning: {
  key:'legalWarning',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'أنشئ إنذارا قانونيا مبنيا على التزام محدد',
  summary:'مسار الإنذار القانوني يساعدك في تصنيف الالتزام وصياغة إنذار واضح يتضمن الواقعة والطلب والمهلة.',
  primaryActions: [
@@ -394,7 +394,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  execRequest: {
  key:'execRequest',
- eyebrow:'Workflow ذكي',
+ eyebrow:'إعداد المستند',
  title:'جهز طلب تنفيذ منظم من السند التنفيذي',
  summary:'هذا المسار يساعدك في تحويل الحكم أو السند التنفيذي إلى طلب تنفيذ يحتوي على البيانات والطلبات الأساسية.',
  primaryActions: [
@@ -470,7 +470,7 @@ export const guidanceContent: Record<GuidanceKey, PageGuidanceContent> = {
  },
  documents: {
  key:'documents',
- eyebrow:'OCR وAI',
+ eyebrow:'قراءة المستندات',
  title:'حوّل المستندات إلى نص قابل للعمل',
  summary:'صفحة المستندات تساعدك في رفع صور أو ملفات PDF لاستخراج النص، ثم استخدامه في إنشاء قضية أو تحضير بيانات العمل.',
  primaryActions: [

@@ -4,11 +4,11 @@ import { useParams } from'react-router-dom';
 import { IoArrowBackOutline } from'react-icons/io5';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
 import thunkSubmitAiJob from'../../../../../../redux/aiJobs/thunk/thunkSubmitAiJob';
+import { readAiJobSubmission } from '../../../../../../redux/aiJobs/aiJobsSlice';
 import { hydrateStep } from'../../../../../../redux/legalWarning/legalWarningSlice';
 import {
  UnifiedStepShell,
  AnalysisStageActionButton,
- AnalysisStageBanner,
  AnalysisStageSectionCard,
  AnalysisStageSidebarCard,
 } from'../../../../../../components/analysisWorkflow/UnifiedStepShell';
@@ -27,11 +27,13 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  const dispatch = useAppDispatch();
  const aiJobsState = useAppSelector((s) => s.aiJobs);
  const classification = useAppSelector((s) => s.legalWarning.outputs[1]);
- const job = aiJobsState.jobs['LegalWarningClassification'];
+ const stepType = 'LegalWarningClassification';
+ const job = aiJobsState.jobs[stepType];
+ const submission = readAiJobSubmission(aiJobsState, caseId, stepType);
 
  const isProcessingJob = job?.status ==='Queued' || job?.status ==='Processing';
  const isWaitingForHydration = job?.status ==='Completed' && !classification;
- const isLoading = isProcessingJob || isWaitingForHydration;
+ const isLoading = !submission?.errorMessage && (Boolean(submission) || isProcessingJob || isWaitingForHydration);
 
  const hasAutoSubmitted = useRef(false);
 
@@ -45,23 +47,22 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  }, [job?.status, job?.resultJson, classification, dispatch]);
 
  useEffect(() => {
- if (hasAutoSubmitted.current || classification || job) return;
- if (aiJobsState.loading ==='idle' || aiJobsState.loading ==='pending') return;
+ if (hasAutoSubmitted.current || classification || job || submission) return;
  hasAutoSubmitted.current = true;
  if (!caseId) return;
  dispatch(thunkSubmitAiJob({
  caseId,
- stepType:'LegalWarningClassification',
+ stepType,
  inputJson: buildAnalysisInput(caseId, selectedFacts),
  }));
- }, [classification, job, aiJobsState.loading, caseId, dispatch, selectedFacts]);
+ }, [classification, job, submission, caseId, dispatch, selectedFacts]);
 
  const handleRetry = () => {
  if (!caseId) return;
  hasAutoSubmitted.current = true;
  dispatch(thunkSubmitAiJob({
  caseId,
- stepType:'LegalWarningClassification',
+ stepType,
  inputJson: buildAnalysisInput(caseId, selectedFacts),
  }));
  };
@@ -69,8 +70,8 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  return (
  <UnifiedStepShell
  isLoading={isLoading}
- hasFailed={job?.status === 'Failed'}
- errorMessage={job?.errorMessage || 'تعذّر تصنيف الإنذار. أعد المحاولة.'}
+ hasFailed={Boolean(submission?.errorMessage) || job?.status === 'Failed'}
+ errorMessage={submission?.errorMessage || job?.errorMessage || 'تعذّر تصنيف الإنذار. أعد المحاولة.'}
  onRetry={handleRetry}
  loadingTitle="جاري تصنيف الإنذار وتحليل الالتزامات..."
  loadingSubtitle="يقوم النظام بدراسة وقائع القضية وتحديد نوع الإنذار والأساس القانوني المناسب."
@@ -94,13 +95,13 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  }
  >
  <AnalysisStageSectionCard label="نوع الإنذار">
- <span className="inline-block rounded-full px-4 py-1.5 text-sm font-bold bg-orange-100 text-orange-800">
+ <span className="office-analysis-result-tag">
  {classification?.warningType}
  </span>
  </AnalysisStageSectionCard>
 
  <AnalysisStageSectionCard label="الأساس القانوني">
- <span className="inline-block rounded-full px-3 py-1 text-xs font-bold app-surface-soft app-text-muted mb-3">
+ <span className="office-analysis-result-tag">
  {classification?.legalBasis?.type}
  </span>
  <p className="text-sm leading-relaxed app-text-muted">
@@ -115,9 +116,9 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  </AnalysisStageSectionCard>
 
  {classification?.recommendedAction && (
- <AnalysisStageBanner label="الإجراء الموصى به" icon="⚡">
+ <AnalysisStageSectionCard label="الإجراء الموصى به">
  <p>{classification?.recommendedAction}</p>
- </AnalysisStageBanner>
+ </AnalysisStageSectionCard>
  )}
  </UnifiedStepShell>
  );

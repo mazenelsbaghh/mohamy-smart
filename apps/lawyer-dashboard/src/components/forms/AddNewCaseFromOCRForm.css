@@ -1,0 +1,165 @@
+.office-case-entry-dialog {
+    --case-entry-inline: 36px;
+    --case-entry-selected: #f2f5eb;
+    --case-entry-selected-line: #bdc8b1;
+    --case-entry-error: #a32424;
+    font: 400 17px/1.55 Tajawal, sans-serif;
+}
+
+.dark .office-case-entry-dialog {
+    --case-entry-selected: #333c2f;
+    --case-entry-selected-line: #5e6f59;
+    --case-entry-error: #ffa8a8;
+}
+
+.office-case-entry-dialog .office-modal-body {
+    background: var(--office-surface);
+    scroll-padding-block-end: 90px;
+}
+.office-case-entry { display: grid; gap: 20px; padding-block-start: 14px; }
+.office-case-entry :is(h2, legend),
+.office-append-review > h3 { font-size: 23px; font-weight: 800; line-height: 1.3; }
+.office-case-entry h3,
+.office-case-entry-attachments h4 { font-size: 18px; font-weight: 700; }
+.office-case-entry-muted,
+.office-case-entry-matches small { color: var(--office-muted); }
+.office-case-client-option,
+.office-case-client-confirmation {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    overflow-wrap: anywhere;
+}
+.office-case-client-option { justify-content: space-between; }
+.office-case-client-option small { color: var(--office-muted); }
+.office-case-client-confirmation { color: var(--office-text); font-size: 14px; }
+.office-manual-preparation { border-block-start: 1px solid var(--office-line); padding-block-start: 12px; }
+.office-manual-preparation summary { cursor: pointer; font-weight: 700; }
+.office-manual-preparation > .office-field { margin-block: 12px; }
+.office-case-entry-error { margin-block-start: 12px; color: var(--case-entry-error); }
+.office-save-facts-error { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.office-append-review {
+    padding-block-start: 14px;
+    overflow-wrap: anywhere;
+}
+.office-append-review .office-field { margin-block: 16px; }
+.office-append-review textarea {
+    max-height: 35dvh;
+    min-height: 115px;
+    resize: vertical;
+}
+
+.office-case-entry-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-block-start: 14px;
+}
+.office-case-entry-options label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 54px;
+    padding: 12px 15px;
+    border: 1px solid var(--office-line);
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.office-case-entry-options label[data-selected=true] {
+    background: var(--case-entry-selected);
+    border-color: var(--case-entry-selected-line);
+    font-weight: 700;
+}
+.office-case-entry-options input { accent-color: #364033; flex: none; }
+.office-case-entry-options label:has(input:focus-visible),
+.office-append-review > h3:focus-visible,
+.office-case-entry-dialog :is(button, a):focus-visible {
+    outline: 2px solid #647d60;
+    outline-offset: 2px;
+}
+.office-case-entry-matches {
+    display: grid;
+    gap: 8px;
+    max-height: min(280px, 45dvh);
+    overflow: auto;
+}
+.office-case-entry-matches button { justify-content: space-between; overflow-wrap: anywhere; }
+.office-case-entry-matches small { direction: ltr; white-space: nowrap; }
+.office-case-entry-matches button[data-selected=true] {
+    border-color: var(--case-entry-selected-line);
+    background: var(--case-entry-selected);
+}
+.office-case-entry-match-selected { display: block; color: var(--office-muted); font-size: 14px; }
+.office-case-entry-section {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    isolation: isolate;
+}
+.office-case-entry-section + .office-case-entry-section,
+.office-case-entry-client {
+    border-top: 1px solid var(--office-line);
+    padding-block-start: 18px;
+}
+.office-case-entry-client { display: grid; gap: 12px; }
+.office-case-entry .office-case-entry-number { direction: ltr; text-align: right; }
+.office-case-entry .office-case-entry-missing {
+    min-height: 32px;
+    width: fit-content;
+    color: var(--office-muted);
+    font-size: 15px;
+}
+.office-case-entry-dialog .office-case-entry [data-slot=label] { font-size: 17px; }
+.office-case-entry-dialog .office-case-entry :is([data-invalid=true] [data-slot=input-wrapper], [data-invalid=true][data-slot=trigger]) {
+    border-color: var(--case-entry-error);
+}
+.office-case-entry-dialog .office-case-entry [data-slot=error-message] { color: var(--case-entry-error); }
+.office-case-entry-attachments ul { list-style: disc; padding-inline-start: 24px; overflow-wrap: anywhere; }
+.office-case-entry-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    gap: 12px 16px;
+}
+.office-case-entry-summary-wide { grid-column: 1 / -1; }
+.office-case-entry-summary dt { font-weight: 700; }
+.office-case-entry-summary dd { color: var(--office-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.office-case-entry-dialog .office-save-actions > .office-primary { flex-direction: row-reverse; }
+.office-case-entry-footer {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    margin-inline: calc(-1 * var(--case-entry-inline));
+    margin-block-end: -32px;
+    padding: 12px var(--case-entry-inline);
+    border-block-start: 1px solid var(--office-line);
+    background: var(--office-surface);
+}
+
+@media (max-width: 560px) {
+    .office-case-entry-options { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 540px) {
+    .office-case-entry-dialog { --case-entry-inline: 18px; }
+    .office-save-destination-dialog .office-modal-body {
+        scroll-padding-block-end: 80px;
+    }
+    .office-save-facts-footer {
+        position: sticky;
+        inset-block-end: 0;
+        z-index: 1;
+        margin-inline: -18px;
+        margin-block-end: -32px;
+        padding: 10px 18px;
+        gap: 8px;
+        border-block-start: 1px solid var(--office-line);
+        background: var(--office-surface);
+    }
+    .office-save-facts-footer > button { padding-inline: 14px; }
+    .office-case-entry-footer > :is(.office-primary, .office-secondary) {
+        padding-inline: 10px;
+        font-size: 16px;
+    }
+}

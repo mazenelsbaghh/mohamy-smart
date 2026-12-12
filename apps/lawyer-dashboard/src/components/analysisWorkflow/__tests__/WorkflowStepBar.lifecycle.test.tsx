@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -20,7 +20,7 @@ vi.mock('../../../redux/cases/thunk/thunkGetSingleCase', () => ({
 }));
 
 vi.mock('../../../hooks/useWorkflowSnapshotLoader', () => ({
-  useWorkflowSnapshotLoader: () => ({ snapshotModeRef: { current: false } }),
+  useWorkflowSnapshotLoader: () => ({ snapshotStatus: 'idle', retrySnapshot: vi.fn() }),
 }));
 
 vi.mock('../../../hooks/useAiJobSignalR', () => ({
@@ -44,7 +44,8 @@ vi.mock('../../../hooks/useWorkflowAutoSave', () => ({
   }),
 }));
 
-vi.mock('../workflowConstants', () => ({
+vi.mock('../workflowConstants', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workflowConstants')>(),
   WORKFLOW_TAB_CLASSNAMES: {},
   WORKFLOW_TAB_PROPS: {},
 }));
@@ -233,7 +234,7 @@ describe('WorkflowStepBar lifecycle', () => {
       { wrapper },
     );
 
-    expect(result.current.isClickableTab(0)).toBe(true);
+    await waitFor(() => expect(result.current.isClickableTab(0)).toBe(true));
     expect(result.current.isClickableTab(1)).toBe(true);
     expect(result.current.isClickableTab(2)).toBe(false);
     expect(result.current.isClickableTab(3)).toBe(false);

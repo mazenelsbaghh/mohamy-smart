@@ -61,13 +61,13 @@ const ExecStep1Classification = ({ nextStep, selectedFacts }: TExecStep1Props) =
  <>
  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
  <AnalysisStageSectionCard label="نوع الطلب التنفيذي">
- <span className="inline-block rounded-full px-4 py-1.5 text-sm font-bold bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300">
+ <span className="office-analysis-result-tag">
  {classification.requestType}
  </span>
  </AnalysisStageSectionCard>
 
  <AnalysisStageSectionCard label="درجة الأهمية / الاستعجال">
- <span className="inline-block rounded-full px-4 py-1.5 text-sm font-bold app-surface-soft dark:app-surface-soft app-text-muted">
+ <span className="office-analysis-result-tag">
  {classification.urgencyLevel ||'عادي'}
  </span>
  </AnalysisStageSectionCard>

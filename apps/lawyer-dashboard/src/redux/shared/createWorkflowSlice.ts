@@ -17,6 +17,7 @@ export interface WorkflowSliceConfig<TStepOutputs, TReducers extends SliceCaseRe
  ) => void;
  };
  maxSteps?: number;
+ syncSavedDraftSteps?: number[];
  reducers?: ValidateSliceCaseReducers<TypedWorkflowState<TStepOutputs>, TReducers>;
 }
 
@@ -352,6 +353,11 @@ export function createWorkflowSlice<TStepOutputs, TReducers extends SliceCaseRed
    .addCase(thunks.saveDraftStep.fulfilled, (state, action) => {
    state.loadingState.isAutoSaving = false;
    state.errorState.hasConcurrencyConflict = false;
+
+  const { routeId, stepNumber, payload } = action.meta.arg;
+  if (!state.isReadOnly && config.syncSavedDraftSteps?.includes(stepNumber) && (routeId === state.workflowId || routeId === state.caseId)) {
+  config.stepHydrators?.[stepNumber]?.(state, payload);
+  }
 
   if (action.payload?.lastSavedAt) {
   state.lastSavedAt = action.payload.lastSavedAt;

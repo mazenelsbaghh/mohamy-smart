@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Lawyer.Application.Dtos.Workflows;
 using Lawyer.Application.IServices;
 using Lawyer.Core.Exceptions;
@@ -40,8 +41,11 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     return Result<object>.Success(new { stepNumber, saved = true, lastSavedAt = DateTime.UtcNow.ToString("O") });
                 }
 
-                var draftJob = await _unitOfWork.Repository<Core.Models.AiJob>()
-                    .FirstOrDefaultAsync(x => x.CaseId == caseId && x.StepType == Core.Enum.AiStepType.DefenseMemoDraft, ct);
+                // Serialize the read/compare/write so two approvals cannot create two copies of the same edit.
+                await using var tx = await _unitOfWork.BeginSerializableTransactionAsync(ct);
+                var draftJob = await _unitOfWork.Repository<Core.Models.AiJob>().AsQueryable()
+                    .Where(x => x.CaseId == caseId && x.StepType == Core.Enum.AiStepType.DefenseMemoDraft)
+                    .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
 
                 var now = DateTime.UtcNow;
 
@@ -72,18 +76,47 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     memoHtml = request.Payload is string s ? s : System.Text.Json.JsonSerializer.Serialize(request.Payload, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
                 }
 
-                if (!isApproved && draftJob != null && !string.IsNullOrEmpty(draftJob.ResultJson))
+                if (draftJob?.Status is Core.Enum.AiJobStatus.Queued or Core.Enum.AiJobStatus.Processing)
+                    return Result<object>.Error(HttpStatusCode.Conflict, "انتظر اكتمال تجهيز المذكرة ثم أعد الحفظ.");
+
+                var requestedApproval = isApproved;
+                DateTime? approvedAt = null;
+                if (!string.IsNullOrEmpty(draftJob?.ResultJson))
                 {
                     try
                     {
-                        using var existingDoc = System.Text.Json.JsonDocument.Parse(draftJob.ResultJson);
-                        if (existingDoc.RootElement.TryGetProperty("isApproved", out var existingApproved) && existingApproved.GetBoolean())
-                            isApproved = true;
+                        using var doc = JsonDocument.Parse(draftJob.ResultJson);
+                        var value = doc.RootElement;
+                        if (value.ValueKind == JsonValueKind.Object &&
+                            value.TryGetProperty("isApproved", out var approved) && approved.ValueKind == JsonValueKind.True &&
+                            value.TryGetProperty("memoHtml", out var content) && content.ValueKind == JsonValueKind.String &&
+                            content.GetString() == memoHtml)
+                        {
+                            approvedAt = value.TryGetProperty("approvedAt", out var stamp) && stamp.ValueKind == JsonValueKind.String &&
+                                stamp.TryGetDateTime(out var date) ? date : draftJob.CompletedAt ?? draftJob.CreatedAt;
+                        }
                     }
-                    catch { }
+                    catch (JsonException) { /* Older drafts can contain unwrapped HTML. */ }
                 }
-
-                var payloadJson = System.Text.Json.JsonSerializer.Serialize(new { memoHtml, isApproved }, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+                if (requestedApproval && approvedAt == null)
+                {
+                    if (string.IsNullOrWhiteSpace(memoHtml))
+                        return Result<object>.Error(HttpStatusCode.BadRequest, "المذكرة فارغة.");
+                    var caseEntity = await _unitOfWork.Repository<Core.Models.Case>().FirstOrDefaultAsync(x => x.Id == caseId, ct);
+                    if (caseEntity == null) return Result<object>.Error(HttpStatusCode.NotFound, "القضية غير موجودة.");
+                    var outputs = payloadEl is JsonElement el && el.TryGetProperty("outputs", out var submitted) && submitted.ValueKind == JsonValueKind.Object
+                        ? JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(submitted.GetRawText())! : new Dictionary<string, JsonElement>();
+                    outputs["5"] = JsonSerializer.SerializeToElement(memoHtml);
+                    outputs["approvedAt"] = JsonSerializer.SerializeToElement(now);
+                    await _unitOfWork.Repository<Core.Models.WorkflowSnapshot>().AddAsync(new Core.Models.WorkflowSnapshot
+                    {
+                        CaseId = caseId, LawyerId = caseEntity.LawyerId.ToString(), WorkflowType = "defense-memo",
+                        CurrentStep = 5, Label = "نسخة معتمدة", CreatedAt = now, OutputsJson = JsonSerializer.Serialize(outputs)
+                    });
+                    approvedAt = now;
+                }
+                isApproved = approvedAt.HasValue;
+                var payloadJson = JsonSerializer.Serialize(new { memoHtml, isApproved, approvedAt }, CamelCaseOptions);
 
                 if (draftJob == null)
                 {
@@ -103,23 +136,15 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 }
                 else
                 {
-                    if (draftJob.Status == Core.Enum.AiJobStatus.Queued || draftJob.Status == Core.Enum.AiJobStatus.Processing)
-                    {
-                        _logger.LogWarning("Skipping draft save for Case {CaseId}: DefenseMemoDraft job is {Status}", caseId, draftJob.Status);
-                    }
-                    else
-                    {
-                        draftJob.ResultJson = payloadJson;
-                        draftJob.CompletedAt = now;
-                        await _unitOfWork.Repository<Core.Models.AiJob>().Update(draftJob);
-
-                        _logger.LogInformation("Updated DefenseMemoDraft for Case ID: {CaseId} (approved={Approved})", caseId, isApproved);
-                    }
+                    draftJob.ResultJson = payloadJson;
+                    draftJob.CompletedAt = now;
+                    await _unitOfWork.Repository<Core.Models.AiJob>().Update(draftJob);
                 }
 
                 await _unitOfWork.SaveChangesAsync(ct);
+                if (tx != null) await tx.CommitAsync(ct);
 
-                return Result<object>.Success(new { stepNumber, saved = true, lastSavedAt = now.ToString("O") });
+                return Result<object>.Success(new { stepNumber, saved = true, lastSavedAt = (requestedApproval ? approvedAt ?? now : now).ToString("O") });
             }
             catch (Exception ex)
             {

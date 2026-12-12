@@ -77,6 +77,7 @@ namespace Lawyer.Controllers
         }
 
         [HttpPut("profile")]
+        [HttpPatch("profile")]
         public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileDto dto, CancellationToken cancellationToken)
         {
             var result = await _accountService.UpdateProfileAsync(GetUserId(), dto, cancellationToken);

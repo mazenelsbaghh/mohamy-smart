@@ -1,9 +1,12 @@
+import { OfficeHeader, OfficeContext, OfficeButton, OfficeSearch, OfficeTextDivider } from '../../components/office/OfficeUI';
+import { ArrowLeft, BookOpen } from 'lucide-react';
+import { useDebouncedSearch } from '../../hooks/useDebouncedSearch';
+import { useDirectorySearchParams } from '../../hooks/useDirectorySearchParams';
 import { Button, Input, Switch, Textarea } from'@heroui/react';
 import { Container } from'@mohamy/shared-ui';
-import { useEffect, useMemo, useState } from'react';
-import { Archive, FileText, Pencil, Plus, RotateCcw, ScanText, Search, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useState } from'react';
+import { Archive, FileText, Pencil, Plus, RotateCcw, ScanText, Trash2, Upload, X } from 'lucide-react';
 import { sileo } from'sileo';
-import HeadTitle from'../../components/headTitle/HeadTitle';
 import usePageTitle from'../../hooks/usePageTitle';
 import { useAppDispatch, useAppSelector } from'../../hooks/reduxHooks';
 import {
@@ -15,6 +18,11 @@ import {
  updateInternalRegulation,
 } from'../../redux/internalRegulations/internalRegulationsSlice';
 import type { TInternalRegulation, TCreateInternalRegulationRequest } from'../../types/types';
+import { OfficeRecordPicker, type OfficeOption } from '../../components/forms/OfficeRecordPicker';
+import FormModal from '../../components/ui/form/FormModal';
+import api from '../../APIs/api';
+import { axiosErrorHandler } from '@mohamy/shared-api';
+import './LegalLibrary.css';
 
 const emptyForm: TCreateInternalRegulationRequest = {
  title:'',
@@ -38,26 +46,105 @@ const formatFileSize = (size: number) => {
 const InternalRegulationsPage = () => {
  usePageTitle('اللوائح الداخلية');
  const dispatch = useAppDispatch();
- const { regulations, loading, saving, ocrSaving } = useAppSelector((state) => state.internalRegulations);
- const [search, setSearch] = useState('');
- const [includeArchived, setIncludeArchived] = useState(false);
+ const { regulations, totalPages, loading, saving, ocrSaving, error } = useAppSelector((state) => state.internalRegulations);
+ const [params, updateParams] = useDirectorySearchParams();
+ const search = params.get('q') ?? '';
+ const requestedPage = Number(params.get('page'));
+ const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+ const includeArchived = params.get('archived') === '1';
+ const term = useDebouncedSearch(search);
+ const isSearchCurrent = term === search.trim();
+ const [refreshVersion, setRefreshVersion] = useState(0);
  const [editing, setEditing] = useState<TInternalRegulation | null>(null);
  const [form, setForm] = useState<TCreateInternalRegulationRequest>(emptyForm);
  const [ocrFiles, setOcrFiles] = useState<File[]>([]);
 
  useEffect(() => {
- dispatch(fetchInternalRegulations({ search, includeArchived, page: 1, pageSize: 50 }));
- }, [dispatch, search, includeArchived]);
+ if (!isSearchCurrent) return;
+ let current = true;
+ const request = dispatch(fetchInternalRegulations({ search: term, includeArchived, page, pageSize: 25 }));
+ void request.then(action => {
+   if (!current || !fetchInternalRegulations.fulfilled.match(action)) return;
+   const lastPage = Math.max(1, action.payload.totalPages);
+   if (page <= lastPage) return;
+   updateParams(next => {
+     if (Number(next.get('page')) !== page || (next.get('q') ?? '').trim() !== term ||
+       (next.get('archived') === '1') !== includeArchived) return;
+     if (lastPage > 1) next.set('page', String(lastPage));
+     else next.delete('page');
+   }, true);
+ });
+ return () => { current = false; request.abort(); };
+ }, [dispatch, isSearchCurrent, term, includeArchived, page, refreshVersion, updateParams]);
 
- const activeCount = useMemo(() => regulations.filter((item) => item.isActive).length, [regulations]);
 
+ const [showEditor,setShowEditor]=useState(false);
+ const [selectedId,setSelectedId]=useState<string | null>(null);
+ const [showText, setShowText] = useState(false);
+ const [linking, setLinking] = useState<{ regulation: TInternalRegulation; fromText: boolean }>();
+ const [linkedCase, setLinkedCase] = useState<OfficeOption | null>(null);
+ const [savingLink, setSavingLink] = useState(false);
+ const [linkError, setLinkError] = useState('');
+ const isListLoading = !isSearchCurrent || loading === 'pending' || loading === 'idle';
+ const visibleRegulations = isListLoading || loading === 'failed'
+   ? [] : regulations.filter(item => includeArchived || item.isActive);
+ const selected = visibleRegulations.find(item => item.id === selectedId) ?? visibleRegulations[0];
+ const viewed = showText ? visibleRegulations.find(item => item.id === selectedId) : undefined;
+
+ const changeSearch = (value: string) => updateParams(next => {
+   if (value) next.set('q', value);
+   else next.delete('q');
+   next.delete('page');
+ }, true);
+
+ const changeArchived = (value: boolean) => updateParams(next => {
+   if (value) next.set('archived', '1');
+   else next.delete('archived');
+   next.delete('page');
+ });
+
+ const changePage = (value: number) => updateParams(next => {
+   if (value > 1) next.set('page', String(value));
+   else next.delete('page');
+ });
+
+ const openLink = (regulation: TInternalRegulation, fromText = false) => {
+   setLinkedCase(null);
+   setLinkError('');
+   setLinking({ regulation, fromText });
+   if (fromText) setShowText(false);
+ };
+
+ const closeLink = () => {
+   if (savingLink) return;
+   if (linking?.fromText) setShowText(true);
+   setLinking(undefined);
+ };
+
+ async function linkToCase(event: React.FormEvent<HTMLFormElement>) {
+   event.preventDefault();
+   if (!linking || !linkedCase || savingLink) return;
+   setSavingLink(true);
+   setLinkError('');
+   try {
+     await api.put('/Case/' + linkedCase.id + '/internal-regulations/' + linking.regulation.id);
+     setLinking(undefined);
+     sileo.success({ title: 'تم ربط اللائحة بالقضية' });
+   } catch (error) {
+     setLinkError(axiosErrorHandler(error));
+   } finally {
+     setSavingLink(false);
+   }
+ }
  const resetForm = () => {
+ setShowEditor(false);
  setEditing(null);
  setForm(emptyForm);
  setOcrFiles([]);
  };
 
  const fillForm = (item: TInternalRegulation) => {
+ setShowEditor(true);
  setEditing(item);
  setForm({
  title: item.title,
@@ -132,6 +219,7 @@ const InternalRegulationsPage = () => {
  try {
  if (item.isActive) {
  await dispatch(archiveInternalRegulation(item.id)).unwrap();
+ if (!includeArchived) setShowText(false);
  sileo.success({ title:'تم أرشفة اللائحة الداخلية' });
  } else {
  await dispatch(restoreInternalRegulation(item.id)).unwrap();
@@ -143,13 +231,13 @@ const InternalRegulationsPage = () => {
  };
 
  return (
- <section className="pb-10" dir="rtl">
+ <section className="office-library-records office-regulations office-reference-frame pb-10" dir="rtl">
  <Container>
- <HeadTitle title="اللوائح الداخلية" />
+ <OfficeHeader title="اللوائح الداخلية" trail="أدوات المكتب" action={<OfficeButton className="office-library-create" icon={showEditor ? X : ArrowLeft} secondary={showEditor} onClick={()=>{resetForm();setShowEditor(!showEditor)}}>{showEditor?'إغلاق':'إضافة لائحة'}</OfficeButton>}/>
 
- <div className="grid grid-cols-1 xl:grid-cols-[minmax(320px,420px)_1fr] gap-5 mt-6">
- <form
- className="app-surface border app-border rounded-xl p-5 flex flex-col gap-4 h-fit"
+ {showEditor && <form
+ className="office-panel office-reference-fields mb-4 flex flex-col gap-4"
+ data-compact-guidance
  onSubmit={(event) => {
  event.preventDefault();
  void handleSubmit();
@@ -176,7 +264,7 @@ const InternalRegulationsPage = () => {
  onValueChange={(value) => setForm((current) => ({ ...current, title: value }))}
  isRequired
  />
- <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3">
+ <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
  <Input
  label="رقم اللائحة"
  variant="bordered"
@@ -277,80 +365,76 @@ const InternalRegulationsPage = () => {
  >
  {editing ?'حفظ التعديلات' :'حفظ اللائحة'}
  </Button>
- </form>
-
- <div className="flex flex-col gap-4">
- <div className="app-surface border app-border rounded-xl p-4 flex flex-col md:flex-row gap-3 md:items-center justify-between">
- <div>
- <p className="text-sm font-bold text-[var(--title-color)]">المحفوظة: {regulations.length}</p>
- <p className="text-xs app-text-muted">النشطة: {activeCount}</p>
- </div>
- <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
- <Input
- aria-label="البحث في اللوائح الداخلية"
- placeholder="ابحث بالعنوان أو رقم اللائحة..."
- value={search}
- onValueChange={setSearch}
- startContent={<Search size={16} />}
- className="sm:min-w-[280px]"
- />
- <Switch isSelected={includeArchived} onValueChange={setIncludeArchived}>
- عرض المؤرشفة
- </Switch>
+ </form>}
+ <div className="office-split"><section className="office-panel">
+ <OfficeSearch label="ابحث بعنوان اللائحة أو رقمها" compactPlaceholder="عنوان اللائحة أو رقمها" value={search} onChange={changeSearch}/>
+ <section className="office-regulation-list">
+ <div className="office-panel-head"><h2>لوائح المكتب</h2>
+ <div className="office-regulation-archive-control" data-visible={includeArchived || (!isListLoading && loading === 'succeeded' && visibleRegulations.length === 0)}>
+   <Switch size="sm" isSelected={includeArchived} onValueChange={changeArchived}>عرض المؤرشفة</Switch>
  </div>
  </div>
 
- {loading ==='pending' && (
- <div className="app-surface border app-border rounded-xl p-6 text-center text-sm app-text-muted">
- جاري تحميل اللوائح الداخلية...
+ {isListLoading && (
+ <div role="status" className="app-surface border app-border rounded-xl p-6 text-center text-sm app-text-muted">
+ جارٍ تحميل اللوائح الداخلية…
  </div>
  )}
 
- {loading !=='pending' && regulations.length === 0 && (
- <div className="app-surface border app-border rounded-xl p-8 text-center">
- <p className="text-base font-bold text-[var(--title-color)]">لا توجد لوائح داخلية بعد</p>
- <p className="text-sm app-text-muted mt-1">أضف أول لائحة لاستخدامها مع القضايا والتحليل القانوني.</p>
- </div>
- )}
-
- <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
- {regulations.map((item) => (
- <article key={item.id} className="app-surface border app-border rounded-xl p-5 flex flex-col gap-4">
- <div className="flex items-start justify-between gap-3">
- <div className="min-w-0">
- <div className="flex flex-wrap items-center gap-2">
- <h3 className="text-base font-bold text-[var(--title-color)] break-words">{item.title}</h3>
- <span className={`text-[11px] px-2 py-1 rounded-md font-bold ${item.isActive ?'bg-[var(--success-soft)] text-[var(--success-color)]' :'bg-[var(--danger-soft)] text-[var(--danger-color)]'}`}>
- {item.isActive ?'نشطة' :'مؤرشفة'}
- </span>
- </div>
- <p className="text-xs app-text-muted mt-1">
- {item.regulationNumber ||'بدون رقم'} {item.issuingAuthority ?`· ${item.issuingAuthority}` :''}
+ {!isListLoading && loading === 'failed' && <button type="button" className="office-link"
+ onClick={() => setRefreshVersion(version => version + 1)}>
+ {error || 'تعذّر تحميل اللوائح'} · إعادة المحاولة
+ </button>}
+ {!isListLoading && loading ==='succeeded' && visibleRegulations.length === 0 && (
+ <div className="office-empty-state" role="status">
+ <BookOpen size={30} aria-hidden/>
+ <p className="text-base font-bold text-[var(--title-color)]">{term ? 'لا توجد لوائح تطابق البحث' : 'لا توجد لوائح للعرض'}</p>
+ <p className="text-sm app-text-muted mt-1">
+   {term ? 'جرّب البحث بجزء من العنوان أو برقم اللائحة.' : 'أضف أول لائحة لاستخدامها مع القضايا والتحليل القانوني.'}
  </p>
  </div>
- <div className="flex items-center gap-1 shrink-0">
- <Button isIconOnly variant="light" aria-label="تعديل اللائحة" onPress={() => fillForm(item)}>
- <Pencil size={17} />
- </Button>
- <Button isIconOnly variant="light" aria-label={item.isActive ?'أرشفة اللائحة' :'استعادة اللائحة'} onPress={() => void handleArchiveToggle(item)}>
- {item.isActive ? <Archive size={17} /> : <RotateCcw size={17} />}
- </Button>
- </div>
- </div>
- {item.summary && (
- <p className="text-sm app-text-muted leading-relaxed">{item.summary}</p>
  )}
- <div className="app-surface-soft border app-border rounded-lg p-3 text-sm leading-loose text-[var(--text-color)] whitespace-pre-wrap line-clamp-6">
- {item.content}
- </div>
- <p className="text-[11px] app-text-subtle">
- أضيفت في {dateFormatter.format(new Date(item.createdAtUtc))}
- </p>
- </article>
- ))}
- </div>
- </div>
- </div>
+
+ {visibleRegulations.map(item => <div key={item.id} className="office-list-line office-regulation-row">
+   <div><b>{item.title}{item.regulationNumber ? ' · ' + item.regulationNumber : ''}</b>
+     <small>{item.issuingAuthority ? (
+       <>الجهة المصدرة<OfficeTextDivider />{item.issuingAuthority}</>
+     ) : 'جهة الإصدار غير مسجّلة'}</small></div>
+   <OfficeButton secondary aria-haspopup="dialog" onClick={() => { setSelectedId(item.id); setShowText(true); }}>فتح اللائحة</OfficeButton>
+ </div>)}
+ </section>
+ </section>
+ {selected && <OfficeContext title="اللائحة المختارة" icon={BookOpen} rows={[['اللائحة',selected.title],['الرقم',selected.regulationNumber],['الجهة المصدرة',selected.issuingAuthority]]}>
+   <OfficeButton secondary disabled={!selected.isActive} onClick={() => openLink(selected)}>ربط بقضية</OfficeButton>
+ </OfficeContext>}</div>
+ {viewed && <FormModal isOpen appearance="office" className="office-regulation-reader" title={viewed.title} onClose={() => setShowText(false)}>
+   <div dir="rtl" className="office-save-facts">
+     <p className="whitespace-pre-wrap">{viewed.content}</p>
+     <small>أضيفت في {dateFormatter.format(new Date(viewed.createdAtUtc))}</small>
+     <div className="office-save-actions">
+       {viewed.isActive && <OfficeButton onClick={() => openLink(viewed, true)}>ربط بقضية</OfficeButton>}
+       <OfficeButton secondary icon={Pencil} onClick={() => { setShowText(false); fillForm(viewed); }}>تعديل اللائحة</OfficeButton>
+       <OfficeButton secondary icon={viewed.isActive ? Archive : RotateCcw}
+         onClick={() => void handleArchiveToggle(viewed)}>{viewed.isActive ? 'أرشفة' : 'استعادة'}</OfficeButton>
+     </div>
+   </div>
+ </FormModal>}
+ {linking && <FormModal isOpen appearance="office" className="office-regulation-reader" title="ربط اللائحة بقضية" subtitle={linking.regulation.title}
+   isDismissable={!savingLink} onClose={closeLink}>
+   <form dir="rtl" className="office-save-facts office-reference-fields" onSubmit={linkToCase}>
+     <fieldset disabled={savingLink}>
+       <OfficeRecordPicker resource="Case" label="القضية" value={linkedCase}
+         onChange={value => { setLinkedCase(value); setLinkError(''); }}/>
+     </fieldset>
+     {linkError && <p role="alert">{linkError}</p>}
+     <div className="office-save-actions">
+       <OfficeButton type="submit" disabled={!linkedCase || savingLink}>{savingLink ? 'جارٍ الربط…' : 'ربط اللائحة'}</OfficeButton>
+       <OfficeButton secondary disabled={savingLink} onClick={closeLink}>رجوع</OfficeButton>
+     </div>
+   </form>
+ </FormModal>}
+ {totalPages > 1 && <nav aria-label="صفحات اللوائح" className="flex gap-3 justify-center py-3"><button disabled={isListLoading || loading === 'failed' || page <= 1} onClick={() => changePage(page - 1)}>السابق</button>
+ <span>{page} / {totalPages}</span><button disabled={isListLoading || loading === 'failed' || page >= totalPages} onClick={() => changePage(page + 1)}>التالي</button></nav>}
  </Container>
  </section>
  );

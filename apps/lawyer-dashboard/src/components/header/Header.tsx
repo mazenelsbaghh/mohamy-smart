@@ -1,7 +1,7 @@
 import './Header.css';
 
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { HiSun, HiMenu } from "react-icons/hi";
 
 
@@ -9,24 +9,28 @@ import { Avatar } from '@heroui/react';
 import { FaMoon, FaUserTie } from 'react-icons/fa';
 import { HiSparkles } from 'react-icons/hi';
 import { IconButton } from '@mohamy/shared-ui';
-import { Link } from 'react-router-dom';
+import OfficeFinder from '../office/OfficeFinder';
+import { Link, useLocation } from 'react-router-dom';
 import { AiPointBalancePill } from '../aiPoints';
 import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
 import thunkGetAiPointBalance from '../../redux/subscription/thunk/thunkGetAiPointBalance';
-import { useSidebar } from '../sidebar/sidebarContext';
+import { sidebarId, useSidebar } from '../sidebar/sidebarContext';
+import PageGuidanceRoute from '../guidance/PageGuidanceRoute';
 
 const AI_POINT_BALANCE_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
 type THeader = {
     theme: 'dark' | 'light';
     setTheme: React.Dispatch<React.SetStateAction<'dark' | 'light'>>;
+    sidebarTriggerRef: RefObject<HTMLButtonElement | null>;
 }
 
-const Header = ({ theme, setTheme }: THeader) => {
+const Header = ({ theme, setTheme, sidebarTriggerRef }: THeader) => {
+    const home = useLocation().pathname === "/";
     const dispatch = useAppDispatch();
     const user = useAppSelector((state) => state.auth.user);
-    const { aiPointBalance, loading: subscriptionLoading } = useAppSelector((state) => state.subscription);
-    const { toggle } = useSidebar();
+    const { aiPointBalance, aiPointBalanceLoading } = useAppSelector((state) => state.subscription);
+    const { isOpen, toggle } = useSidebar();
     const suppressBalancePollingRef = useRef(false);
 
     useEffect(() => {
@@ -47,7 +51,7 @@ const Header = ({ theme, setTheme }: THeader) => {
     }, [dispatch, user]);
 
     useEffect(() => {
-        if (!user || aiPointBalance || subscriptionLoading === 'pending' || suppressBalancePollingRef.current) return;
+        if (!user || aiPointBalance || aiPointBalanceLoading === 'pending' || suppressBalancePollingRef.current) return;
 
         void dispatch(thunkGetAiPointBalance())
             .unwrap()
@@ -57,7 +61,7 @@ const Header = ({ theme, setTheme }: THeader) => {
             .catch(() => {
                 suppressBalancePollingRef.current = true;
             });
-    }, [dispatch, user, aiPointBalance, subscriptionLoading]);
+    }, [dispatch, user, aiPointBalance, aiPointBalanceLoading]);
 
     useEffect(() => {
         if (!user) return;
@@ -78,16 +82,20 @@ const Header = ({ theme, setTheme }: THeader) => {
     }, [refreshAiPointBalance, user]);
 
     return (
-        <header className="px-4 py-3.5 md:px-6 md:py-4 mx-4 sm:mx-8 mt-4 md:mt-6 rounded-2xl bg-[var(--white-color)] dark:app-surface border app-border dark:app-border-strong shadow-sm transition-colors duration-300 z-40 relative flex flex-col lg:flex-row lg:items-center justify-between gap-y-3.5 gap-x-4">
+        <header data-home={home} className="office-top px-4 py-3.5 md:px-6 md:py-4 mx-4 sm:mx-8 mt-4 md:mt-6 rounded-2xl bg-[var(--white-color)] dark:app-surface border app-border dark:app-border-strong shadow-sm transition-colors duration-300 z-40 relative flex flex-col lg:flex-row lg:items-center justify-between gap-y-3.5 gap-x-4">
             
             {/* Mobile Top Bar (Only visible on mobile/tablet < 1024px, hidden on desktop) */}
             <div className="flex lg:hidden justify-between items-center w-full">
                 {/* Right (RTL): Menu toggle + Logo */}
                 <div className="flex items-center gap-3">
                     <button
+                        type="button"
+                        ref={sidebarTriggerRef}
                         onClick={toggle}
                         aria-label="فتح القائمة"
-                        className="flex items-center justify-center p-2 rounded-xl bg-[var(--main-color)]/10 text-[var(--main-color)] hover:bg-[var(--main-color)] hover:text-white transition-colors shadow-sm"
+                        aria-controls={sidebarId}
+                        aria-expanded={isOpen}
+                        className="flex min-h-11 min-w-11 items-center justify-center p-2 rounded-xl bg-[var(--main-color)]/10 text-[var(--main-color)] hover:bg-[var(--main-color)] hover:text-white transition-colors shadow-sm"
                     >
                         <HiMenu size={22} />
                     </button>
@@ -98,6 +106,8 @@ const Header = ({ theme, setTheme }: THeader) => {
 
                 {/* Left (RTL): Theme toggle + Avatar */}
                 <div className="flex items-center gap-2">
+                    {!home && <OfficeFinder compact />}
+                    <PageGuidanceRoute />
                     <IconButton
                         icon={theme === 'light' ? <FaMoon size={14} /> : <HiSun size={16} />}
                         radius='full'
@@ -119,8 +129,9 @@ const Header = ({ theme, setTheme }: THeader) => {
 
             {/* Desktop Left Side (RTL): Actions (Only visible on lg:flex, hidden on mobile) */}
             <div className="hidden lg:flex items-center gap-3 order-3 shrink-0">
+                <PageGuidanceRoute />
                 <Link to="/subscription" className="header-ai-points-link" aria-label="عرض رصيد نقاط الذكاء الاصطناعي">
-                    <AiPointBalancePill balance={aiPointBalance} />
+                    <AiPointBalancePill balance={aiPointBalance} status={aiPointBalanceLoading} compact />
                 </Link>
                 <IconButton
                     icon={theme === 'light' ? <FaMoon size={15} /> : <HiSun size={17} />}
@@ -146,18 +157,15 @@ const Header = ({ theme, setTheme }: THeader) => {
 
             {/* Greeting Text & Mobile Actions (RTL) */}
             <div className="flex flex-col w-full lg:flex-1 order-2 mt-1 lg:mt-0 lg:px-4">
-                <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-base md:text-xl font-bold text-[var(--title-color)] m-0 leading-snug">
+                {home ? <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-base md:text-xl font-bold text-[var(--title-color)] m-0 leading-snug">
                     <span className="shrink-0">مرحبًا سيادة المستشار:</span>
                     <span className="min-w-0 break-words text-[var(--main-color)] dark:text-white">{user?.fullName || 'المستخدم'}</span>
-                </h3>
-                <p className="text-xs md:text-sm text-[var(--text-color)] mt-1 opacity-80 font-medium max-w-xl hidden sm:block m-0">
-                    مساعدك الذكي بيرتبلك الشغل.. بس متنساش تراجع وراه، القرار النهائي دايماً لك
-                </p>
+                </h3> : <div className="hidden lg:block"><OfficeFinder /></div>}
 
                 {/* Mobile Actions (Pill + Packages) - Only visible on mobile/tablet < 1024px (lg breakpoint) */}
                 <div className="flex lg:hidden items-center justify-between gap-3 mt-3 w-full border-t border-[var(--title-color)]/10 dark:border-white/10 pt-3">
                     <Link to="/subscription" className="header-ai-points-link flex-1" aria-label="عرض رصيد نقاط الذكاء الاصطناعي">
-                        <AiPointBalancePill balance={aiPointBalance} />
+                        <AiPointBalancePill balance={aiPointBalance} status={aiPointBalanceLoading} compact />
                     </Link>
                     <Link to="/subscription" className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--main-color)]/10 text-[var(--main-color)] hover:bg-[var(--main-color)] hover:text-white transition-colors font-semibold text-xs min-h-[36px]">
                         <HiSparkles size={14} />

@@ -24,13 +24,13 @@ type TLoginResponse = {
 };
 
 const thunkAuthLogin = createAsyncThunk("auth/thunkAuthLogin",
- async (data: { phone: string; password: string }, { rejectWithValue }) => {
+ async (data: { phone: string; password: string }, { rejectWithValue, signal }) => {
  try {
  const formData = new FormData();
  formData.append("PhoneNumber", data.phone);
  formData.append("Password", data.password);
 
- const res = await api.post<TLoginResponse>("/Auth/login", formData);
+ const res = await api.post<TLoginResponse>("/Auth/login", formData, { signal });
 
  // T033: Fetch and store the CSRF token right after login so state-changing
  // requests (PUT/POST/DELETE) carry a valid X-XSRF-TOKEN header.

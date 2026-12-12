@@ -41,7 +41,7 @@ section.cases .case-status-badge.active {
 
 section.cases .case-status-badge.closed {
     background-color: var(--danger-soft);
-    color: var(--danger-color);
+    color: var(--danger-text);
 }
 
 section.cases .case-status-badge.archived {
@@ -161,4 +161,52 @@ section.cases .card .custom-card:hover {
     border-color: var(--opacity-color);
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
     transform: translateY(-2px);
+}
+
+.cases.office-reference-tabs { font-size: 19px; line-height: 1.55; }
+.cases .office-reference-divider { word-spacing: .625px; }
+.office-case-directory > .office-search {
+    min-height: 52px;
+    padding: 12px 16px;
+    border-color: var(--case-search-line, #d8dad2);
+    color: var(--case-search-ink, #686d63);
+    font-size: 17px;
+}
+.dark .office-case-directory { --case-search-line: var(--office-line); --case-search-ink: var(--office-muted); }
+.office-case-directory .office-search input::placeholder { color: var(--case-search-ink, #686d63); opacity: 1; }
+.office-case-directory .office-search > svg { flex: none; width: 20px; height: 20px; }
+@media (max-width: 480px) {
+    .office-case-directory > .office-search {
+        gap: 8px;
+        padding-inline: 10px;
+        font-size: 16px;
+    }
+}
+.office-case-directory .office-tabs { margin-block: 17px 23px; }
+.office-case-menu-trigger {
+    position: absolute;
+    inset-inline-end: 6px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    padding: 4px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+.office-case-menu-trigger:is(:hover, [aria-expanded=true]) { background: var(--office-soft); }
+@container office-records (max-width: 739px) {
+    .office-case-menu-trigger {
+        position: static;
+        transform: none;
+        min-width: 44px;
+        min-height: 44px;
+        border: 1px solid var(--office-line);
+        background: var(--office-surface);
+    }
+}
+@media (hover: hover) and (pointer: fine) {
+    @container office-records (min-width: 740px) {
+        .office-case-table tr:not(:hover):not(:focus-within) .office-case-menu-trigger:not([aria-expanded=true]) { opacity: 0; }
+    }
 }

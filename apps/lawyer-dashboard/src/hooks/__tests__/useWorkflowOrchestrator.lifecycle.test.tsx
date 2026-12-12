@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -21,7 +21,7 @@ vi.mock('../redux/cases/thunk/thunkGetSingleCase', () => ({
 }));
 
 vi.mock('../useWorkflowSnapshotLoader', () => ({
-  useWorkflowSnapshotLoader: () => ({ snapshotModeRef: { current: false } }),
+  useWorkflowSnapshotLoader: () => ({ snapshotStatus: 'idle', retrySnapshot: vi.fn() }),
 }));
 
 vi.mock('../useAiJobSignalR', () => ({
@@ -51,7 +51,8 @@ vi.mock('../components/analysisWorkflow/workflowConstants', () => ({
   WORKFLOW_TAB_PROPS: {},
 }));
 
-vi.mock('../redux/aiJobs/aiJobsSlice', () => ({
+vi.mock('../redux/aiJobs/aiJobsSlice', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../redux/aiJobs/aiJobsSlice')>(),
   resetAiJobs: () => ({ type: 'aiJobs/resetAiJobs' }),
   setActiveRunId: (runId: unknown) => ({ type: 'aiJobs/setActiveRunId', payload: runId }),
 }));
@@ -88,7 +89,7 @@ function mockRootState() {
   };
   return {
     cases: { singleCase: null },
-    aiJobs: { jobs: {}, loading: 'idle' as const, error: null, activeRunId: null, ...(_aiJobsOverrides ?? {}) },
+    aiJobs: { jobs: {}, submissions: {}, loading: 'idle' as const, error: null, activeRunId: null, ...(_aiJobsOverrides ?? {}) },
     adminComplaint,
   };
 }
@@ -233,7 +234,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
 
     expect(result.current.isFreshRun).toBe(true);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(mockDispatch).toHaveBeenCalled();
     });
 
@@ -280,7 +281,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
-    expect(result.current.isFreshRun).toBe(true);
+    await waitFor(() => expect(result.current.isFreshRun).toBe(true));
     expect(result.current.workflowState.outputs).toEqual({});
     expect(result.current.workflowState.snapshotLabel).toBeNull();
   });
@@ -329,7 +330,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'aiJobs/setActiveRunId' }));
     });
 
@@ -359,7 +360,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
 
     rerender();
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(onJobCompleted).toHaveBeenCalledWith(
         'GenerateDefenses',
         expect.objectContaining({ status: 'Completed' }),
@@ -367,6 +368,51 @@ describe('useWorkflowOrchestrator lifecycle', () => {
         expect.any(Function),
       );
     });
+  });
+
+  it('stopping auto-run cancels a scheduled advance after a job completes', async () => {
+    _adminComplaintOverrides = { workflowId: 10, currentAccessibleStep: 1, runId: 'run-stop', outputs: {} };
+    _aiJobsOverrides = { activeRunId: 'run-stop' };
+    const { useWorkflowOrchestrator } = await import('../useWorkflowOrchestrator');
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <MemoryRouter initialEntries={['/cases/case-123/document-selection/admin-complaint']}>
+        <Routes>
+          <Route path="/cases/:id/document-selection/admin-complaint" element={children} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const resetWorkflow = () => ({ type: 'test/resetWorkflow' });
+    const { result, rerender } = renderHook(() => useWorkflowOrchestrator({
+      sliceSelector,
+      thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
+      restoreSnapshot: vi.fn(),
+      resetWorkflow,
+      workflowPrefix: 'adminComplaint',
+      maxSteps: 2,
+      steps: [{ id: 0, label: 'Facts', icon: null }, { id: 1, label: 'Analysis', icon: null }],
+      autoRunStepMap: { 1: 'GenerateDefenses' },
+    }), { wrapper });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    vi.useFakeTimers();
+    try {
+      act(() => result.current.startAutoRun());
+      _aiJobsOverrides = {
+        activeRunId: 'run-stop',
+        jobs: {
+          GenerateDefenses: { status: 'Completed', resultJson: '{}', caseId: 'case-123', runId: 'run-stop' },
+        },
+      };
+      rerender();
+      expect(result.current.autoRunCompletedSteps).toContain(1);
+      act(() => result.current.stopAutoRun());
+      await act(() => vi.advanceTimersByTimeAsync(300));
+
+      expect(result.current.active).toBe(1);
+      expect(mockThunks.advanceStage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('automatic retry resumes auto-run after a failed job starts processing again', async () => {
@@ -420,7 +466,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       result.current.setActive(1);
       result.current.startAutoRun(1);
     });
-    await vi.waitFor(() => expect(result.current.autoRunFailedStep).toBe(1));
+    await waitFor(() => expect(result.current.autoRunFailedStep).toBe(1));
 
     _aiJobsOverrides = {
       jobs: { GenerateDefenses: { ...failedJob, status: 'Processing' } },
@@ -428,7 +474,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
     };
     rerender();
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(result.current.autoRunFailedStep).toBeNull();
       expect(result.current.isAutoRunning).toBe(true);
     });
@@ -479,6 +525,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.isClickableTab(3)).toBe(false);
     expect(result.current.isClickableTab(2)).toBe(true);
     expect(result.current.workflowState.outputs[3]).toBeDefined();
@@ -524,6 +571,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.isClickableTab(0)).toBe(true);
     expect(result.current.isClickableTab(1)).toBe(false);
     expect(result.current.isClickableTab(2)).toBe(false);
@@ -590,12 +638,55 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(mockThunks.getWorkflowById).toHaveBeenCalledWith({ workflowId: 4015 });
     });
 
     expect(result.current.active).toBe(0);
     expect(result.current.isClickableTab(1)).toBe(false);
+  });
+
+  it('restores the saved stage when retrying a draft that failed to open', async () => {
+    let rejectedOnce = false;
+    mockDispatch.mockImplementation((action: { type?: string }) => {
+      if (action?.type !== 'test/getWorkflowById') {
+        return { unwrap: () => Promise.resolve([]), type: 'mock/dispatch' };
+      }
+      return {
+        unwrap: async () => {
+          if (!rejectedOnce) {
+            rejectedOnce = true;
+            throw new Error('Service unavailable');
+          }
+          _adminComplaintOverrides = { workflowId: 4015, runId: 'saved-run', currentAccessibleStep: 2 };
+          return { id: 4015, runId: 'saved-run', currentAccessibleStep: 2 };
+        },
+        type: 'mock/getWorkflowById',
+      };
+    });
+
+    const { useWorkflowOrchestrator } = await import('../useWorkflowOrchestrator');
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <MemoryRouter initialEntries={['/workflows/admin-complaint/case-123?workflowId=4015']}>
+        <Routes><Route path="/workflows/admin-complaint/:id" element={children} /></Routes>
+      </MemoryRouter>
+    );
+    const { result } = renderHook(() => useWorkflowOrchestrator({
+      sliceSelector,
+      thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
+      restoreSnapshot: vi.fn(),
+      resetWorkflow: () => ({ type: 'test/resetWorkflow' }),
+      workflowPrefix: 'adminComplaint',
+      maxSteps: 2,
+      steps: ['Facts', 'Classification', 'Narrative'].map((label, index) => ({ id: index + 1, label, icon: null })),
+    }), { wrapper });
+
+    await waitFor(() => expect(result.current.openingFailure).toBe('restore'));
+    act(() => result.current.retryOpening());
+    await waitFor(() => expect(result.current.active).toBe(2));
+    expect(result.current.openingFailure).toBeNull();
+    expect(result.current.isLoading).toBe(false);
+    expect(mockThunks.startNewRun).not.toHaveBeenCalled();
   });
 
   it('workflowId load should not expose tabs from a previous workflow while the requested run is loading', async () => {
@@ -663,7 +754,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
     expect(result.current.isClickableTab(1)).toBe(false);
     expect(result.current.isClickableTab(4)).toBe(false);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(mockThunks.getWorkflowById).toHaveBeenCalledWith({ workflowId: 4015 });
     });
   });
@@ -708,7 +799,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(result.current.workflowState.runId).toBe('run-advance-dedup');
     });
 
@@ -773,7 +864,7 @@ describe('useWorkflowOrchestrator lifecycle', () => {
       { wrapper },
     );
 
-    expect(result.current.isLoading).toBe(true);
+    await waitFor(() => expect(result.current.isLoading).toBe(true));
     expect(mockThunks.startNewRun).not.toHaveBeenCalled();
 
     const startWorkflowCalls = mockDispatch.mock.calls.filter(

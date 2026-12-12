@@ -11,6 +11,8 @@ namespace Lawyer.Application.IServices
 {
     public interface IDocumentWorkspaceService
     {
+        Task<CaseSourceDocument?> GetDocumentAsync(Guid lawyerId, Guid id, CancellationToken cancellationToken);
+        Task<Result<Guid>> AttachFileAsync(Guid lawyerId, Guid caseId, string fileName, byte[] content, CancellationToken cancellationToken);
         Task<Result<PagedResponse<DocumentRecordDto>>> GetDocumentsAsync(Guid lawyerId, Guid? caseId, string state, int pageNumber, int pageSize, CancellationToken cancellationToken);
     }
 }

@@ -1,0 +1,76 @@
+.office-snapshot-preview-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.office-snapshot-preview-meta h2 {
+  font-size: 24px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.office-snapshot-preview-meta p,
+.office-snapshot-preview > [role=status] {
+  color: var(--office-muted);
+}
+
+.office-snapshot-read-error > button {
+  margin-top: 12px;
+}
+
+.office-snapshot-preview .office-workflow-draft {
+  padding-block-start: 0;
+  padding-block-end: 20px;
+}
+
+.office-snapshot-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.office-snapshot-details > .office-snapshot-fields {
+  margin-block-start: 14px;
+}
+
+.office-snapshot-document {
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+.office-snapshot-document > h2 {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--office-line);
+  margin-bottom: 14px;
+}
+
+.office-snapshot-copy {
+  white-space: pre-wrap;
+}
+
+.office-snapshot-copy table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.office-snapshot-fields {
+  display: grid;
+  gap: 14px;
+}
+
+.office-snapshot-fields dt {
+  font-weight: 700;
+}
+
+.office-snapshot-fields dd {
+  margin-top: 4px;
+}
+
+.office-snapshot-document :is(ul, ol) {
+  list-style: revert;
+  padding-inline-start: 22px;
+}

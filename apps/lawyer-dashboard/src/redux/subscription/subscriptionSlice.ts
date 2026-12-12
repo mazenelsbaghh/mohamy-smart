@@ -49,6 +49,7 @@ type TInitialState = {
  paymentStatus: TPaymentStatusResponse | null;
  paymentHistory: TPaymentAttempt[];
  aiPointBalance: AiPointBalance | null;
+ aiPointBalanceLoading: TLoading;
  aiPointHistory: AiPointTransaction[];
  paymentLoading: TLoading;
 }
@@ -65,6 +66,7 @@ const initialState: TInitialState = {
  paymentStatus: null,
  paymentHistory: [],
  aiPointBalance: null,
+ aiPointBalanceLoading: 'idle',
  aiPointHistory: [],
  paymentLoading:'idle',
 }
@@ -166,15 +168,18 @@ const subscriptionSlice = createSlice({
  // get AI point balance
  .addCase(thunkGetAiPointBalance.pending, (state, action) => {
  if (action.meta.arg?.silent) return;
+ state.aiPointBalanceLoading = 'pending';
  state.loading ='pending';
  state.error = null;
  })
  .addCase(thunkGetAiPointBalance.fulfilled, (state, action) => {
+ state.aiPointBalanceLoading = 'succeeded';
  state.loading ='succeeded';
  state.aiPointBalance = action.payload;
  })
  .addCase(thunkGetAiPointBalance.rejected, (state, action) => {
  if (action.meta.arg?.silent) return;
+ state.aiPointBalanceLoading = 'failed';
  state.loading ='failed';
  if (isString(action.payload)) state.error = action.payload;
  })

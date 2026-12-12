@@ -1,10 +1,11 @@
 import { useEffect } from"react";
-import { Navigate, Outlet } from"react-router-dom";
+import { Navigate, Outlet, useLocation } from"react-router-dom";
 import { useAppDispatch, useAppSelector } from"../hooks/reduxHooks";
 import thunkAuthMe from"../redux/auth/thunk/thunkAuthMe";
-import { Spinner } from"@heroui/react";
+import { OfficeOpening } from '../components/loading/RouteLoading';
 
 const ProtectedRoute = () => {
+ const location = useLocation();
  const dispatch = useAppDispatch();
  const { status } = useAppSelector((state) => state.auth);
 
@@ -14,16 +15,10 @@ const ProtectedRoute = () => {
  }
  }, [dispatch, status]);
 
- if (status ==="unknown") {
- return (
- <div className="flex items-center justify-center min-h-screen">
- <Spinner size="lg" color="primary" />
- </div>
- );
- }
+ if (status ==="unknown") return <OfficeOpening />;
 
  if (status ==="unauthenticated") {
- return <Navigate to="/auth/login" replace />;
+ return <Navigate to="/auth/login" state={{ from: location.pathname + location.search + location.hash }} replace />;
  }
 
  return <Outlet />;

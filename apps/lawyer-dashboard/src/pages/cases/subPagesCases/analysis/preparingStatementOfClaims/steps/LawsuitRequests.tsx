@@ -1,60 +1,34 @@
 import { useCallback, useMemo } from"react";
-import { Chip } from"@heroui/react";
 import {
  UnifiedStepShell,
  AnalysisStageSectionCard,
  AnalysisStageSidebarCard,
  AnalysisStageActionButton,
+ AnalysisStageListItem,
 } from"../../../../../../components/analysisWorkflow/UnifiedStepShell";
 import { useAnalysisStep } from"../../../../../../hooks/useAnalysisStep";
 import { hydrateStatementStep } from"../../../../../../redux/analysis/preparingStatementOfClaims/preparingStatementOfClaimsUnifiedSlice";
+import { normalizeLawsuitRequests } from '../../../../../../redux/analysis/preparingStatementOfClaims/normalizeLawsuitRequests';
 import type { TLawsuitRequests } from"../../../../../../redux/shared/workflowTypes";
 import { buildAnalysisInput } from"../../../../../../components/analysisWorkflow/analysisFacts";
-import { IoArrowBackOutline } from"react-icons/io5";
+import { IoArrowBackOutline, IoArrowForwardOutline } from"react-icons/io5";
 import { useAppDispatch, useAppSelector } from"../../../../../../hooks/reduxHooks";
 
 type LawsuitRequestsProps = {
  nextStep: () => void;
+ prevStep: () => void;
  caseId: string;
  caseType?: { caseMainType: string; caseSubType: string; courtType: string } | null;
  selectedFacts?: string[];
 };
 
-const asRecord = (value: unknown): Record<string, unknown> =>
- value && typeof value ==='object' ? value as Record<string, unknown> : {};
-
-const asArray = (value: unknown): Record<string, unknown>[] =>
- Array.isArray(value) ? value as Record<string, unknown>[] : [];
-
-const asString = (value: unknown): string =>
- typeof value ==='string' ? value : value == null ? '' : String(value);
-
-const normalizeRequestItems = (value: unknown) => asArray(value).map((request, index) => ({
- id: asString(request.id ?? request.Id) || String(index + 1),
- requestNumber: Number(request.requestNumber ?? request.request_number ?? request.RequestNumber ?? index + 1),
- requestText: asString(request.requestText ?? request.request_text ?? request.RequestText),
- legalReference: asString(request.legalReference ?? request.legal_reference ?? request.LegalReference),
-}));
-
-const normalizeRequests = (value: unknown, caseId: string): TLawsuitRequests | null => {
- const raw = asRecord(value);
- if (Object.keys(raw).length === 0) return null;
-
- return {
- caseId: asString(raw.caseId ?? raw.CaseId) || caseId,
- principalRequests: normalizeRequestItems(raw.principalRequests ?? raw.principal_requests ?? raw.PrincipalRequests),
- subsidiaryRequests: normalizeRequestItems(raw.subsidiaryRequests ?? raw.subsidiary_requests ?? raw.SubsidiaryRequests),
- proceduralRequests: normalizeRequestItems(raw.proceduralRequests ?? raw.procedural_requests ?? raw.ProceduralRequests),
- };
-};
-
-const LawsuitRequests = ({ caseId, nextStep, caseType, selectedFacts = [] }: LawsuitRequestsProps) => {
+const LawsuitRequests = ({ caseId, nextStep, prevStep, caseType, selectedFacts = [] }: LawsuitRequestsProps) => {
 	 const dispatch = useAppDispatch();
 	 const rawHydratedData = useAppSelector(
 	 (state) => state.preparingStatementOfClaimsSlice.outputs[6],
 	 );
  const hydratedData = useMemo(
- () => normalizeRequests(rawHydratedData, caseId),
+ () => normalizeLawsuitRequests(rawHydratedData, caseId),
  [rawHydratedData, caseId],
  );
 
@@ -90,8 +64,7 @@ const LawsuitRequests = ({ caseId, nextStep, caseType, selectedFacts = [] }: Law
 	 onHydrate,
 	 });
 
-	 const lawsuitRequests = hydratedData ?? result;
- const normalizedRequests = normalizeRequests(lawsuitRequests, caseId);
+ const normalizedRequests = hydratedData ?? normalizeLawsuitRequests(result, caseId);
 
  const requestGroups = normalizedRequests
  ? [
@@ -103,8 +76,8 @@ const LawsuitRequests = ({ caseId, nextStep, caseType, selectedFacts = [] }: Law
 
  return (
  <UnifiedStepShell
-	 isLoading={isLoading && !lawsuitRequests}
-	 hasFailed={hasFailed && !lawsuitRequests}
+	 isLoading={isLoading && !normalizedRequests}
+	 hasFailed={hasFailed && !normalizedRequests}
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
@@ -112,26 +85,16 @@ const LawsuitRequests = ({ caseId, nextStep, caseType, selectedFacts = [] }: Law
  loadingSubtitle="يقوم النظام الاستدلالي ببناء الطلبات الأصلية والاحتياطية والإجرائية اعتمادًا على الوقائع والأساس القانوني المعتمد."
  title="تنسيق الطلبات الختامية للدعوى"
  actions={
- caseType ? (
- <Chip color="warning" variant="flat" size="sm">
- {caseType.caseMainType}
- </Chip>
- ) : undefined
+ caseType?.caseMainType && <span className="office-analysis-result-tag">{caseType.caseMainType}</span>
  }
  sidebar={
  <>
  <AnalysisStageSidebarCard
  label="إجمالي الطلبات"
- value={
- normalizedRequests
- ? normalizedRequests.principalRequests.length +
- normalizedRequests.subsidiaryRequests.length +
- normalizedRequests.proceduralRequests.length
- : 0
- }
- description="راجع ترتيب الطلبات وصياغتها قبل الانتقال إلى مرحلة الصحيفة النهائية."
+ value={requestGroups.reduce((count, group) => count + group.items.length, 0).toLocaleString('ar-EG')}
  />
 
+ <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
  label={
  normalizedRequests
@@ -144,33 +107,24 @@ const LawsuitRequests = ({ caseId, nextStep, caseType, selectedFacts = [] }: Law
  onClick={() => (normalizedRequests ? nextStep() : submit())}
  disabled={isLoading}
  />
+ <AnalysisStageActionButton label="العودة إلى الأساس القانوني" icon={IoArrowForwardOutline} onClick={prevStep} variant="secondary" />
+ </div>
  </>
  }
  >
+ {normalizedRequests && requestGroups.length === 0 && <AnalysisStageSectionCard label="الطلبات الختامية">
+   <p>لم ترد طلبات ختامية في النتيجة.</p>
+ </AnalysisStageSectionCard>}
  {requestGroups.map((group) => (
  <AnalysisStageSectionCard key={group.title} label={group.title}>
- <div className="flex flex-col gap-4">
+ <ol className="flex flex-col gap-3" role="list">
  {group.items.map((item) => (
- <div
- key={item.id}
- className="flex gap-3 rounded-[18px] border app-border dark:app-border-strong bg-[rgba(251,250,232,0.45)] dark:bg-[rgba(251,250,232,0.04)] px-4 py-3"
- >
- <span className="w-6 h-6 rounded-full bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
- {item.requestNumber}
- </span>
- <div className="flex flex-col gap-1 text-sm leading-relaxed">
- <strong className="text-[var(--title-color)]">
- {item.requestText}
- </strong>
- {item.legalReference && (
- <p className="text-xs app-text-muted dark:app-text-subtle">
- {item.legalReference}
- </p>
- )}
- </div>
- </div>
+ <AnalysisStageListItem key={item.id} index={item.requestNumber}>
+   <strong className="whitespace-pre-wrap text-[var(--office-text)]">{item.requestText}</strong>
+   {item.legalReference && <p className="whitespace-pre-wrap">{item.legalReference}</p>}
+ </AnalysisStageListItem>
  ))}
- </div>
+ </ol>
  </AnalysisStageSectionCard>
  ))}
  </UnifiedStepShell>

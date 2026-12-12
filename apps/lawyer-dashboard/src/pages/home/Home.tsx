@@ -1,7 +1,14 @@
+import { OfficeShortcuts } from './OfficeShortcuts';
+import OfficeFinder from '../../components/office/OfficeFinder';
+import { OfficeHeader } from '../../components/office/OfficeUI';
+import { ArrowLeft, History, CalendarDays } from 'lucide-react';
+import { OfficeCaseTable } from '../../components/office/OfficeCaseTable';
+import { readRecentWorkflow, resumePath } from '../../hooks/recentWorkflow';
+import { getWorkflowCatalogItem } from '../cases/subPagesCases/analysis/workflowCatalog';
 import usePageTitle from '../../hooks/usePageTitle';
 import { CustomCard, Container, CustomButton } from '@mohamy/shared-ui';
 import './Home.css';
-import HeadTitle from "../../components/headTitle/HeadTitle";
+
 
 import StatsCards from '../../components/statsCards/StatsCards';
 
@@ -9,91 +16,111 @@ import CustomList from '../../components/ui/lists/CustomList';
 
 import { IoArrowBack } from "react-icons/io5";
 import { GoLaw } from 'react-icons/go';
-import { FiCheckCircle, FiUpload, FiArrowLeft } from 'react-icons/fi';
+import { FiCheckCircle } from 'react-icons/fi';
 import { FaUsers } from 'react-icons/fa';
-import { LuCircleCheck, LuCircleX, LuSparkles, LuBriefcase } from 'react-icons/lu';
+import { LuCircleCheck, LuCircleX } from 'react-icons/lu';
 
+import type { AgendaItem } from '../../types/agenda';
+import AgendaItemDetailModal from '../agenda/components/AgendaItemDetailModal';
 import { Calendar } from '@heroui/react';
 import { today, getLocalTimeZone } from "@internationalized/date";
 import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
 import { useEffect, useState } from 'react';
-import thunkGetAllCases from '../../redux/cases/thunk/thunkGetAllCases';
-import thunkGetAllClients from '../../redux/clients/thunk/thunkGetAllClients';
+import { useOfficeRecords } from '../../hooks/useOfficeRecords';
+import type { TCase } from '../../redux/cases/casesSlice';
+import type { TClient } from '../../types/types';
 import { Skeleton } from 'boneyard-js/react';
 import NotFoundData from '../../components/notFound/NotFoundData';
 import thunkGetReports from '../../redux/reports/thunkGetReports';
 import thunkGetAgendaByLawyerId from '../../redux/agenda/thunk/thunkGetAgendaByLawyerId';
 import { FiRefreshCw } from 'react-icons/fi';
-import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
-import { sileo } from 'sileo';
-import thunkGetLawyerPlan from '../../redux/subscription/thunk/thunkGetLawyerPlan';
+import PaymentReturn from '../subscription/PaymentReturn';
 
 const Home = () => {
+
+
     const dispatch = useAppDispatch();
   usePageTitle('الرئيسية');
     const { user } = useAppSelector((state) => state.auth);
-    const { cases, loading: caseLoading } = useAppSelector((state) => state.cases);
-    const { clients, loading: clientsLoading } = useAppSelector((state) => state.clients);
+    const userId = user?.userId;
+    const [officeToolsOpened, setOfficeToolsOpened] = useState(false);
+    const { items: cases, loading: caseLoading, retry: retryCases } = useOfficeRecords<TCase>('Case');
+    const { items: clients, loading: clientsLoading, retry: retryClients } = useOfficeRecords<TClient>('Client', '', 1, 10, officeToolsOpened);
     const { reports, loading: reportsLoading } = useAppSelector((state) => state.reports);
     const { items: agendaItems, loading: agendaLoading } = useAppSelector((state) => state.agenda);
 
+    const [appointment, setAppointment] = useState<AgendaItem | null>(null);
     const [selectedDate, setSelectedDate] = useState(today(getLocalTimeZone()));
     
-    const [searchParams] = useSearchParams();
-    const navigate = useNavigate();
-    const location = useLocation();
+    useEffect(() => {
+        if (userId && officeToolsOpened) dispatch(thunkGetReports());
+    }, [dispatch, officeToolsOpened, userId]);
 
     useEffect(() => {
-        const paymentStatus = searchParams.get('status');
-        const transactionId = searchParams.get('transactionId');
-        
-        if (paymentStatus) {
-            if (paymentStatus === 'success') {
-                sileo.success({ title: `تم الدفع وتفعيل الاشتراك بنجاح 🎉 - رقم المعاملة: ${transactionId || ''}` });
-                // Force refresh lawyer plan just in case
-                if (user?.profileId) {
-                    dispatch(thunkGetLawyerPlan({ lawyerId: user.profileId }));
-                }
-            } else if (paymentStatus === 'failed') {
-                sileo.error({ title: 'فشلت عملية الدفع. يرجى التأكد من بيانات البطاقة والمحاولة مرة أخرى.' });
-            } else if (paymentStatus === 'error') {
-                sileo.error({ title: 'حدث خطأ أثناء معالجة الدفع. يرجى التواصل مع الدعم الفني.' });
-            }
-            
-            // Clean up URL
-            navigate(location.pathname, { replace: true });
-        }
-    }, [searchParams, navigate, location.pathname, dispatch, user?.profileId]);
-
-    useEffect(() => {
-        if (!user) return;
-
-        if (cases.length === 0 && caseLoading === 'idle') {
-            dispatch(thunkGetAllCases({ lawyerId: user.profileId, pageNumber: 1, pageSize: 10 }));
-        }
-
-        if (clients.length === 0 && clientsLoading === 'idle') {
-            dispatch(thunkGetAllClients({ lawyerId: user.profileId, pageNumber: 1, pageSize: 10 }));
-        }
-
-        if (reportsLoading === 'idle') {
-            dispatch(thunkGetReports());
-        }
-
-        if (agendaLoading === 'idle') {
+        if (user && agendaLoading === 'idle') {
             dispatch(thunkGetAgendaByLawyerId({ lawyerId: user.profileId }));
         }
-    }, [dispatch, user, cases.length, caseLoading, clients.length, clientsLoading, reportsLoading, agendaLoading]);
+    }, [dispatch, user, agendaLoading]);
 
-    const selectedDateString = selectedDate.toString();
-    const dailyAppointments = agendaItems?.filter(item => item.date && item.date.startsWith(selectedDateString)) || [];
+    const upcoming = agendaItems.filter(item => item.status === 'Scheduled' && Date.parse(item.date) >= Date.now())
+        .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))[0];
+    const rememberedDraft = readRecentWorkflow(userId);
+    const rememberedCase = cases.find(item => String(item.id) === rememberedDraft?.caseId);
+    const recent = rememberedCase?.isActive === false ? null : rememberedDraft;
+    const recentWorkflow = recent && getWorkflowCatalogItem(recent.route);
+    const recentCaseNumber = rememberedCase?.number || recent?.caseNumber;
+    const recentCaseName = rememberedCase?.title || recent?.caseName;
+    const recentCaseCaption = recent && (recentCaseNumber ? `${recentCaseName}\u3000·\u3000` : recentCaseName);
+    const activeCases = cases.filter(item => item.isActive !== false);
+    const selectedLocalDay = selectedDate.toDate(getLocalTimeZone()).toDateString();
+    const dailyAppointments = agendaItems?.filter(item => item.date && new Date(item.date).toDateString() === selectedLocalDay) || [];
+
+    const todayAppointments = agendaItems.filter(item=>new Date(item.date).toDateString()===new Date().toDateString()).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
 
     return (
-        <section className="home">
+        <section className="home office-reference-frame">
             <Container>
-                <HeadTitle title="لوحة التحكم" />
-                <div>
+                <div className="office-home-main">
+                    <OfficeHeader title="يومك في المكتب" trail={new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+                        action={<OfficeFinder />}/>
+                    <PaymentReturn/>
+                    <OfficeShortcuts cases={cases}/>
+                    <div className="office-home-grid">
+                      <section className="office-folio">
+                        <span className="office-folio-label"><History size={17} strokeWidth={1.65} aria-hidden/>{recent ? 'آخر مسودة' : 'مستندات القضية'}</span>
+                        <h2>{recentWorkflow?.selectionTitle ?? 'ابدأ من مستند القضية'}</h2>
+                        <p>
+                          {recentCaseCaption ?? 'ارفع مستندك وراجع الوقائع قبل الصياغة.'}
+                          {recent && recentCaseNumber && <span className="office-home-case-number">{`ملف ${recentCaseNumber}`}</span>}
+                        </p>
+                        <div className="office-folio-actions">
+                          <Link className="office-primary" to={recent ? resumePath(recent) : '/documents#choose-files'}>
+                            <ArrowLeft size={18} strokeWidth={1.65} aria-hidden/>
+                            {recent?.route === 'defense-memo' ? 'استكمل المذكرة' : recent ? 'استكمل المسودة' : 'اختر مستند القضية'}
+                          </Link>
+                          {recent && <span>آخر خطوة: {recentWorkflow?.stepLabels[recent.step] ?? recent.stepName}</span>}
+                        </div>
+                      </section>
+                      <section className="office-panel office-today" data-upcoming={todayAppointments.some(item => item.id === upcoming?.id)}><div className="office-panel-head"><h2>مواعيد اليوم</h2><CalendarDays size={20} strokeWidth={1.65} aria-hidden/></div>
+                        {agendaLoading === 'failed' ? <button className="office-link" onClick={()=>user && dispatch(thunkGetAgendaByLawyerId({lawyerId:user.profileId}))}>تعذّر تحميل المواعيد · إعادة المحاولة</button> :
+                        agendaLoading !== 'succeeded' ? <p>جارٍ تحميل المواعيد…</p> :
+                        todayAppointments.length ? todayAppointments.sort((a,b) => Number(b.id === upcoming?.id) - Number(a.id === upcoming?.id)).slice(0,3).map(item=><button className="office-event" key={item.id} onClick={()=>setAppointment(item)}><time>{new Date(item.date).toLocaleTimeString('ar-EG',{hour:'numeric',minute:'2-digit'})}</time><span><b>{item.id === upcoming?.id && 'القادم · '}{item.title}</b><small>{[item.caseTitle || cases.find(c => String(c.id) === String(item.caseId))?.title,item.type === 'Session' ? item.courtName : undefined].filter(Boolean).join(' · ')}</small></span></button>) :
+                        <p className="my-5">لا توجد مواعيد اليوم.</p>}
+                        {upcoming && !todayAppointments.length && <button className="office-link" onClick={()=>setAppointment(upcoming)}>أقرب موعد · {upcoming.title}</button>}
+                        <div className="office-today-link"><Link className="office-link" to="/agenda">فتح الأجندة <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></Link></div>
+                      </section>
+                    </div>
+                    <section className="office-panel office-recent-cases"><div className="office-panel-head"><h2>آخر القضايا</h2></div>
+                    {caseLoading==='succeeded' ? (activeCases.length
+                      ? <OfficeCaseTable cases={activeCases.slice(0,5)} label="آخر القضايا"/>
+                      : <p>لا توجد قضايا في القائمة.</p>) :
+                    caseLoading==='failed' ? <button className="office-link" onClick={retryCases}>تعذّر تحميل القضايا · إعادة المحاولة</button> : <p>جارٍ تحميل القضايا…</p>}</section>
+                </div>
+                    <details className="mt-5" onToggle={event => {
+                        if (event.currentTarget.open) setOfficeToolsOpened(true);
+                    }}><summary className="office-link">باقي أدوات المكتب</summary>
+                    {officeToolsOpened && <>
                     <Skeleton
                         name="home-stats"
                         className="mb-6"
@@ -103,12 +130,13 @@ const Home = () => {
                                 card1={{ icon: <GoLaw />, iconColor: 'var(--main-color)', text: 'إجمالي القضايا', number: 0 }}
                                 card2={{ icon: <FiCheckCircle />, iconColor: 'var(--success-color)', text: 'القضايا المفتوحة', number: 0 }}
                                 card3={{ icon: <FaUsers />, iconColor: 'var(--title-color)', text: 'الموكلين', number: 0 }}
+                                card4={{ icon: <LuCircleX />, iconColor: '#8B5CF6', text: 'القضايا المنتهية', number: 0 }}
                             />
                         }
                     >
                         {reportsLoading === 'failed' ? (
                             <div className="flex flex-col items-center justify-center py-8 gap-3">
-                                <p className="text-sm" style={{ color: 'var(--danger-color)' }}>تعذر تحميل الإحصائيات</p>
+                                <p className="text-sm text-[var(--danger-text)]">تعذر تحميل الإحصائيات</p>
                                 <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={() => dispatch(thunkGetReports())} />
                             </div>
                         ) : (
@@ -131,99 +159,15 @@ const Home = () => {
                                     text: 'الموكلين',
                                     number: reports?.totalClients || 0,
                                 }}
+                                card4={{
+                                    icon: <LuCircleX />,
+                                    iconColor: '#8B5CF6',
+                                    text: 'القضايا المنتهية',
+                                    number: reports?.totalClosedCases ?? '—',
+                                }}
                             />
                         )}
                     </Skeleton>
-
-                    {/* ── Quick Start Section ── */}
-                    <div className="quick-start-section">
-                        <div className="quick-start-header">
-                            <div className="quick-start-header-text">
-                                <h3>ابدأ قضيتك الآن</h3>
-                                <p>ارفع المستندات — وسنجهزها لك تلقائيًا بالذكاء الاصطناعي</p>
-                            </div>
-                            <CustomButton
-                                type="button"
-                                text="ارفع مستند وابدأ"
-                                color="primary"
-                                radius="full"
-                                size="lg"
-                                startContent={<FiUpload size={18} />}
-                                onClick={() => navigate('/documents')}
-                            />
-                        </div>
-
-                        <div className="quick-start-steps">
-                            {/* Connecting line */}
-                            <div className="quick-start-connector" />
-
-                            {/* Step 1 */}
-                            <div
-                                className="quick-start-step"
-                                onClick={() => navigate('/documents')}
-                            >
-                                <div className="step-number">١</div>
-                                <div className="step-icon-wrapper step-icon--upload">
-                                    <FiUpload size={24} />
-                                </div>
-                                <div className="step-content">
-                                    <h4>ارفع المستندات</h4>
-                                    <p>صور أو PDF لأي مستند قانوني</p>
-                                </div>
-                                <FiArrowLeft className="step-arrow" />
-                            </div>
-
-                            {/* Step 2 */}
-                            <div
-                                className="quick-start-step"
-                                onClick={() => navigate('/documents')}
-                            >
-                                <div className="step-number">٢</div>
-                                <div className="step-icon-wrapper step-icon--case">
-                                    <LuBriefcase size={24} />
-                                </div>
-                                <div className="step-content">
-                                    <h4>أنشئ القضية</h4>
-                                    <p>نستخرج البيانات تلقائيًا من المستند</p>
-                                </div>
-                                <FiArrowLeft className="step-arrow" />
-                            </div>
-
-                            {/* Step 3 */}
-                            <div
-                                className="quick-start-step"
-                                onClick={() => navigate('/cases')}
-                            >
-                                <div className="step-number">٣</div>
-                                <div className="step-icon-wrapper step-icon--ai">
-                                    <LuSparkles size={24} />
-                                </div>
-                                <div className="step-content">
-                                    <h4>ابدأ العمل بالذكاء الاصطناعي</h4>
-                                    <p>مذكرة دفاع، صحيفة دعوى، طعن بالنقض...</p>
-                                </div>
-                                <FiArrowLeft className="step-arrow" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <section className="home-training-video" aria-labelledby="home-training-video-title">
-                        <div className="home-training-video__content">
-                            <span className="home-training-video__eyebrow">شرح المنصة</span>
-                            <h3 id="home-training-video-title">شاهد الجولة الكاملة لمحامي سمارت</h3>
-                            <p>الفيديو يشرح التسجيل، القوائم، المحادثة الذكية، الأجندة، رفع المستندات، تحليل القضايا، الموكلين، العقود، والمكتبة القانونية.</p>
-                        </div>
-                        <div className="home-training-video__player">
-                            <iframe
-                                src="https://www.youtube.com/embed/RLO_qRNAu0s?rel=0&modestbranding=1"
-                                title="شرح منصة محامي سمارت"
-                                loading="lazy"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                                referrerPolicy="strict-origin-when-cross-origin"
-                                allowFullScreen
-                            />
-                        </div>
-                    </section>
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
                         <div className="lg:col-span-2 flex flex-col gap-6">
@@ -231,9 +175,7 @@ const Home = () => {
                             <CustomCard>
                                 <div className="head">
                                     <h3>إدارة القضايا الجارية</h3>
-                                    <div className="icon">
-                                        <IoArrowBack />
-                                    </div>
+                                    <Link className="icon" to="/cases" aria-label="عرض كل القضايا"><IoArrowBack aria-hidden="true" /></Link>
                                 </div>
 
                                 <Skeleton
@@ -254,27 +196,27 @@ const Home = () => {
                                 >
                                     {caseLoading === 'failed' && (
                                         <div className="flex flex-col items-center justify-center py-6 gap-3">
-                                            <p className="text-sm" style={{ color: 'var(--danger-color)' }}>تعذر تحميل القضايا</p>
-                                            <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={() => user && dispatch(thunkGetAllCases({ lawyerId: user.profileId, pageNumber: 1, pageSize: 10 }))} />
+                                            <p className="text-sm text-[var(--danger-text)]">تعذر تحميل القضايا</p>
+                                            <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={retryCases} />
                                         </div>
                                     )}
 
-                                    {cases && caseLoading === 'succeeded' && (
+                                    {caseLoading === 'succeeded' && (
                                         <CustomList>
                                             <ul>
-                                                {cases.map((item) => (
+                                                {activeCases.map((item) => (
                                                     <li key={item.id}>
                                                         <div className='text'>
-                                                            <p className="title">{item.title}</p>
+                                                            <p className="title"><Link className="home-record-link" to={`/cases/${item.id}`}>{item.title}</Link></p>
                                                             <p className="subtitle"><strong>النوع : </strong>{item.caseTypeName}</p>
                                                         </div>
-                                                        <span className="flex items-center gap-1 text-sm font-bold">{item.status === 0 || item.status === 'Open' ? <><LuCircleCheck size={14} color="var(--success-color)" />متداولة</> : <><LuCircleX size={14} color="var(--danger-color)" />منتهية</>}</span>
+                                                        <span className="flex items-center gap-1 text-sm font-bold">{item.status === 0 || item.status === 'Open' ? <><LuCircleCheck size={14} color="var(--success-color)" />متداولة</> : <><LuCircleX size={14} color="var(--danger-text)" />منتهية</>}</span>
                                                     </li>
                                                 ))}
                                             </ul>
                                         </CustomList>
                                     )}
-                                    {cases.length < 1 && caseLoading === 'succeeded' && (
+                                    {activeCases.length < 1 && caseLoading === 'succeeded' && (
                                         <NotFoundData text='قائمة القضايا فارغة' />
                                     )}
                                 </Skeleton>
@@ -284,9 +226,7 @@ const Home = () => {
                             <CustomCard>
                                 <div className="head">
                                     <h3>إدارة الموكلين</h3>
-                                    <div className="icon">
-                                        <IoArrowBack />
-                                    </div>
+                                    <Link className="icon" to="/clients" aria-label="عرض كل الموكلين"><IoArrowBack aria-hidden="true" /></Link>
                                 </div>
                                 <Skeleton
                                     name="home-clients-list"
@@ -306,8 +246,8 @@ const Home = () => {
                                 >
                                     {clientsLoading === 'failed' && (
                                         <div className="flex flex-col items-center justify-center py-6 gap-3">
-                                            <p className="text-sm" style={{ color: 'var(--danger-color)' }}>تعذر تحميل الموكلين</p>
-                                            <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={() => user && dispatch(thunkGetAllClients({ lawyerId: user.profileId, pageNumber: 1, pageSize: 10 }))} />
+                                            <p className="text-sm text-[var(--danger-text)]">تعذر تحميل الموكلين</p>
+                                            <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={retryClients} />
                                         </div>
                                     )}
                                     {clients && clientsLoading === 'succeeded' && (
@@ -316,7 +256,7 @@ const Home = () => {
                                                 {clients.map((client) => (
                                                     <li key={client.id}>
                                                         <div className="text">
-                                                            <p className="title">{client.clientName}</p>
+                                                            <p className="title"><Link className="home-record-link" to={`/clients/${client.id}`}>{client.clientName}</Link></p>
                                                         </div>
                                                         <span>موكل حالي</span>
                                                     </li>
@@ -336,14 +276,14 @@ const Home = () => {
                             <div className="calendar-container">
                                 <Calendar
                                     className='calendar-box w-full'
-                                    aria-label="Date (Selection)"
+                                    aria-label="اختر يومًا لعرض مواعيده"
                                     value={selectedDate}
                                     onChange={setSelectedDate}
                                 />
 
                                 <div className="today-appointments mt-8">
                                     <div className="flex justify-between items-center mb-4">
-                                        <h3>مواعيد اليوم</h3>
+                                        <h3>{selectedDate.compare(today(getLocalTimeZone())) === 0 ? 'مواعيد اليوم' : `مواعيد ${selectedDate.toDate(getLocalTimeZone()).toLocaleDateString('ar-EG')}`}</h3>
                                         <Link to='/agenda'>عرض الكل</Link>
                                     </div>
 
@@ -366,7 +306,7 @@ const Home = () => {
                                     >
                                         {agendaLoading === 'failed' && (
                                             <div className="flex flex-col items-center justify-center py-6 gap-3">
-                                                <p className="text-sm" style={{ color: 'var(--danger-color)' }}>تعذر تحميل المواعيد</p>
+                                                <p className="text-sm text-[var(--danger-text)]">تعذر تحميل المواعيد</p>
                                                 <CustomButton type="button" text="إعادة المحاولة" size="sm" radius="full" color="primary" startContent={<FiRefreshCw size={14} />} onClick={() => user && dispatch(thunkGetAgendaByLawyerId({ lawyerId: user.profileId }))} />
                                             </div>
                                         )}
@@ -378,24 +318,24 @@ const Home = () => {
                                         {agendaLoading === 'succeeded' && dailyAppointments.length > 0 && (
                                             <div className="flex flex-col gap-4">
                                                 {dailyAppointments.map((app) => (
-                                                    <div key={app.id} className="appointment-card flex justify-between items-center">
-                                                        <div className='flex items-center gap-4'>
-                                                            <div className="avatar">
+                                                    <button type="button" key={app.id} onClick={() => setAppointment(app)} className="appointment-card flex justify-between items-center text-start">
+                                                        <span className="appointment-content flex items-center gap-4">
+                                                            <span className="avatar">
                                                                 <FaUsers />
-                                                            </div>
-                                                            <div className="text">
-                                                                <p className="title">
-                                                                    {new Date(app.date).toLocaleTimeString('en-US', {
+                                                            </span>
+                                                            <span className="text">
+                                                                <strong className="block">
+                                                                    {new Date(app.date).toLocaleTimeString('ar-EG', {
                                                                         hour: '2-digit',
                                                                         minute: '2-digit',
                                                                         hour12: true
                                                                     })}
-                                                                </p>
-                                                                <p>{app.title}</p>
-                                                            </div>
-                                                        </div>
-                                                        <span></span>
-                                                    </div>
+                                                                </strong>
+                                                                {app.title}
+                                                            </span>
+                                                        </span>
+                                                        <IoArrowBack aria-hidden="true" />
+                                                    </button>
                                                 ))}
                                             </div>
                                         )}
@@ -405,8 +345,27 @@ const Home = () => {
 
                         </div>
                     </div>
-                </div>
+                    <section className="home-training-video" aria-labelledby="home-training-video-title">
+                        <div className="home-training-video__content">
+                            <span className="home-training-video__eyebrow">شرح المنصة</span>
+                            <h3 id="home-training-video-title">شاهد الجولة الكاملة لمحامي سمارت</h3>
+                            <p>الفيديو يشرح التسجيل، القوائم، المحادثة الذكية، الأجندة، رفع المستندات، تحليل القضايا، الموكلين، العقود، والمكتبة القانونية.</p>
+                        </div>
+                        <div className="home-training-video__player">
+                            <iframe
+                                src="https://www.youtube.com/embed/RLO_qRNAu0s?rel=0&modestbranding=1"
+                                title="شرح منصة محامي سمارت"
+                                loading="lazy"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                referrerPolicy="strict-origin-when-cross-origin"
+                                allowFullScreen
+                            />
+                        </div>
+                    </section>
+                    </>}
+                    </details>
             </Container>
+            <AgendaItemDetailModal item={appointment} isOpen={Boolean(appointment)} onClose={() => setAppointment(null)} />
         </section>
     );
 };

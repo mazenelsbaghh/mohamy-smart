@@ -25,6 +25,51 @@ public class InternalRegulationServiceTests : IDisposable
         _dbContext = new AppDbContext(options);
     }
 
+    [Theory]
+    [InlineData("123/2026")]
+    [InlineData("١٢٣/٢٠٢٦")]
+    [InlineData("۱۲۳/۲۰۲۶")]
+    public async Task GetAllAsync_RegulationNumberMatchesAcrossDigitFormats(string search)
+    {
+        var lawyerId = Guid.NewGuid();
+        const string originalNumber = "١۲3/٢٠2۶";
+        var match = new InternalRegulation
+        {
+            LawyerId = lawyerId,
+            Title = "لائحة تنظيم العمل",
+            RegulationNumber = originalNumber,
+            Content = "نص اللائحة",
+            IsActive = true
+        };
+        _dbContext.InternalRegulations.AddRange(match,
+            new InternalRegulation
+            {
+                LawyerId = lawyerId,
+                Title = "لائحة مؤرشفة",
+                RegulationNumber = originalNumber,
+                Content = "نص اللائحة",
+                IsActive = false
+            },
+            new InternalRegulation
+            {
+                LawyerId = Guid.NewGuid(),
+                Title = "لائحة مكتب آخر",
+                RegulationNumber = originalNumber,
+                Content = "نص اللائحة",
+                IsActive = true
+            });
+        await _dbContext.SaveChangesAsync();
+
+        var result = await CreateInternalRegulationService().GetAllAsync(
+            lawyerId, search, false, 1, 1, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Data!.TotalRecords.Should().Be(1);
+        var regulation = result.Data.Data.Should().ContainSingle().Which;
+        regulation.Id.Should().Be(match.Id);
+        regulation.RegulationNumber.Should().Be(originalNumber);
+    }
+
     [Fact]
     public async Task GetByIdAsync_RegulationOwnedByDifferentLawyer_ReturnsNotFound()
     {

@@ -91,6 +91,7 @@ namespace Lawyer.Application.Services
 						Title = c.Title,
 						Number = c.Number,
 						Court = c.Court,
+						CaseTypeName = c.CaseType != null ? c.CaseType.Title : null,
 						Status = c.Status,
 						CreationDate = c.Created
 					}).ToList(),
@@ -119,7 +120,7 @@ namespace Lawyer.Application.Services
 			int pageNumber,
 			int pageSize,
 			Guid? lawyerId,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken, string? searchQuery = null)
 		{
 			if (pageNumber <= 0) pageNumber = 1;
 			pageSize = PaginationDefaults.ClampPageSize(pageSize);
@@ -127,14 +128,15 @@ namespace Lawyer.Application.Services
 			var query = _unitOfWork.Repository<Client>()
 				.AsQueryable()
 				.AsNoTracking()
-				.Where(x => x.IsActive)
-				.OrderByDescending(x => x.Created);
+				.Where(x => x.IsActive);
 
 			if (lawyerId.HasValue)
-				query = (IOrderedQueryable<Client>)query.Where(x => x.LawyerId == lawyerId.Value);
+				query = query.Where(x => x.LawyerId == lawyerId.Value);
 
+			if (!string.IsNullOrWhiteSpace(searchQuery))
+				query = FilterClientSearch(query, searchQuery.Trim());
 			var count = await query.CountAsync(cancellationToken);
-			var items = await query
+			var items = await query.OrderByDescending(x => x.Created).ThenBy(x => x.Id)
 				.Skip((pageNumber - 1) * pageSize)
 				.Take(pageSize)
 				.Select(x => new ClientDto
@@ -147,6 +149,12 @@ namespace Lawyer.Application.Services
 					LawyerId = x.LawyerId,
 					CaseId = null,
 					CreationDate = x.Created,
+					LinkedCase = x.Cases.Where(c => c.LawyerId == x.LawyerId)
+						.OrderByDescending(c => c.IsActive)
+						.ThenByDescending(c => c.Created)
+						.ThenBy(c => c.Id)
+						.Select(c => new ClientCaseLinkDto(c.Id, c.Number, c.Title))
+						.FirstOrDefault(),
 					Cases = new System.Collections.Generic.List<ClientCaseSummaryDto>()
 				})
 				.ToListAsync(cancellationToken);
@@ -160,6 +168,20 @@ namespace Lawyer.Application.Services
 				pageNumber);
 
 			return ApiExceptionResponse.Success(pagedResult, "Clients retrieved successfully");
+		}
+
+		private static IQueryable<Client> FilterClientSearch(IQueryable<Client> query, string term)
+		{
+			var phoneTerm = ClientPhoneSearch.Compact(term);
+			var digits = phoneTerm.StartsWith('+') ? phoneTerm[1..] : phoneTerm;
+			if (digits.Length == 0 || !digits.All(char.IsAsciiDigit))
+				return query.Where(client => client.ClientName.Contains(term) ||
+					(client.PhoneNumber != null && client.PhoneNumber.Contains(term)));
+
+			// Keep the normalization in the SQL predicate so existing formatted numbers still page correctly.
+			return query.Where(client => client.ClientName.Contains(term) ||
+				(client.PhoneNumber != null && ClientPhoneSearch.Translate(client.PhoneNumber,
+					ClientPhoneSearch.OriginalCharacters, ClientPhoneSearch.SearchCharacters).Replace(" ", "").Contains(phoneTerm)));
 		}
 
 		public async Task<Result<ClientDto>> UpdateClientAsync(Guid id, UpdateClientDto dto, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken)

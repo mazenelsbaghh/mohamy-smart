@@ -1,11 +1,11 @@
 import'./Sidebar.css';
-import { memo, useEffect, useState } from'react';
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent } from'react';
 
 import { IoGrid } from"react-icons/io5";
 import { GoLaw } from"react-icons/go";
-import { FaBookOpen, FaUsers } from"react-icons/fa";
+import { FaFileSignature, FaUsers } from"react-icons/fa";
 import { IoDocumentText } from"react-icons/io5";
-import { FaCalendarDays, FaScaleBalanced } from"react-icons/fa6";
+import { FaCalendarDays, FaBookOpen } from"react-icons/fa6";
 import { BsChatTextFill } from"react-icons/bs";
 import { NavLink } from'react-router-dom';
 import { IoSettings } from"react-icons/io5";
@@ -16,35 +16,50 @@ import { motion } from"framer-motion";
 import { useAppDispatch } from'../../hooks/reduxHooks';
 import thunkLogout from'../../redux/auth/thunk/thunkLogout';
 import ConfirmDialog from'../common/ConfirmDialog';
-import { useSidebar } from'./sidebarContext';
+import { sidebarId, sidebarMobileQuery, useSidebar } from'./sidebarContext';
 
 
 const Sidebar = () => {
- const [isMobile, setIsMobile] = useState<boolean>(false);
+ const [isMobile, setIsMobile] = useState(() => window.matchMedia(sidebarMobileQuery).matches);
  const [isLogoutOpen, setIsLogoutOpen] = useState<boolean>(false);
 
  const { isOpen: ctxOpen, setIsOpen } = useSidebar();
- // Drawer is "open" if either the context (hamburger) or the legacy drag handle says so
- const isDrawerOpen = isMobile ? ctxOpen : true;
+ const isDrawerOpen = isMobile && ctxOpen;
+ const sidebarRef = useRef<HTMLElement>(null);
+ const closeButtonRef = useRef<HTMLButtonElement>(null);
+ const logoutButtonRef = useRef<HTMLButtonElement>(null);
 
  const dispatch = useAppDispatch();
 
  useEffect(() => {
- const handleResize = () => {
- setIsMobile(window.innerWidth <= 1000);
- };
- handleResize();
- let timeout: ReturnType<typeof setTimeout>;
- const debouncedResize = () => {
- clearTimeout(timeout);
- timeout = setTimeout(handleResize, 150);
- };
- window.addEventListener("resize", debouncedResize);
- return () => {
- clearTimeout(timeout);
- window.removeEventListener("resize", debouncedResize);
- };
+ const viewport = window.matchMedia(sidebarMobileQuery);
+ const updateMobile = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+ setIsMobile(viewport.matches);
+ viewport.addEventListener('change', updateMobile);
+ return () => viewport.removeEventListener('change', updateMobile);
  }, []);
+
+ const focusDrawer = useCallback(() => {
+   if (!isDrawerOpen || isLogoutOpen || sidebarRef.current?.contains(document.activeElement)) return;
+   closeButtonRef.current?.focus({ preventScroll: true });
+ }, [isDrawerOpen, isLogoutOpen]);
+
+ useEffect(focusDrawer, [focusDrawer]);
+
+ const handleDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+   if (!isDrawerOpen || isLogoutOpen || event.defaultPrevented) return;
+   if (event.key === 'Escape') {
+     event.preventDefault();
+     setIsOpen(false);
+   } else if (event.key === 'Tab') {
+     const first = closeButtonRef.current;
+     const last = logoutButtonRef.current;
+     const boundary = event.shiftKey ? first : last;
+     if (event.target !== boundary) return;
+     event.preventDefault();
+     (event.shiftKey ? last : first)?.focus();
+   }
+ };
 
  // T038: dispatch thunkLogout instead of the synchronous logOut().
  // thunkLogout calls POST /api/auth/logout to revoke the refresh token server-side
@@ -61,8 +76,16 @@ const Sidebar = () => {
 
  return (
  <motion.aside
+ id={sidebarId}
+ ref={sidebarRef}
+ className="office-sidebar"
+ role={isDrawerOpen ? 'dialog' : undefined}
+ aria-label={isDrawerOpen ? 'القائمة الرئيسية' : undefined}
+ aria-modal={isDrawerOpen ? true : undefined}
+ onKeyDown={handleDrawerKeyDown}
  initial={false}
  animate={isMobile ? { y: isDrawerOpen ? 0 :"-100%" } : { y: 0 }}
+ onAnimationComplete={focusDrawer}
  transition={{ type:"tween", duration: 0.25, ease:"easeOut" }}
  style={isMobile ? { zIndex: 40 } : undefined}
  >
@@ -71,6 +94,7 @@ const Sidebar = () => {
  {isMobile && (
  <button
  type="button"
+ ref={closeButtonRef}
  onClick={() => setIsOpen(false)}
  className="mobile-close-btn"
  aria-label="إغلاق القائمة"
@@ -79,7 +103,7 @@ const Sidebar = () => {
  </button>
  )}
  </div>
- <nav>
+ <nav aria-label="القائمة الرئيسية">
  <ul>
  <li>
  <NavLink to='/'>
@@ -116,7 +140,7 @@ const Sidebar = () => {
  <li>
  <NavLink to='/legal-contracts'>
  <span>
- <FaBookOpen />
+ <FaFileSignature />
  </span>
  العقود القانونية
  </NavLink>
@@ -124,7 +148,7 @@ const Sidebar = () => {
  <li>
  <NavLink to='/legal-library'>
  <span>
- <FaScaleBalanced />
+ <FaBookOpen />
  </span>
  المكتبة القانونية
  </NavLink>
@@ -169,7 +193,7 @@ const Sidebar = () => {
 
  <div className="actions">
  {/* T038: button instead of NavLink — thunkLogout handles the redirect */}
- <button type="button" onClick={logOutUser} aria-label="تسجيل الخروج">
+ <button type="button" ref={logoutButtonRef} onClick={logOutUser} aria-label="تسجيل الخروج">
  <span>
  <LuLogOut />
  </span>
@@ -186,6 +210,7 @@ const Sidebar = () => {
  description="هل أنت متأكد من تسجيل الخروج؟"
  confirmText="تسجيل الخروج"
  cancelText="إلغاء"
+ autoFocusCancel
  danger
  />
  </motion.aside>

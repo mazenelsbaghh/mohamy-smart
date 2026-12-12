@@ -1,5 +1,8 @@
 import { createContext, useContext } from 'react';
 
+export const sidebarMobileQuery = '(max-width: 1023px)';
+export const sidebarId = 'office-sidebar';
+
 type SidebarContextValue = {
     isOpen: boolean;
     setIsOpen: (open: boolean) => void;

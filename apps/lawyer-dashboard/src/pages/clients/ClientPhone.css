@@ -1,0 +1,3 @@
+.client-phone { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:44px; overflow-wrap:anywhere; }
+.client-phone:hover { text-decoration:underline; }
+.client-phone svg { flex:none; color:var(--office-muted); }

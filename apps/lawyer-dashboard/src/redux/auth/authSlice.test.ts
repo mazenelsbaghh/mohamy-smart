@@ -172,7 +172,7 @@ describe('lawyer authSlice', () => {
  });
  });
 
- describe('register thunk', () => {
+ describe('phone verification state', () => {
  it('sets pending verification info on thunkAuthRegister fulfilled', () => {
  const store = makeStore();
  const payload = { phoneNumber:'01000000000', message:'OTP sent' };
@@ -180,7 +180,22 @@ describe('lawyer authSlice', () => {
  const state = store.getState().auth;
  expect(state.loading).toBe('succeeded');
  expect(state.pendingVerificationPhone).toBe('01000000000');
- expect(state.pendingVerificationMessage).toBe('OTP sent');
+ });
+
+ it('keeps the phone requested most recently after a resend', () => {
+ const store = makeStore();
+ store.dispatch({
+ type: 'auth/thunkAuthRegister/fulfilled',
+ payload: { phoneNumber: '01000000000', message: 'Registration message' },
+ });
+ store.dispatch({
+ type: 'auth/thunkRequestPhoneVerification/fulfilled',
+ payload: { codeSent: true, message: 'Resend message' },
+ meta: { arg: { phoneNumber: '01100000000' } },
+ });
+ expect(store.getState().auth).toMatchObject({
+ pendingVerificationPhone: '01100000000',
+ });
  });
  });
 });

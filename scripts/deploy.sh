@@ -7,8 +7,13 @@ echo "Starting deployment..."
 cd /opt/mohamy-smart
 
 # Pull latest changes
-git reset --hard
-git pull origin main
+release_sha="${1:-}"
+if [ -n "$release_sha" ]; then
+  test "$(git rev-parse HEAD)" = "$release_sha"
+else
+  git fetch origin main
+  git checkout --detach origin/main
+fi
 
 # Restart the production stack with the latest changes
 docker compose --env-file .env.docker.prod -f docker-compose.prod.yml up -d --build

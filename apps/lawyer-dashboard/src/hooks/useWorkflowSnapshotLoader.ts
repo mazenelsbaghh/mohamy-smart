@@ -1,68 +1,81 @@
-import { useEffect, useRef } from 'react';
-
-import { useAppDispatch } from './reduxHooks';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { isAxiosError } from 'axios';
 import api from '../APIs/api';
+import {
+  compactWorkflowOutputs,
+  isWorkflowSnapshotFor,
+  parseWorkflowSnapshotId,
+  parseWorkflowSnapshotOutputs,
+  type WorkflowSnapshotRecord,
+} from '../redux/shared/workflowSnapshotUtils';
+import { useAppDispatch } from './reduxHooks';
 
-export type RestorePayload<TOutputs> = {
- outputs: TOutputs;
- currentStep?: number;
- lastSavedAt?: string | null;
- snapshotId?: number;
- snapshotLabel?: string | null;
- readOnly?: boolean;
-};
+type SnapshotResult = 'ready' | 'unavailable' | 'failed';
 
-/**
- * Loads a workflow snapshot from /WorkflowSnapshots/{id} and dispatches restoreSnapshot.
- * Sets snapshotModeRef.current = true once loaded, so callers can block hydration / auto-save.
- */
-export function useWorkflowSnapshotLoader<TOutputs>(params: {
- snapshotId: string | null;
- // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
- restoreSnapshot: Function;
- resetWorkflow?: () => { type: string };
- fallbackStep?: number;
- onLoaded?: (currentStep: number) => void;
- stepMapFn?: (step: number) => number;
- readOnly?: boolean;
-}): { snapshotModeRef: React.MutableRefObject<boolean> } {
- const { snapshotId, restoreSnapshot, resetWorkflow, fallbackStep = 1, onLoaded, stepMapFn, readOnly = true } = params;
- const dispatch = useAppDispatch();
- const snapshotModeRef = useRef(false);
-
- useEffect(() => {
- if (!snapshotId) return;
- const numId = Number(snapshotId);
- if (!Number.isFinite(numId) || numId <= 0) return;
-
- let cancelled = false;
- api.get(`/WorkflowSnapshots/${numId}`)
- .then((res) => {
- if (cancelled) return;
- const snapshot = res?.data?.data;
- if (!snapshot?.outputsJson) return;
- let outputs: TOutputs;
- try { outputs = JSON.parse(snapshot.outputsJson); }
- catch { return; }
- if (resetWorkflow) dispatch(resetWorkflow());
-  const rawStep = snapshot.currentStep ?? fallbackStep;
-  const mappedStep = stepMapFn ? stepMapFn(rawStep) : rawStep;
-  dispatch(restoreSnapshot({
-  outputs,
-  currentStep: rawStep,
-  lastSavedAt: snapshot.createdAt ?? null,
-  snapshotId: numId,
-  snapshotLabel: snapshot.label ?? null,
+export function useWorkflowSnapshotLoader<TOutputs extends Record<number, unknown>>({
+  snapshotId,
+  caseId,
+  workflowType,
+  restoreSnapshot,
+  resetWorkflow,
+  onLoaded,
   readOnly,
-  }));
-  snapshotModeRef.current = true;
-  onLoaded?.(mappedStep);
- })
- .catch(() => { /* ignore — fall back to normal load */ });
+}: {
+  snapshotId: string | null;
+  caseId: string | undefined;
+  workflowType: string | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
+  restoreSnapshot: Function;
+  resetWorkflow: () => { type: string };
+  onLoaded: (step: number, outputs: TOutputs) => void;
+  readOnly: boolean;
+}) {
+  const dispatch = useAppDispatch();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; status: SnapshotResult }>();
+  const key = JSON.stringify([snapshotId, caseId, workflowType, readOnly, attempt]);
+  const id = snapshotId === null ? null : parseWorkflowSnapshotId(snapshotId);
+  const applySnapshot = useEffectEvent((record: WorkflowSnapshotRecord, outputs: TOutputs, step: number) => {
+    dispatch(resetWorkflow());
+    dispatch(restoreSnapshot({
+      outputs, currentStep: step, lastSavedAt: record.createdAt ?? null,
+      snapshotId: record.id, snapshotLabel: record.label ?? null, readOnly,
+    }));
+    onLoaded(step, outputs);
+  });
 
- return () => { cancelled = true; };
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }, [snapshotId]);
+  useEffect(() => {
+    if (id === null || !caseId || !workflowType) return;
+    const controller = new AbortController();
+    const report = (status: SnapshotResult) => setResult({ key, status });
+    api.get<{ data: WorkflowSnapshotRecord }>(`/WorkflowSnapshots/${id}`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const record = data?.data;
+        if (!isWorkflowSnapshotFor(record, { id, caseId, workflowType })) {
+          report('unavailable');
+          return;
+        }
+        const outputs = parseWorkflowSnapshotOutputs(record.outputsJson) as TOutputs;
+        const savedSteps = Object.keys(compactWorkflowOutputs(outputs)).filter(step => /^[1-9]\d*$/.test(step)).map(Number);
+        if (savedSteps.length === 0) {
+          report('unavailable');
+          return;
+        }
+        applySnapshot(record, outputs, Math.max(...savedSteps));
+        report('ready');
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        const missing = isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0);
+        report(missing ? 'unavailable' : 'failed');
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Effect Events are non-reactive.
+  }, [id, caseId, workflowType, key]);
 
- return { snapshotModeRef };
+  const snapshotStatus = snapshotId === null ? 'idle'
+    : id === null || !caseId || !workflowType ? 'unavailable'
+    : result?.key === key ? result.status : 'loading';
+  return { snapshotStatus, retrySnapshot: () => setAttempt(previous => previous + 1) };
 }

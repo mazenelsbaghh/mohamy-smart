@@ -1,0 +1,105 @@
+.office-auto-progress {
+  display: grid;
+  gap: 18px;
+  padding: clamp(16px, 2.5vw, 28px);
+}
+
+.office-auto-progress-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.office-auto-progress-header h2 {
+  font-size: 27px;
+  font-weight: 800;
+  line-height: 1.35;
+  scroll-margin-block-start: 16px;
+}
+
+.office-auto-progress-header h2:focus-visible {
+  outline: 2px solid var(--office-muted);
+  outline-offset: 3px;
+}
+
+.office-auto-progress-header p {
+  margin-block-start: 4px;
+  color: var(--office-muted);
+}
+
+.office-auto-progress-header button {
+  min-block-size: 44px;
+  padding: 8px 13px;
+}
+
+.office-auto-progress-track {
+  block-size: 8px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--office-soft);
+  outline: 1px solid var(--office-line);
+}
+
+.office-auto-progress-track span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--office-accent);
+}
+
+.office-auto-progress-track[data-tone="failed"] span { background: var(--danger-color); }
+.office-auto-progress-track[data-tone="complete"] span { background: var(--success-color); }
+
+.office-auto-progress-steps {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+}
+
+.office-auto-progress-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+
+.office-auto-progress-steps li[data-status="current"] {
+  border-color: var(--office-sage-line);
+  background: var(--office-soft);
+}
+
+.office-auto-progress-marker {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--office-soft);
+  color: var(--office-muted);
+  font-weight: 700;
+}
+
+[data-status="current"] > .office-auto-progress-marker { background: var(--office-accent); color: #241e15; }
+[data-status="complete"] > .office-auto-progress-marker { background: var(--office-chip); color: var(--office-chip-text); }
+[data-status="failed"] > .office-auto-progress-marker { background: var(--danger-soft); color: var(--danger-text); }
+
+.office-auto-progress-steps small,
+.office-auto-progress-state {
+  display: block;
+  color: var(--office-muted);
+  font-size: 15px;
+}
+
+[data-status="failed"] > .office-auto-progress-state { color: var(--danger-text); }
+
+@media (max-width: 540px) {
+  .office-auto-progress { gap: 13px; }
+  .office-auto-progress-header h2 { font-size: 23px; }
+  .office-auto-progress-steps li { gap: 8px; padding-inline: 6px; }
+}

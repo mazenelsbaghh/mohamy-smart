@@ -15,6 +15,7 @@ namespace Lawyer.Core.IRepositories
 		IUserRepository Users { get; }
 		Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 		Task<IDbContextTransaction> BeginTransactionAsync();
+		Task<IDbContextTransaction?> BeginSerializableTransactionAsync(CancellationToken ct);
 		Task<int> ExecuteSqlRawAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellationToken = default);
 	}
 }

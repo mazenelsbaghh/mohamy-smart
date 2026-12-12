@@ -1,0 +1,51 @@
+.office-memo-work { padding-block: 14px; }
+.office-memo-view-heading { scroll-margin-block-start: 16px; }
+.office-memo-view-heading:focus-visible { outline: 2px solid var(--office-muted); outline-offset: 3px; border-radius: 4px; }
+.office-memo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+  margin-block-end: 14px;
+}
+.office-memo-primary:empty { display: none; }
+.office-memo-actions .office-stage-action { justify-content: center; }
+.office-memo-document .office-panel-head { flex-wrap: wrap; }
+.office-memo-document .office-panel-head > span {
+  font-size: 15px;
+  color: var(--office-muted);
+}
+.office-memo-edit-hint { margin-block-end: 12px; }
+.office-memo-editor {
+  min-height: 360px;
+  padding: clamp(17px, 2.5vw, 30px);
+  border: 1px solid var(--office-line);
+  border-radius: 10px;
+  color: var(--office-text);
+  background: var(--office-field);
+  font-size: 18px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.office-memo-editor:focus-visible { outline: 2px solid #647d60; outline-offset: 3px; }
+.office-memo-editor[data-empty=true][contenteditable='true']:not(:focus) { min-block-size: 140px; }
+.office-memo-editor :is(h1, h2, h3, h4) { font-weight: 800; line-height: 1.35; }
+.office-memo-editor :is(h1, h2) { font-size: 22px; }
+.office-memo-editor :is(h3, h4) { font-size: 19px; margin-block-start: 16px; }
+.office-memo-editor :is(ol, ul) { padding-inline-start: 23px; list-style: revert; }
+.office-memo-editor table { display: block; max-width: 100%; overflow-x: auto; }
+.office-memo-error { font-size: 15px; color: var(--danger-text); overflow-wrap: anywhere; }
+.dark .office-memo-error { color: #ffa8a8; }
+.office-memo-regeneration {
+  margin-block-end: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--office-line);
+  border-radius: 10px;
+  background: var(--office-soft);
+  color: var(--office-text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .office-memo-primary,
+  .office-memo-primary .office-stage-action { width: 100%; }
+}

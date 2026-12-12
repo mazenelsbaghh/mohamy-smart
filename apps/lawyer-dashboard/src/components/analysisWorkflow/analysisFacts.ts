@@ -1,6 +1,7 @@
 const NUMBERED_FACT_MARKER = String.raw`(?:\d{1,3}|[٠-٩]{1,3})\s*[-.)]\s+`;
 const ORDINAL_FACT_MARKER = String.raw`(?:أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)\s*[:：-]\s*`;
 const BULLET_FACT_MARKER = String.raw`[-•*]\s+`;
+export const FACT_CLARIFICATIONS_LABEL = 'توضيحات إضافية من المحامي:';
 
 const INLINE_FACT_MARKER = new RegExp(`\\s+(?=${NUMBERED_FACT_MARKER}|${ORDINAL_FACT_MARKER})`, 'gu');
 const LINE_FACT_MARKER = new RegExp(`(?=(?:^|\\n)\\s*(?:${NUMBERED_FACT_MARKER}|${ORDINAL_FACT_MARKER}|${BULLET_FACT_MARKER}))`, 'gu');
@@ -17,11 +18,20 @@ const collapseFactWhitespace = (text: string) => text
  .trim();
 
 const splitExplicitFacts = (paragraph: string) => {
- const prepared = paragraph.replace(INLINE_FACT_MARKER, '\n');
- return prepared
+ const clarificationStart = paragraph.indexOf(FACT_CLARIFICATIONS_LABEL);
+ const factText = clarificationStart < 0 ? paragraph : paragraph.slice(0, clarificationStart);
+ const facts = factText.replace(INLINE_FACT_MARKER, '\n')
  .split(LINE_FACT_MARKER)
  .map((item) => item.trim())
  .filter(Boolean);
+
+ if (clarificationStart >= 0) {
+  const clarification = paragraph.slice(clarificationStart);
+  const lastFact = facts.pop();
+  facts.push(lastFact ? `${lastFact} ${clarification}` : clarification);
+ }
+
+ return facts;
 };
 
 const mergeContinuationFragments = (items: string[]) => items.reduce<string[]>((acc, item) => {
@@ -44,11 +54,9 @@ export const parseCaseFacts = (facts: string | undefined): string[] => {
  .split(/\n\s*\n+/)
  .flatMap(splitExplicitFacts);
 
- const parsedFacts = mergeContinuationFragments(candidates)
+ return mergeContinuationFragments(candidates)
  .map(collapseFactWhitespace)
- .filter(item => item.length > 15);
-
- return parsedFacts.length > 0 ? parsedFacts : [collapseFactWhitespace(normalized)];
+ .filter(Boolean);
 };
 
 export const buildAnalysisInput = <TExtra extends Record<string, unknown>>(

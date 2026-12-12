@@ -42,9 +42,10 @@ namespace Lawyer.Application.Validators
 				.EmailAddress().WithMessage("Invalid email format.");
 
 				RuleFor(x => x.Governorate)
-					.NotEmpty().WithMessage("Governorate is required.")
+
 					.MaximumLength(50).WithMessage("Governorate must not exceed 50 characters.")
-					.Must(PlainTextInputGuard.IsSafePlainText).WithMessage("Governorate contains invalid characters.");
+					.Must(PlainTextInputGuard.IsSafePlainText).WithMessage("Governorate contains invalid characters.")
+                    .When(x => !string.IsNullOrWhiteSpace(x.Governorate));
 
 			RuleFor(x => x.AgreeToTerms)
 				.Equal(true).WithMessage("You must agree to the terms and conditions.");

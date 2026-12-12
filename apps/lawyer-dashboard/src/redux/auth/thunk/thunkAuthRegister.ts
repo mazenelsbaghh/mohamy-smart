@@ -2,13 +2,9 @@ import { createAsyncThunk } from"@reduxjs/toolkit";
 import api from"../../../APIs/api";
 import { API_ROUTES } from"../../../APIs/routes";
 import { axiosErrorHandler } from"@mohamy/shared-api";
+import { readPhoneVerificationDelivery, type PhoneVerificationDelivery, type PhoneVerificationResponse } from '../phoneVerificationDelivery';
 
-type TRegisterResponse = {
- statusCode: number;
- meta: null;
- succeeded: boolean;
- message: string | null;
- errors: string[];
+type TRegisterResponse = PhoneVerificationResponse & {
  data: {
  phone: string;
  requiresPhoneVerification: boolean;
@@ -16,9 +12,8 @@ type TRegisterResponse = {
  };
 };
 
-export type TRegisterResult = {
+export type TRegisterResult = PhoneVerificationDelivery & {
  phoneNumber: string;
- message: string;
 };
 
 type TRegisterPayload = {
@@ -27,7 +22,7 @@ type TRegisterPayload = {
  email: string;
  password: string;
  passwordConfirmation: string;
- governorate: string;
+ governorate?: string;
  agreeToTerms: boolean;
 };
 
@@ -47,10 +42,10 @@ const thunkAuthRegister = createAsyncThunk<
  passwordConfirmation: data.passwordConfirmation,
  governorate: data.governorate,
  agreeToTerms: data.agreeToTerms,
- });
+ }, { signal: thunkAPI.signal });
  return {
  phoneNumber: res.data.data.phone || data.phoneNumber,
- message: res.data.message ||'تم إنشاء الحساب وإرسال رمز تأكيد الرقم',
+ ...readPhoneVerificationDelivery(res.data),
  };
  } catch (error) {
  return rejectWithValue(axiosErrorHandler(error))
