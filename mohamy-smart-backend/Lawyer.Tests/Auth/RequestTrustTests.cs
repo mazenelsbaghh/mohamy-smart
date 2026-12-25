@@ -29,6 +29,18 @@ public class RequestTrustTests
     }
 
     [Theory]
+    [InlineData("Me", "session")]
+    [InlineData("RefreshToken", "session")]
+    [InlineData("AdminLogin", "auth")]
+    public void OnlySignInAttempts_UseTheStrictLimit(string action, string policy)
+    {
+        var method = typeof(Lawyer.Controllers.AuthController).GetMethod(action)!;
+        var limit = method.GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), true)
+            .Concat(typeof(Lawyer.Controllers.AuthController).GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), true)).First();
+        ((Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute)limit).PolicyName.Should().Be(policy);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task CaseUpdates_AreOnlyForItsLawyer(bool allowed)

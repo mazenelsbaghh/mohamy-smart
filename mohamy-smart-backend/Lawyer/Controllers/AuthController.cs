@@ -65,6 +65,7 @@ namespace Lawyer.Controllers
         /// Used by route guards on app boot to hydrate Redux state.
         /// </summary>
         [HttpGet("me")]
+        [EnableRateLimiting("session")]
         [Authorize]
         public async Task<IActionResult> Me(CancellationToken cancellationToken)
         {
@@ -98,6 +99,7 @@ namespace Lawyer.Controllers
         /// Call this once after login; Axios reads the cookie automatically thereafter.
         /// </summary>
         [HttpGet("csrf-token")]
+        [EnableRateLimiting("session")]
         [Authorize]
         public IActionResult CsrfToken()
         {
@@ -111,6 +113,7 @@ namespace Lawyer.Controllers
         /// Requires CSRF header (state-changing endpoint).
         /// </summary>
         [HttpPost("logout")]
+        [EnableRateLimiting("session")]
         [Authorize]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout(CancellationToken cancellationToken)
@@ -296,6 +299,7 @@ namespace Lawyer.Controllers
         /// Reads from the refresh cookie if present; falls back to body for server-to-server clients.
         /// </summary>
         [HttpPost("refresh-token")]
+        [EnableRateLimiting("session")]
         [IgnoreAntiforgeryToken]
         public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest? model, CancellationToken cancellationToken)
         {
@@ -330,6 +334,7 @@ namespace Lawyer.Controllers
         /// Reads from cookie or body; requires CSRF token (authenticated state-changing endpoint).
         /// </summary>
         [HttpPost("revoke-refresh-token")]
+        [EnableRateLimiting("session")]
         [Authorize]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> RevokeRefreshToken([FromBody] RevokeRefreshTokenRequest? model, CancellationToken cancellationToken)

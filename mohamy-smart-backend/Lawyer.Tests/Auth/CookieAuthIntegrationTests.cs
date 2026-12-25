@@ -440,6 +440,13 @@ public class CookieAuthIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         using var browser = Browser();
         (await browser.PostAsJsonAsync("/api/v1/Auth/refresh-token", new { refreshToken = "legacy-token" })).StatusCode.Should().Be(HttpStatusCode.OK);
         (await browser.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // A second tab that still holds the old token joins the same session.
+        using var secondTab = Browser();
+        (await secondTab.PostAsJsonAsync("/api/v1/Auth/refresh-token", new { refreshToken = "legacy-token" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await secondTab.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+        using var check = _factory.Services.CreateScope();
+        (await check.ServiceProvider.GetRequiredService<AppDbContext>().UserSessions.CountAsync()).Should().Be(1);
     }
 
     [Fact]

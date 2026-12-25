@@ -13,7 +13,7 @@ SCOPE = ['apps/admin-dashboard', 'apps/lawyer-dashboard', 'apps/landing', 'packa
          'mohamy-smart-backend', '.dockerignore', 'package-lock.json', 'package.json',
          'turbo.json', 'tsconfig.base.json', 'docker-compose.prod.yml',
          'scripts/release_snapshot.py', 'scripts/backup.sh', 'scripts/preserve-uploads.sh',
-         'scripts/create-app-db-login.sh', 'docs/release-restore.md']
+         'scripts/create-app-db-login.sh', 'scripts/restore-backup.sh', 'docs/release-restore.md']
 EXT = {'.cs', '.csproj', '.sln', '.json', '.ts', '.tsx', '.css', '.js', '.mjs',
        '.svg', '.png', '.ico', '.jpg', '.webp', '.html', '.traineddata', '.ttf',
        '.woff', '.woff2', '.conf', '.txt', '.yml'}

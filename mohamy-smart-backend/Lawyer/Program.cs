@@ -299,6 +299,19 @@ builder.Services.AddRateLimiter(options =>
 				AutoReplenishment = true
             }));
 
+    // Session upkeep needs a valid cookie, not a guess. A whole office behind one address does it on every page load,
+    // so it must not use up the strict sign-in limit.
+    options.AddPolicy("session", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+
     options.AddPolicy("otp", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",

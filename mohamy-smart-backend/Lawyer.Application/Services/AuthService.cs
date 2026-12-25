@@ -911,16 +911,21 @@ namespace Lawyer.Application.Services
 			var hashedToken = UserSessions.Hash(request.RefreshToken);
 			var graceStart = now - UserSessions.RotationGrace;
 
-			var session = await _unitOfWork.Repository<UserSession>()
+			Task<UserSession?> FindSessionAsync() => _unitOfWork.Repository<UserSession>()
 				.FirstOrDefaultTrackedAsync(s => s.RevokedAt == null && s.ExpiresAt > now &&
 					(s.RefreshTokenHash == hashedToken || (s.PreviousTokenHash == hashedToken && s.RotatedAt > graceStart)), cancellationToken);
-
-			var user = await _unitOfWork.Repository<ApplicationUser>()
+			Task<ApplicationUser?> FindUserAsync(Guid? id) => _unitOfWork.Repository<ApplicationUser>()
 				.AsQueryable()
 				.Include(x => x.Lawyer!)
-				.FirstOrDefaultAsync(u => session != null
-					? u.Id == session.UserId
+				.FirstOrDefaultAsync(u => id != null
+					? u.Id == id
 					: u.RefreshToken == hashedToken && u.RefreshTokenExpiresAt > now, cancellationToken);
+
+			var session = await FindSessionAsync();
+			var user = await FindUserAsync(session?.UserId);
+			// A parallel tab may have moved this pre-upgrade login to a session between the two reads.
+			if (user == null && session == null && (session = await FindSessionAsync()) != null)
+				user = await FindUserAsync(session.UserId);
 
 			if (user == null || !user.IsActive)
 				return ApiExceptionResponse.BadRequest<AuthResponseDto>("انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.");
@@ -932,10 +937,25 @@ namespace Lawyer.Application.Services
 				// Sessions opened before the UserSessions table existed are moved over once.
 				newRefreshToken = await _tokenService.GenerateRefreshToken();
 				session = await UserSessions.StartAsync(_unitOfWork, user.Id, newRefreshToken, now, cancellationToken);
+				// Other tabs still hold the old token for a moment.
+				session.PreviousTokenHash = hashedToken;
+				await _unitOfWork.Repository<ApplicationUser>().Update(user);
 				user.RefreshToken = null;
 				user.RefreshTokenExpiresAt = null;
-				await _unitOfWork.Repository<ApplicationUser>().Update(user);
-				await _unitOfWork.SaveChangesAsync(cancellationToken);
+				// Identity's concurrency token: only one tab can move the login.
+				user.ConcurrencyStamp = Guid.NewGuid().ToString();
+				try
+				{
+					await _unitOfWork.SaveChangesAsync(cancellationToken);
+				}
+				catch (DbUpdateConcurrencyException)
+				{
+					newRefreshToken = string.Empty;
+					_unitOfWork.Repository<UserSession>().Delete(session);
+					session = await FindSessionAsync();
+					if (session == null)
+						return ApiExceptionResponse.BadRequest<AuthResponseDto>("انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.");
+				}
 			}
 			else if (session.RefreshTokenHash == hashedToken)
 			{
