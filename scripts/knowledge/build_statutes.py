@@ -498,6 +498,10 @@ def web(b, root):
         if not rows:
             skipped.append([url, "لا يوجد نص مواد"])
             continue
+        # The unnumbered closing chapter of a convention, its signatures and what follows are not part of its last article.
+        name, body, *rest = max((r for r in rows if r[0].isdigit()), key=lambda r: int(r[0]), default=("", ""))
+        if tail := re.search(r"\n(?:الفصل [ء-ي]+\s*\n)?\s*أحكام ختامية\s*\n", body):
+            rows = [(name, body[: tail.start()].strip(), *rest) if r[0] == name else r for r in rows] + [("أحكام ختامية", body[tail.start() :].strip(), *rest)]
         rank = (rows[0][3], round(coverage, 1), sum(len(x[1]) for x in rows))
         if (number, year, kind) not in best or rank > best[(number, year, kind)][0]:
             best[(number, year, kind)] = (rank, ident, origin, title, url, sha(path.read_bytes()), rows, coverage)

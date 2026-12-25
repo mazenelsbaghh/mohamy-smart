@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1] / "output" / "legal-library"
 sys.path.insert(0, str(HERE))
-from articles import DIGITS, REPEALED, report_at, split, versions
+from articles import DIGITS, MARK, REPEALED, ordinal, report_at, split, versions
 from build_rulings import FIRST_NEW
 from build_statutes import SYRIAN
 from retrieve_all import named, normalize, timing
@@ -139,6 +139,12 @@ class Coverage(unittest.TestCase):
 
 
 class Splitting(unittest.TestCase):
+    def test_spelled_ordinals_above_twenty(self):
+        words = ["العشرون", "الحادية والعشرون", "الثانية والعشرين", "التاسعة والعشرون", "الثلاثون", "الحادية والثلاثون", "الخامسة والأربعون", "الحادية والستون"]
+        for word, number in zip(words, (20, 21, 22, 29, 30, 31, 45, 61)):
+            m = MARK.search(f"\nالمادة {word} - نص\n")
+            self.assertEqual(ordinal(m["word"]), number, word)
+
     def test_versions_of_an_article(self):
         both = "النص النهائي للمادة تبعاً لآخر تأثير ب مادة 36 من قانون رقم 153 لسنة 1954\nبشأن لائحة الكلية. نشر بتاريخ 27 / 03 / 1954\n{}\nالنص الأصلي للمادة:\nتمنح الجامعة الدرجات الآتية"
         self.assertEqual(versions(both.format("ملغاة")), ("", REPEALED, "تمنح الجامعة الدرجات الآتية", "المادة 36 من القانون رقم 153 لسنة 1954"))
