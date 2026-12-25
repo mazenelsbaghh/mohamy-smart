@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cassation"))
 from rag_words import normalize
 
-from articles import DIGITS, FORMER, QUOTED, REPEALED, amended_names, amending, marks, quality, report_at, split, tidy, versions
+from articles import DIGITS, FORMER, QUOTED, REPEALED, amended_names, amending, marks, quality, report_at, split, tidy, versions, without_heading
 from build_rulings import embed
 from drive_laws import KEY
 from drive_ocr import BOOK
@@ -124,6 +124,8 @@ class Builder:
             )
             for item, body, link, whole in e["rows"]:
                 body = FOOTER.sub("", body).strip()
+                if whole in (1, REPEALED, FORMER) and QUOTED not in item:  # a new chapter title can be part of what an amending law enacts
+                    body = without_heading(body)
                 idx = self.db.execute("insert into article(edition,item,body,link,digest,whole) values(?,?,?,?,?,?)", (key, item, body, link, sha(body), whole)).lastrowid
                 self.db.execute("insert into words(rowid,title,body) values(?,?,?)", (idx, normalize(title), normalize(body)))
             report.append([key, title, e["kind"], e["number"], e["year"], e["origin"], status, e["method"], len(e["rows"]), e["coverage"], e["url"]])

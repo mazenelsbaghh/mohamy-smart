@@ -181,6 +181,27 @@ def versions(body):
     return (text, 1, former, by) if len(re.findall("[ء-ي]", text)) >= 8 else (body, 0, "", "")
 
 
+LEVEL = r"(?:ال)?(?:كتاب|باب|فصل|قسم|فرع|مبحث|مطلب)"
+RANK = r"(?:ال)?(?:[أا]ول[ىي]?|ثان[يى]ة?|ثالث|رابع|خامس|سادس|سابع|ثامن|تاسع|عاشر|حاد[يى]|تمهيد[يى]|ختام[يى]|عشرون|\d{1,2})(?![ء-ي]|\s+من\s)"
+TOPIC = r"(?:ال)?(?:ختامية|عامة|انتقالية|وقتية|متفرقة|متنوعة)"
+HEADING = re.compile(rf"(?:\n[ \t\W]*|[ \t]*\(?)(?P<all>{LEVEL}[ \t]+{RANK}[^\n.؛]{{0,120}}(?:\n[^\n.؛]{{0,120}}){{0,7}}|(?:ال)?[أا]حكام[ \t]+{TOPIC}(?:[ \t]+و{TOPIC})?)\W*$")
+HEADING_START = re.compile(rf"\n|(?<=[.»)])[ \t]*(?={LEVEL}|\({LEVEL}[ \t]+{RANK}(?:[ \t]+(?:عشرة?|مكرر[اً]*))?[ \t]*\))")
+
+
+def without_heading(body):
+    """An article without the heading of the next chapter, which publishers print between the two articles.
+    A heading that the article itself introduces (نصه الآتي:), a list of budget chapters, a heading with a note on its amendment
+    and one followed by an article whose number was misread stay."""
+    for s in HEADING_START.finditer(body, max(0, len(body) - 700)):
+        if m := HEADING.match(body, s.start()):
+            kept = body[: s.start()].rstrip()
+            levels = [x.removeprefix("ال") for x in re.findall(rf"(?m)^\W*({LEVEL})[ \t]+{RANK}", m["all"])]
+            if len(levels) != len(set(levels)) or re.search(r"\d{3}|\n\W*ماد[ةه]", m["all"]) or re.search(r"[:،,]\W*$", kept) or len(re.findall("[ء-ي]", kept)) < 5:
+                return body
+            return kept
+    return body
+
+
 REPORT = re.compile(r"(?m)^\W*(?:(?:ال)?مذكرة (?:ال)?[إا]?[يی]ضاحي[ةه]|مذكرة\W*$|تقرير (?:ال)?لجنة(?! التحقيق))")
 CLOSING = re.compile(r"يبصم|ينشر هذا|ويعمل به|يعمل بهذا|تنفيذ هذا|صدر ب|نأمر بأن")
 

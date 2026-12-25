@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1] / "output" / "legal-library"
 sys.path.insert(0, str(HERE))
-from articles import DIGITS, MARK, REPEALED, ordinal, report_at, split, versions
+from articles import DIGITS, MARK, REPEALED, ordinal, report_at, split, versions, without_heading
 from build_rulings import FIRST_NEW
 from build_statutes import SYRIAN
 from retrieve_all import named, normalize, timing
@@ -86,9 +86,10 @@ class Coverage(unittest.TestCase):
             if (edition, item) == ("economic", "22"):
                 body = re.sub(r"^https?://\S+\s*", "", body)  # a stray link of the publisher
             if body.rstrip().endswith("…"):
-                self.assertTrue(flat(held).startswith(flat(body.rstrip().rstrip("…"))), (edition, item))
+                start = re.sub(r"(?<=[.)]) *\(ا[ء-ي ]*$", "", body.rstrip().rstrip("…"))  # a short text can stop inside the next chapter's heading
+                self.assertTrue(flat(held).startswith(flat(without_heading(start))), (edition, item))
             else:
-                self.assertEqual(held, body)
+                self.assertEqual(held, without_heading(body))
 
     def test_no_article_is_silently_cut(self):
         rows = db("statutes.db").execute("select edition,item from article a join edition e on e.id=a.edition where e.origin='ميزان' and whole=1 and rtrim(body) like '%…'").fetchall()
@@ -144,6 +145,23 @@ class Splitting(unittest.TestCase):
         for word, number in zip(words, (20, 21, 22, 29, 30, 31, 45, 61)):
             m = MARK.search(f"\nالمادة {word} - نص\n")
             self.assertEqual(ordinal(m["word"]), number, word)
+
+    def test_next_chapter_heading_is_not_part_of_an_article(self):
+        text = "يعاقب بالحبس كل من خالف أحكام هذا القانون."
+        for heading in ("\nالباب السادس\nأحكام ختامية", "\nأحكام ختامية", "\n(الفصل الأول)\nنقل الأشياء", " الباب السادس أحكام ختامية", " (الفصل الخامس) أحكام ختامية", " (الفصل الثاني مكررًا) المندوبون", " (الفصل الثاني عشر) في البطلان", "\nالباب الثانى\nالمهن\nالفصل الأول\nالخصم", "\nالباب الرابع: أحكام عامة وانتقالية"):
+            self.assertEqual(without_heading(text + heading), text, heading)
+        for kept in (
+            text,
+            "يضاف باب جديد نصه الآتي:\nالباب الرابع\nالعلاج النفسي",
+            "تقسم الموارد إلى ما يأتي.\nالباب الأول: الضرائب\nالباب الثاني: المنح",
+            "تسري على هذه العقود الأحكام الواردة في الباب السادس",
+            "تسري الشروط المنصوص عليها في المادة (3) (الباب الأول من القانون المدني)",
+            "لا يخل ذلك بما ورد من أحكام عامة",
+            "يشمل الامتحان:\n(أ) القسم الأول في نهاية السنة الثالثة.\n(ب) القسم الثاني من الامتحان النهائي في السنة الرابعة",
+            text + "\nالفصل السادس\nفى الاجازات\nمادة ه11\nتبدأ العطلة القضائية أول يولية",
+            text + "\nالفصل الرابع\nقواعد التعامل\n(مضاف بالقرار رقم 45 لسنة 1999)",
+        ):
+            self.assertEqual(without_heading(kept), kept)
 
     def test_versions_of_an_article(self):
         both = "النص النهائي للمادة تبعاً لآخر تأثير ب مادة 36 من قانون رقم 153 لسنة 1954\nبشأن لائحة الكلية. نشر بتاريخ 27 / 03 / 1954\n{}\nالنص الأصلي للمادة:\nتمنح الجامعة الدرجات الآتية"
