@@ -1,0 +1,42 @@
+const {chromium}=require('playwright')
+const {join}=require('node:path')
+const {pathToFileURL}=require('node:url')
+const assert=require('node:assert/strict')
+const folder=process.argv[2]
+async function check(browser,width){
+ const page=await browser.newPage({viewport:{width,height:850},offline:true})
+ const errors=[]
+ page.on('pageerror',x=>errors.push(x.message))
+ await page.goto(pathToFileURL(join(folder,'index.html')).href)
+ const cards=page.locator('article'),tabs=page.locator('nav button')
+ const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+ await fits()
+ assert.equal(await cards.count(),10)
+ await page.fill('#q','١٥٢١ / ٤٨')
+ assert.ok((await cards.count())>0)
+ assert.match(await cards.first().textContent(),/قصد القتل/)
+ await page.selectOption('#branch','مدني')
+ assert.equal(await cards.count(),0)
+ await page.locator('button[type=reset]').click()
+ await page.waitForFunction(()=>document.querySelectorAll('article').length===10)
+ await tabs.nth(1).click()
+ await cards.first().locator('summary').click()
+ assert.ok(await cards.first().locator('a').count()>=2)
+ await fits()
+ await tabs.nth(2).click()
+ assert.equal(await page.locator('blockquote').count(),0)
+ await tabs.nth(3).click()
+ await page.fill('#q','11238/59 1990-05-17')
+ assert.equal(await cards.count(),1)
+ await cards.first().locator('button').click()
+ assert.match(await cards.first().textContent(),/التأخير/)
+ await fits()
+ assert.deepEqual(errors,[])
+ await page.close()
+ console.log('Offline OK',width)
+}
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{for(const width of [375,1200])await check(browser,width)}
+ finally{await browser.close()}
+})()

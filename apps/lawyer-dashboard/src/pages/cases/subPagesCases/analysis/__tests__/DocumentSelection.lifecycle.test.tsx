@@ -145,7 +145,7 @@ describe('DocumentSelection lifecycle', () => {
     renderDocumentSelection();
 
     await screen.findByRole('heading', { name: 'مسودة بدأت فيها' });
-    fireEvent.click(screen.getByRole('button', { name: 'صحيفة طعن', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'صحيفة الاستئناف', exact: true }));
     const choice = within(await screen.findByRole('dialog', { name: 'صحيفة الاستئناف' }));
     expect(mockNavigate).not.toHaveBeenCalled();
     fireEvent.click(choice.getByRole('button', { name: 'استكمال المسودة' }));
@@ -184,10 +184,9 @@ describe('DocumentSelection lifecycle', () => {
     });
     renderDocumentSelection();
 
-    const summary = await screen.findByText('مسودات تانية في القضية');
-    const details = summary.closest('details')!;
-    details.open = true;
+    const details = await screen.findByRole('region', { name: 'مسودات أخرى في القضية' });
     const resume = within(details).getByRole('button', { name: 'استكمال صحيفة الاستئناف' });
+    expect(resume).toBeVisible();
     expect(within(details).getAllByRole('button')).toEqual([resume]);
     expect(within(details).getByText('بيانات الحكم')).toBeVisible();
     fireEvent.click(resume);
@@ -206,7 +205,7 @@ describe('DocumentSelection lifecycle', () => {
     renderDocumentSelection();
 
     const retry = await screen.findByRole('button', { name: 'إعادة تحميل المسودات' });
-    fireEvent.click(screen.getByRole('button', { name: 'صحيفة طعن', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'صحيفة الاستئناف', exact: true }));
     const choice = within(await screen.findByRole('dialog', { name: 'صحيفة الاستئناف' }));
     expect(choice.getByText(/تعذّر التحقق من المسودة الحالية/)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -216,7 +215,7 @@ describe('DocumentSelection lifecycle', () => {
       : [] } }));
     fireEvent.click(retry);
     expect(await screen.findByRole('heading', { name: 'مسودة بدأت فيها' })).toBeVisible();
-    expect(screen.getByText('صحيفة الاستئناف')).toBeVisible();
+    expect(screen.getByText('صحيفة الاستئناف', { selector: 'b' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'إعادة تحميل المسودات' })).toBeNull();
   });
 

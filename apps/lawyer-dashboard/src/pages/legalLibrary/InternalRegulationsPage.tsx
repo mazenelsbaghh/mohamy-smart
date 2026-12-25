@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { OfficeHeader, OfficeContext, OfficeButton, OfficeSearch, OfficeTextDivider } from '../../components/office/OfficeUI';
 import { ArrowLeft, BookOpen } from 'lucide-react';
 import { useDebouncedSearch } from '../../hooks/useDebouncedSearch';
@@ -376,9 +377,7 @@ const InternalRegulationsPage = () => {
  </div>
 
  {isListLoading && (
- <div role="status" className="app-surface border app-border rounded-xl p-6 text-center text-sm app-text-muted">
- جارٍ تحميل اللوائح الداخلية…
- </div>
+ <OfficePlaceholder variant="table" label="جارٍ تحميل اللوائح الداخلية…" />
  )}
 
  {!isListLoading && loading === 'failed' && <button type="button" className="office-link"

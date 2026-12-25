@@ -7,6 +7,8 @@ namespace Lawyer.Application.Validators
 	{
 		public UpdateSubscriptionDtoValidator()
 		{
+			RuleFor(x => x.YearlyPrice).GreaterThan(0).WithMessage("أدخل سعرًا سنويًا موجبًا أو اتركه فارغًا.");
+			RuleFor(x => x.YearlyDurationDays).GreaterThan(0).WithMessage("مدة الباقة السنوية يجب أن تكون موجبة.");
 			When(x => x.Price.HasValue, () =>
 			{
 				RuleFor(x => x.Price)
@@ -23,7 +25,7 @@ namespace Lawyer.Application.Validators
 			When(x => x.DurationDays.HasValue, () =>
 			{
 				RuleFor(x => x.DurationDays)
-					.GreaterThanOrEqualTo(0).WithMessage("Duration days must be greater than or equal to zero.");
+					.GreaterThan(0).WithMessage("مدة الباقة يجب أن تكون موجبة.");
 			});
 
 			When(x => x.AiRequestsLimit.HasValue, () =>

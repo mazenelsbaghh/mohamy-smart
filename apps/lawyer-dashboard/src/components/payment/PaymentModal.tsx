@@ -15,22 +15,27 @@ type PaymentModalProps = {
   onClose: () => void;
   planName: string;
   planPrice: number;
-  billingCycle: 'yearly' | 'monthly';
+  days: number;
+  replacing?: { planName: string; endDate: string };
   onConfirm: (method: PaymentMethod) => void;
   loading: boolean;
 };
 
-export default function PaymentModal({ isOpen, onClose, planName, planPrice, billingCycle, onConfirm, loading }: PaymentModalProps) {
+export default function PaymentModal({ isOpen, onClose, planName, planPrice, days, replacing, onConfirm, loading }: PaymentModalProps) {
+  const [accepted, setAccepted] = useState(false);
   const methodGroup = useId();
   const [selected, setSelected] = useState<PaymentMethod | null>(null);
 
   return (
     <FormModal isOpen={isOpen} onClose={onClose} isDismissable={!loading} title="اختر طريقة الدفع"
-      appearance="office" subtitle={<span>{planName} · <bdi>{planPrice}</bdi> ج.م / {billingCycle === 'yearly' ? 'سنة' : 'شهر'}</span>}>
+      appearance="office" subtitle={<span>{planName} · <bdi>{planPrice}</bdi> ج.م / {days} يوم</span>}>
       <form className="office-save-facts" dir="rtl" aria-busy={loading} onSubmit={event => {
         event.preventDefault();
-        if (selected && !loading) onConfirm(selected);
+        if (selected && !loading && (!replacing || accepted)) onConfirm(selected);
       }}>
+        {replacing && <label className="block mb-4 text-base leading-relaxed text-[var(--office-text)]">
+          <input type="checkbox" checked={accepted} disabled={loading} required onChange={e => setAccepted(e.target.checked)} /> أوافق على إنهاء باقة {replacing.planName} فور تفعيل الباقة الجديدة وبدء مدتها، قبل انتهاء الباقة الحالية في {new Date(replacing.endDate).toLocaleDateString('ar-EG',{timeZone:'Africa/Cairo'})}. لن تُرحّل الأيام أو النقاط المتبقية.
+        </label>}
         <fieldset disabled={loading} className="office-save-options">
           <legend className="sr-only">طريقة الدفع</legend>
           {paymentMethods.map(({ value, label, description, icon: Icon }) => (
@@ -49,7 +54,7 @@ export default function PaymentModal({ isOpen, onClose, planName, planPrice, bil
           ))}
         </fieldset>
         <div className="office-save-actions">
-          <OfficeButton type="submit" disabled={!selected || loading}>{loading ? 'جارٍ التحويل للدفع…' : 'متابعة الدفع'}</OfficeButton>
+          <OfficeButton type="submit" disabled={!selected || loading || (!!replacing && !accepted)}>{loading ? 'جارٍ التحويل للدفع…' : 'متابعة الدفع'}</OfficeButton>
           <OfficeButton secondary disabled={loading} onClick={onClose}>إلغاء</OfficeButton>
         </div>
       </form>

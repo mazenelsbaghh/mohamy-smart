@@ -35,7 +35,7 @@ namespace Lawyer.Application.Services
             var outputTokens = usage?.OutputTokens ?? 0;
             var totalTokens = usage?.TotalTokens ?? 0;
             var cost = usage != null
-                ? AiCostCalculator.CalculateGeminiCost(modelIdentifier, inputTokens, outputTokens)
+                ? AiCostCalculator.CalculateModelCost(modelIdentifier, inputTokens, outputTokens)
                 : 0m;
 
             var record = new AiUsageRecord
@@ -43,11 +43,11 @@ namespace Lawyer.Application.Services
                 LawyerId = lawyerId,
                 CaseId = caseId,
                 WorkflowId = workflowId,
-                WorkflowRunId = workflowRunId,
-                WorkflowType = workflowType,
+                WorkflowRunId = Workflows.ExecutionUsage.Id.Value ?? workflowRunId,
+                WorkflowType = Workflows.ExecutionUsage.Route.Value ?? workflowType,
                 AiStepType = stepType,
                 ModelIdentifier = modelIdentifier,
-                Provider = "Gemini",
+                Provider = AI.OpenAiModelCatalog.IsTextModel(modelIdentifier) ? "OpenAI" : "Gemini",
                 InputTokens = inputTokens,
                 OutputTokens = outputTokens,
                 TotalTokens = totalTokens,
@@ -55,7 +55,7 @@ namespace Lawyer.Application.Services
                 CreatedAt = DateTime.UtcNow
             };
 
-            _ = Task.Run(async () =>
+            return Task.Run(async () =>
             {
                 try
                 {
@@ -68,9 +68,7 @@ namespace Lawyer.Application.Services
                 {
                     _logger.LogError(ex, "Failed to record AI usage for lawyer {LawyerId}", lawyerId);
                 }
-            }, ct);
-
-            return Task.CompletedTask;
+            }, CancellationToken.None);
         }
 
         public Task RecordOcrUsageAsync(Guid lawyerId, Guid? caseId, CancellationToken ct)

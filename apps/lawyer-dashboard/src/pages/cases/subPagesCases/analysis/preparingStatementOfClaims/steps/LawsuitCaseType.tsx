@@ -60,12 +60,12 @@ const LawsuitCaseType = ({ caseId, nextStep, prevStep, selectedFacts }: TLawsuit
  charge={charge}
  loadingTitle="جاري تحديد نوع الدعوى والاختصاص..."
  loadingSubtitle="يقوم النظام بتحليل وقائع القضية وتكييفها قانونيًا لتحديد نوع الدعوى، المحكمة المختصة، والطبيعة الإجرائية المناسبة."
- title={data ? "تصنيف القضية وتحديد نطاقها القضائي" : undefined}
+ title={data ? "نوع الدعوى والمحكمة المختصة" : undefined}
  sidebar={data ? (
  <>
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
- label="الانتقال إلى الأطراف"
+ label="راجع الأطراف"
  icon={IoArrowBackOutline}
  onClick={handlePrimaryAction}
  disabled={isLoading}
@@ -94,10 +94,9 @@ const LawsuitCaseType = ({ caseId, nextStep, prevStep, selectedFacts }: TLawsuit
  ]} />
  </AnalysisStageSectionCard>
 
- {data.justificationSummary && <details className="office-panel office-analysis-stage-section office-analysis-stage-disclosure">
-   <summary>ملخص التبرير</summary>
-   <p>{data.justificationSummary}</p>
- </details>}
+ {data.justificationSummary && <AnalysisStageSectionCard label="ملخص التبرير">
+   <p className="whitespace-pre-wrap">{data.justificationSummary}</p>
+ </AnalysisStageSectionCard>}
  </>
  )}
  </UnifiedStepShell>

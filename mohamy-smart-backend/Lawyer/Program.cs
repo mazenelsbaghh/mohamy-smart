@@ -19,7 +19,6 @@ using Polly.Extensions.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.AspNetCore.HttpOverrides;
 using QuestPDF.Drawing;
 using QuestPDF.Infrastructure;
 using Scalar.AspNetCore;
@@ -194,14 +193,12 @@ builder.Services.AddHttpClient("GeminiStartupHealth", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(8);
 });
+// Generation is billable. Leave retries to the existing workflow runner.
 builder.Services.AddHttpClient("OpenAI", client =>
 {
     client.Timeout = TimeSpan.FromMinutes(5);
-})
-.AddTransientHttpErrorPolicy(p => p.WaitAndRetryAsync(
-    3,
-    attempt => TimeSpan.FromMilliseconds(500 * Math.Pow(2, attempt))))
-.AddTransientHttpErrorPolicy(p => p.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+  .RedactLoggedHeaders(new[] { "Authorization" });
 builder.Services.AddHttpClient("Paymob", client =>
 {
     client.BaseAddress = new Uri("https://accept.paymob.com/");
@@ -237,6 +234,7 @@ if (!builder.Environment.IsEnvironment("Testing") && builder.Configuration.GetCo
     var hangfireWorkerCount = builder.Configuration.GetValue<int?>("Hangfire:WorkerCount") ?? 4;
     hangfireWorkerCount = Math.Clamp(hangfireWorkerCount, 1, 8);
     builder.Services.AddHealthChecks().AddCheck<Lawyer.API.Extensions.OfficeReadiness>("office", tags: new[] { "ready" });
+    builder.Services.AddHostedService<Lawyer.Application.Services.Workflows.WorkflowPump>();
     builder.Services.AddHangfireServer(options =>
     {
         options.WorkerCount = hangfireWorkerCount;
@@ -440,10 +438,7 @@ app.Use(async (ctx, next) =>
 });
 
 // Important: Parse real IPs from Nginx so Rate Limiting works per-client instead of blocking everyone
-app.UseForwardedHeaders(new ForwardedHeadersOptions
-{
-    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-});
+app.UseForwardedHeaders(TrustedProxies.Options());
 
 if (!app.Environment.IsDevelopment())
 {
@@ -483,13 +478,24 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 app.UseCors("CorsPolicy");
 app.UseOutputCache();
-app.UseRateLimiter();
 app.UseAuthentication();
+// After authentication, so signed-in limits count per user instead of per office network.
+app.UseRateLimiter();
 app.UseAuthorization();
 // T003: antiforgery is enforced via JsonAutoValidateAntiforgeryFilter (MVC global filter).
 // UseAntiforgery() is NOT used — it targets Minimal APIs / Razor Pages and would double-validate,
 // returning an empty-body 400 that the frontend cannot detect as a CSRF error.
 
+// Uploaded client files are never public. FilesController serves them after an ownership check.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/uploads"))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    await next();
+});
 app.UseStaticFiles();
 
 app.MapControllers();
@@ -518,8 +524,12 @@ if (!app.Environment.IsEnvironment("Testing"))
         recurringJobManager.AddOrUpdate<IAiJobService>(
             "CleanupStuckAiJobs",
             service => service.CleanupStuckJobsAsync(CancellationToken.None),
-            "*/15 * * * *" // Run every 15 minutes
+            "*/2 * * * *" // Check stale jobs every two minutes
         );
+
+        recurringJobManager.AddOrUpdate<OfficeDigest>("OfficeMorningReminder",
+            service => service.Run(CancellationToken.None), "0 7 * * *",
+            new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo") });
 
         recurringJobManager.AddOrUpdate<ISubscriptionService>(
             "ExpireExpiredSubscriptions",

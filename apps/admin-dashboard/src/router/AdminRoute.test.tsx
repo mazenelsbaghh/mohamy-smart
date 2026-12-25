@@ -53,6 +53,12 @@ describe('AdminRoute', () => {
  expect(screen.getByTestId('login-page')).toBeInTheDocument();
  });
 
+ it('offers a retry instead of the login form when the server cannot be reached', () => {
+ renderWithRouter(makeStore({ status:'unreachable', user: null, isLoading: false, error: null }));
+ expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeInTheDocument();
+ expect(screen.queryByTestId('login-page')).not.toBeInTheDocument();
+ });
+
  it('redirects to login when authenticated but not admin', () => {
  const store = makeStore({
  status:'authenticated',

@@ -107,6 +107,7 @@ namespace Lawyer.Application.Dtos.SmartAnalysis
 
     public class AnalyzeDefenseRequestDto
     {
+        public string CaseFacts { get; set; } = string.Empty;
         public Guid DefenseId { get; set; }
         public Guid CaseId { get; set; }
         public string ClientDefenseId { get; set; } = string.Empty;
@@ -198,6 +199,7 @@ namespace Lawyer.Application.Dtos.SmartAnalysis
 
     public class FinalRequirementsRequestDto
     {
+        public string CaseFacts { get; set; } = string.Empty;
         public Guid CaseId { get; set; }
         public string? RunId { get; set; }
         public List<SelectedFinalRequirementsDefenseDto>? SelectedDefenses { get; set; }

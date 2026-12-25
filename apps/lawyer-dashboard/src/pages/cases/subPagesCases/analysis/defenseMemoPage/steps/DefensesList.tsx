@@ -1,9 +1,12 @@
+import { useUnsavedWork } from '../../../../../../hooks/useUnsavedWork';
+import DefenseAnalysisText from './DefenseAnalysisText';
+import { defenseStrengthLabels } from '../../workflowSnapshotFields';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from"react";
 import { IoArrowBackOutline, IoSparklesOutline, IoTrashOutline } from"react-icons/io5";
-import { ChevronLeft, Ellipsis, Plus } from 'lucide-react';
+import { ArrowUp, ChevronLeft, Plus } from 'lucide-react';
 import MemoInclusionControl from './MemoInclusionControl';
 import { listMemoDefenses, type FinalRequirementsDefenseSelection, type MemoDefense } from '../memoDefenses';
-import { Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, useDisclosure } from"@heroui/react";
+import { useDisclosure } from"@heroui/react";
 import FormModal from'../../../../../../components/ui/form/FormModal';
 import { sileo } from"sileo";
 import { parseWorkflowJobResult } from"@mohamy/shared-utils";
@@ -34,10 +37,11 @@ import type { ParallelDefenseTracking } from'../../../../../../redux/analysis/sm
 import {
  UnifiedStepShell,
  AnalysisStageActionButton,
- AnalysisStageDocumentCard,
  AnalysisStageBanner,
 } from"../../../../../../components/analysisWorkflow/UnifiedStepShell";
-import { OfficeBackToList, OfficeButton } from '../../../../../../components/office/OfficeUI';
+import { normalizeCaseSearchText } from '../../../../caseSearch';
+import { ReviewColumns, reviewSearchThreshold } from '../../../../../../components/analysisWorkflow/ReviewList';
+import { OfficeBackToList, OfficeButton, OfficeSearch } from '../../../../../../components/office/OfficeUI';
 import { useOfficeSectionNavigation } from '../../../../../../components/office/useOfficeSectionNavigation';
 import { AiPointConfirmDialog } from '../../../../../../components/aiPoints';
 import type { AiRepeatIntent } from '../../../../../../redux/aiJobs/aiPointTypes';
@@ -78,7 +82,6 @@ type CompletedDefenseAnalysisPayload = {
  };
 };
 
-const defenseActionsLabel = 'المزيد من إجراءات الدفوع';
 const defenseTypes = {
  Substantive: 'موضوعي',
  Formal: 'شكلي',
@@ -99,7 +102,6 @@ const getCompletedDefenseAnalysis = (resultJson: string | null | undefined) => {
 
 const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests, onDefensesMutated, excludedIds, selectedDefensesForRequests, onToggleDefense,
  view, setView, readOnly }: TDefensesList) => {
- const singleCase = useAppSelector((state) => state.cases.singleCase);
  const balance = useAppSelector(state => state.subscription.aiPointBalance);
  const dispatch = useAppDispatch();
  const { loadingState, outputs, runId } = useAppSelector((state) => state.smartAnalysis);
@@ -122,6 +124,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const [isCancellingAnalysis, setIsCancellingAnalysis] = useState(false);
  const [analysisDefenseId, setAnalysisDefenseId] = useState<string>();
  const [repeatAction, setRepeatAction] = useState<{ intent: AiRepeatIntent; defenseId?: string } | null>(null);
+ const [search, setSearch] = useState('');
  const [newDefenseTitle, setNewDefenseTitle] = useState('');
  const [newDefenseType, setNewDefenseType] = useState<DefenseType>('Substantive');
  const [addDefenseError, setAddDefenseError] = useState('');
@@ -134,9 +137,9 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const [isDeletingDefense, setIsDeletingDefense] = useState(false);
  const [defenseToDelete, setDefenseToDelete] = useState<MemoDefense | null>(null);
  const [deleteError, setDeleteError] = useState('');
- const { listHeadingRef, selectedItemRef, detailsHeadingRef, backButtonRef, showDetails, returnToList } = useOfficeSectionNavigation();
- const titleInputRef = useRef<HTMLInputElement>(null);
+ const { reading, listHeadingRef, selectedItemRef, detailsHeadingRef, backButtonRef, showDetails, returnToList } = useOfficeSectionNavigation();
  const defenseChoicesRef = useRef<HTMLDivElement>(null);
+ const listEnd = useRef<HTMLButtonElement>(null);
  const fetchingIdsRef = useRef<Set<string>>(new Set());
  const analysisToastRef = useRef<string | undefined>(undefined);
  const lastAnnouncedAnalysisStateRef = useRef<string | null>(null);
@@ -156,10 +159,6 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
 
  const activeDefense = allDefenses.find(item => item.id === view.activeDefenseId) ?? allDefenses[0];
  const activeDefenseId = activeDefense?.id;
- const activeExplanation = activeDefense ? explanationsCache[activeDefense.id] : undefined;
- const titleDraft = activeDefense ? view.titleDrafts[activeDefense.id] : undefined;
- const editingTitle = titleDraft ?? activeDefense?.defenseTitle ?? '';
-
  const openDefense = (defenseId: string) => {
    setView(current => ({ ...current, activeDefenseId: defenseId }));
    showDetails();
@@ -288,7 +287,10 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  sileo.error({ title:'التحليل القانوني غير متوفر' });
  return;
  }
- const effectiveFacts = finalFacts || singleCase?.facts || factAnalysis?.legalFactsSummary?.join('\n') ||'';
+ if (!finalFacts.trim()) {
+   sileo.error({ title: 'ارجع لمراجعة الوقائع واختر واقعة واحدة على الأقل قبل توليد الدفوع.' });
+   return;
+ }
  const loadingToast = sileo.show({ type:"loading", title:'جاري توليد قائمة الدفوع...' });
  setAnalysisDefenseId(undefined);
  setIsLoading(true);
@@ -296,7 +298,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const submitted = await dispatch(thunkSubmitAiJob({
  caseId,
  stepType:'GenerateDefenses',
- inputJson: JSON.stringify({ caseId, caseFacts: effectiveFacts, legalAnalysis: factAnalysis }),
+ inputJson: JSON.stringify({ caseId, caseFacts: finalFacts, legalAnalysis: factAnalysis }),
  ...(repeatIntent && { repeatIntent, confirmationAcceptedAt: new Date().toISOString() }),
  }));
  if (thunkSubmitAiJob.fulfilled.match(submitted)) {
@@ -322,6 +324,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  stepType:'AnalysisDefense',
  ...(repeatIntent && { repeatIntent, confirmationAcceptedAt: new Date().toISOString() }),
  inputJson: JSON.stringify({
+ caseFacts: finalFacts,
  defenseId: defense.isLocal ? '00000000-0000-0000-0000-000000000000' : defense.id,
  clientDefenseId: defense.id,
  caseId,
@@ -337,13 +340,14 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  }
  };
 
- const handleApplyTitle = async () => {
-   if (!activeDefenseId || !canSaveTitle) return;
-   setView(current => ({ ...current, savingTitleId: activeDefenseId }));
+ const handleApplyTitle = async (defenseId: string, editedDefenseTitle: string) => {
+   if (readOnly || isDefenseLocked || !editedDefenseTitle) return;
+   setView(current => ({ ...current, savingTitleId: defenseId }));
    try {
-     await dispatch(thunkUpdateDefenseTitle({ defenseId: activeDefenseId, defenseTitle: editedDefenseTitle })).unwrap();
-     dispatch(updateDefenseTitle({ defenseId: activeDefenseId, title: editedDefenseTitle }));
-     updateTitleDraft(activeDefenseId);
+     await dispatch(thunkUpdateDefenseTitle({ defenseId, defenseTitle: editedDefenseTitle })).unwrap();
+     dispatch(updateDefenseTitle({ defenseId, title: editedDefenseTitle }));
+     setSearch('');
+     updateTitleDraft(defenseId);
      sileo.success({ title:'تم حفظ عنوان الدفع' });
      void onDefensesMutated?.();
    } catch (error) {
@@ -377,6 +381,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
         })
       );
       setNewDefenseTitle('');
+      setSearch('');
       setNewDefenseType('Substantive');
       closeAddDefense();
       setView(current => ({ ...current, activeDefenseId: createdDefense.id, filter: 'all' }));
@@ -402,21 +407,32 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  }
  };
 
+ const linkedDefense = new URLSearchParams(location.search).get('defense');
+ const openedDefense = useRef('');
+ const linkedMatch = linkedDefense && allDefenses.some(d => d.id === linkedDefense);
+ useEffect(() => {
+   if (!linkedDefense || !linkedMatch || openedDefense.current === linkedDefense) return;
+   openedDefense.current = linkedDefense;
+   setView(previous => ({ ...previous, activeDefenseId:linkedDefense, filter:'all' }));
+   showDetails();
+ },[linkedDefense,linkedMatch,setView,showDetails]);
+
+ const needsRequests = !readOnly && !finalRequirements?.length && !requestsSubmission && !isGeneratingFinalReq &&
+   finalReqJob?.status !== 'Completed' && finalReqJob?.status !== 'Failed';
  const handleNext = () => {
    goToRequests();
-   if (finalRequirements?.length || requestsSubmission || isGeneratingFinalReq ||
-       finalReqJob?.status === 'Completed' || finalReqJob?.status === 'Failed') return;
+   if (!needsRequests) return;
    void dispatch(thunkSubmitAiJob({
      caseId,
      stepType: 'FinalRequirements',
-     inputJson: JSON.stringify({ caseId, selectedDefenses: selectedDefensesForRequests }),
+     inputJson: JSON.stringify({ caseId, caseFacts: finalFacts, selectedDefenses: selectedDefensesForRequests }),
    }));
  };
 
- const getDefenseExport = () => {
-   if (!activeExplanation || !activeDefense) return null;
-   const analysis = activeExplanation;
-   const title = `تحليل الدفع: ${activeDefense.defenseTitle}`;
+ const getDefenseExport = (defense: MemoDefense) => {
+   const analysis = explanationsCache[defense.id];
+   if (!analysis) return null;
+   const title = `تحليل الدفع: ${defense.defenseTitle}`;
    const legalTexts = analysis.legalTextsFull?.map(text => ({
      label: [text.lawName, text.articleNumber && `المادة ${text.articleNumber}`].filter(Boolean).join(' - '),
      text: text.fullText,
@@ -453,8 +469,8 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
    return { html, plainText };
  };
 
- const copyAnalysis = async () => {
-   const analysisExport = getDefenseExport();
+ const copyAnalysis = async (defense: MemoDefense) => {
+   const analysisExport = getDefenseExport(defense);
    if (!analysisExport) return;
    const clipboard = navigator.clipboard;
    if (typeof ClipboardItem === 'function' && clipboard?.write) {
@@ -477,9 +493,9 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
    }
  };
 
- const downloadDoc = () => {
- const analysisExport = getDefenseExport();
- if (!analysisExport || !activeDefense) return;
+ const downloadDoc = (defense: MemoDefense) => {
+ const analysisExport = getDefenseExport(defense);
+ if (!analysisExport) return;
  const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>تحليل الدفع</title></head><body>`;
  const footer ="</body></html>";
  const html = header + analysisExport.html + footer;
@@ -487,7 +503,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const url = URL.createObjectURL(blob);
  const link = document.createElement('a');
  link.href = url;
- link.download = `تحليل_دفع_${activeDefense.defenseTitle.replace(/\s+/g,'_')}.doc`;
+ link.download = `تحليل_دفع_${defense.defenseTitle.replace(/\s+/g,'_')}.doc`;
  document.body.appendChild(link);
  link.click();
  document.body.removeChild(link);
@@ -502,57 +518,46 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const isMutatingDefense = Boolean(view.savingTitleId) || isAddingDefense || isDeletingDefense;
  const isParallelAnalysisRunning = isSubmittingParallel || Boolean(parallelTracking?.isRunning);
  const isDefenseLocked = isCheckingDefenseBatch || isAnalyzingDefense || isParallelAnalysisRunning || isMutatingDefense || isGeneratingFinalReq;
- const editedDefenseTitle = editingTitle.trim();
- const titleChanged = Boolean(activeDefense && editedDefenseTitle !== activeDefense.defenseTitle.trim());
- const canSaveTitle = !readOnly && !isDefenseLocked && titleChanged && editedDefenseTitle !== '';
  const hasUnsavedDefenseChanges = !readOnly && (isAddingDefense || isDeletingDefense ||
    (isOpen && newDefenseTitle.trim() !== ''));
 
- useEffect(() => {
-   if (!hasUnsavedDefenseChanges) return;
-   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-     event.preventDefault();
-     event.returnValue = '';
-   };
-   window.addEventListener('beforeunload', warnBeforeLeaving);
-   return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
- }, [hasUnsavedDefenseChanges]);
+ useUnsavedWork(hasUnsavedDefenseChanges, 'بيانات الدفع لم تُحفظ بعد. إذا غادرت الصفحة الآن ستفقدها.');
 
  const isDefenseBeingAnalyzed = (defenseId: string) => {
    const jobId = parallelTracking?.defenseJobMap[defenseId];
    return (isAnalyzingDefense && defenseId === analysisDefenseId) || Boolean(jobId && isActiveAiJob(defenseAnalysisJobs[jobId]));
  };
- const activeDefenseIsAnalyzing = Boolean(activeDefenseId && isDefenseBeingAnalyzed(activeDefenseId));
- const canCancelSingleAnalysis = !readOnly && !isParallelAnalysisRunning && activeDefenseId === analysisDefenseId;
  const analyzedCount = allDefenses.filter(d => explanationsCache[d.id]).length;
  const includedCount = selectedDefensesForRequests.length;
  const inclusionSummary = `${includedCount.toLocaleString('ar-EG')} من ${allDefenses.length.toLocaleString('ar-EG')} في المذكرة`;
- const defenseDetailNotes = activeExplanation ? [
-   ['ربط النصوص بالوقائع', activeExplanation.linkingTextsToFacts || activeExplanation.legalTextsUnavailableReason],
-   ['الحجج المضادة والرد', activeExplanation.counterArgumentsAndResponse],
-   ['الأثر القانوني للقبول', activeExplanation.legalEffectOfAcceptance],
-   ['نقاط القوة والمخاطر', activeExplanation.strengthsAndRisks],
- ].filter(([, note]) => Boolean(note?.trim())) : [];
  const canFilterDefenses = analyzedCount > 0 && analyzedCount < allDefenses.length;
  const showAnalyzeRemaining = !readOnly && !isGeneratingFinalReq && !parallelTracking?.isRunning &&
    analyzedCount < allDefenses.length;
- const defensesForFilter = (filter: string) => allDefenses.filter(defense =>
-   !canFilterDefenses || filter === 'all' || (filter === 'ready') === Boolean(explanationsCache[defense.id]));
- const matchingDefenses = defensesForFilter(view.filter);
- const shownFilter = canFilterDefenses && matchingDefenses.some(defense => defense.id === activeDefenseId)
-   ? view.filter : 'all';
- const visibleDefenses = shownFilter === 'all' ? allDefenses : matchingDefenses;
+ const canSearch = allDefenses.length >= reviewSearchThreshold;
+ const term = canSearch ? normalizeCaseSearchText(search) : '';
+ const searchResults = term ? allDefenses.filter(item =>
+   normalizeCaseSearchText(item.defenseTitle).includes(term)) : allDefenses;
+ const readyResults = searchResults.filter(item => explanationsCache[item.id]).length;
+ const shownFilter = canFilterDefenses ? view.filter : 'all';
+ const defensesForFilter = (filter: string) => searchResults.filter(defense =>
+   filter === 'all' || (filter === 'ready') === Boolean(explanationsCache[defense.id]));
+ const visibleDefenses = defensesForFilter(shownFilter);
+ const clearFilters = () => {
+   setSearch('');
+   setView(current => ({ ...current, filter: 'all' }));
+ };
 
  useEffect(() => {
    const list = defenseChoicesRef.current;
    const selected = selectedItemRef.current?.parentElement;
+   if (list && !selected) list.scrollTop = 0;
    if (!list || !selected || !list.clientHeight || list.scrollHeight <= list.clientHeight) return;
 
    const listTop = list.getBoundingClientRect().top + list.clientTop;
    const row = selected.getBoundingClientRect();
    if (row.top < listTop) list.scrollTop += row.top - listTop;
    else if (row.bottom > listTop + list.clientHeight) list.scrollTop += row.bottom - listTop - list.clientHeight;
- }, [activeDefenseId, selectedItemRef, shownFilter, visibleDefenses.length]);
+ }, [activeDefenseId, selectedItemRef, shownFilter, term, visibleDefenses.length]);
 
  useEffect(() => {
    if (shownFilter !== view.filter) setView(current => ({ ...current, filter: shownFilter }));
@@ -584,7 +589,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
  const changeDefenseFilter = (filter: string) => {
    const matchingDefenses = defensesForFilter(filter);
    const selected = matchingDefenses.find(defense => defense.id === activeDefenseId) ?? matchingDefenses[0];
-   setView(current => ({ ...current, activeDefenseId: selected?.id ?? '', filter }));
+   setView(current => ({ ...current, activeDefenseId: selected?.id ?? current.activeDefenseId, filter }));
  };
 
  const handleAnalyzeAll = async () => {
@@ -604,7 +609,7 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
      scope: d.scope,
    }));
    try {
-     const result = await dispatch(thunkSubmitParallelDefenseAnalyses({ caseId, defenses })).unwrap();
+     const result = await dispatch(thunkSubmitParallelDefenseAnalyses({ caseId, caseFacts: finalFacts, defenses })).unwrap();
      if (result.failed.length > 0) {
        sileo.error({ title: `تعذّر بدء تحليل ${result.failed.length.toLocaleString('ar-EG')} من الدفوع.` });
      }
@@ -680,39 +685,28 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
        {!readOnly && (
          <div className="office-memo-defense-header-tools">
            <OfficeButton secondary icon={Plus} onClick={onOpen} disabled={isDefenseLocked}>إضافة دفع</OfficeButton>
-           <Dropdown placement="bottom-end" shouldBlockScroll={false} classNames={{ content: 'office-action-popover' }}>
-             <DropdownTrigger>
-               <button type="button" className="office-memo-defense-menu-trigger" aria-label={defenseActionsLabel}
-                 disabled={isGeneratingFinalReq}>
-                 <Ellipsis size={19} aria-hidden />
-               </button>
-             </DropdownTrigger>
-             <DropdownMenu aria-label={defenseActionsLabel} disabledKeys={isDefenseLocked ? ['regenerate'] : []}
-               onAction={showRegenerateConfirmation}>
-               <DropdownItem key="regenerate" classNames={{ title: 'text-base font-bold' }}>
-                 إعادة توليد الدفوع
-               </DropdownItem>
-             </DropdownMenu>
-           </Dropdown>
+           <button type="button" className="office-link" disabled={isDefenseLocked} onClick={showRegenerateConfirmation}>
+             إعادة توليد الدفوع
+           </button>
          </div>
        )}
      </div>
-     {(canFilterDefenses || showAnalyzeRemaining) && (
+     {(canFilterDefenses || canSearch) && (
        <div className="office-memo-defense-controls">
+         {canSearch && <OfficeSearch label="ابحث بعنوان الدفع" value={search} onChange={setSearch} />}
          {canFilterDefenses && (
-           <div className="office-reference-fields">
-             <select aria-label="عرض الدفوع" value={shownFilter} onChange={event => changeDefenseFilter(event.target.value)}>
-               <option value="all">كل الدفوع</option>
-               <option value="ready">جاهزة</option>
-               <option value="pending">تحتاج تحليل</option>
-             </select>
+           <div className="review-filters office-defense-filters" role="group" aria-label="عرض الدفوع">
+             {([
+               ['all', 'الكل', searchResults.length],
+               ['ready', 'جاهزة', readyResults],
+               ['pending', 'تحتاج تحليل', searchResults.length - readyResults],
+             ] as const).map(([value, label, count]) => (
+               <button key={value} type="button" aria-pressed={shownFilter === value}
+                 onClick={() => changeDefenseFilter(value)}>
+                 {label} <span>{count.toLocaleString('ar-EG')}</span>
+               </button>
+             ))}
            </div>
-         )}
-         {showAnalyzeRemaining && (
-           <button className="office-link" type="button" onClick={() => { void handleAnalyzeAll(); }}
-             disabled={isDefenseLocked || isSubmittingParallel}>
-             {isSubmittingParallel ? 'جارٍ بدء التحليل…' : 'حلّل الدفوع المتبقية'}
-           </button>
          )}
        </div>
      )}
@@ -722,13 +716,14 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
          defenseAnalysisJobs={defenseAnalysisJobs} />
      )}
 
+     <ReviewColumns title="الدفوع" count={visibleDefenses.length} end={listEnd} inclusion="في المذكرة" />
      <div className="office-memo-choices" ref={defenseChoicesRef}>
        {visibleDefenses.map(item => {
          const ready = Boolean(explanationsCache[item.id]);
          const analyzing = isDefenseBeingAnalyzed(item.id);
          const included = ready && !excludedIds.includes(item.id);
          return (
-           <div key={item.id} className="office-memo-defense-row" data-current={activeDefense.id === item.id}>
+           <div key={item.id} className="office-memo-defense-row" data-reading-link={item.id} data-current={reading && visibleDefenses.some(d => d.id === reading) ? reading === item.id : activeDefense.id === item.id}>
              <button type="button" className="office-memo-defense-choice" aria-pressed={activeDefense.id === item.id}
                ref={activeDefense.id === item.id ? selectedItemRef : undefined}
                onClick={() => openDefense(item.id)}>
@@ -743,8 +738,16 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
            </div>
          );
        })}
-       {visibleDefenses.length === 0 && <p className="office-memo-muted">مفيش دفوع بالحالة دي.</p>}
+       {visibleDefenses.length === 0 && <div className="review-empty">
+         <p role="status">لا توجد دفوع مطابقة.</p>
+         <button type="button" className="office-link" onClick={clearFilters}>عرض كل الدفوع</button>
+       </div>}
      </div>
+     {visibleDefenses.length >= reviewSearchThreshold && (
+       <button ref={listEnd} type="button" className="review-jump" onClick={() => listHeadingRef.current?.focus()}>
+         العودة للدفوع <ArrowUp size={15} aria-hidden />
+       </button>
+     )}
      {!readOnly && (
        <div className="office-memo-stage-footer office-memo-choice-actions">
          {defensesSubmission?.errorMessage && (
@@ -759,127 +762,107 @@ const DefensesList = ({ caseId, finalFacts, isCheckingDefenseBatch, goToRequests
          {includedCount > 0 && allDefenses.length > 3 && (
            <span className="office-memo-muted office-memo-footer-count" aria-hidden>{inclusionSummary}</span>
          )}
-         <AnalysisStageActionButton label={isCheckingDefenseBatch ? 'جارٍ التحقق من التحليلات…' : 'انتقل للطلبات'} icon={IoArrowBackOutline}
+         {showAnalyzeRemaining && (
+           <button className="office-link" type="button" onClick={() => { void handleAnalyzeAll(); }}
+             disabled={isDefenseLocked || isSubmittingParallel}>
+             {isSubmittingParallel ? 'جارٍ بدء التحليل…' : `حلّل كل الدفوع المتبقية (${(allDefenses.length - analyzedCount).toLocaleString('ar-EG')})`}
+           </button>
+         )}
+         <AnalysisStageActionButton label={isCheckingDefenseBatch ? 'جارٍ التحقق من التحليلات…' : needsRequests ? 'إنشاء الطلبات والمتابعة' : 'انتقل للطلبات'} icon={IoArrowBackOutline}
            onClick={handleNext} disabled={includedCount === 0 || isCheckingDefenseBatch || isAnalyzingDefense || isParallelAnalysisRunning} />
        </div>
      )}
    </section>
 
-   <AnalysisStageDocumentCard label="الدفع المختار"
-     badge={activeDefenseIsAnalyzing ? 'جارٍ التحليل…' : activeExplanation ? 'جاهز' : 'يحتاج تحليل'}
-     badgeTone={activeExplanation && !activeDefenseIsAnalyzing ? 'success' : 'accent'}>
+   {visibleDefenses.length > 0 && <div className="office-defense-reading">
      <OfficeBackToList ref={backButtonRef} onClick={returnToList}>العودة للدفوع</OfficeBackToList>
-     <div className="office-panel-head office-memo-defense-heading">
-       <h3 ref={detailsHeadingRef} tabIndex={-1}>{activeDefense.defenseTitle}</h3>
-       {!readOnly && (
-         <details className="office-memo-tools" key={activeDefense.id}>
-           <summary>أدوات الدفع</summary>
+     {visibleDefenses.map((defense, index) => {
+       const current = activeDefenseId === defense.id;
+       const analysis = explanationsCache[defense.id];
+       const analyzing = isDefenseBeingAnalyzed(defense.id);
+       const strength = defenseStrengthLabels.get(defense.strength);
+       const titleDraft = view.titleDrafts[defense.id];
+       const title = titleDraft?.trim();
+       const canSaveTitle = !isDefenseLocked && !!title && title !== defense.defenseTitle.trim();
+       return <article className="office-panel" key={defense.id} data-reading-id={defense.id} data-current={reading ? reading === defense.id : current}>
+         <header className="office-defense-reading-head">
+           <span>{(index + 1).toLocaleString('ar-EG')} · {defense.categoryLabel}
+             {strength && ' · التقدير الآلي ' + strength}
+           </span>
+           <span>{analyzing ? 'جارٍ التحليل…' : analysis ? 'جاهز' : 'يحتاج تحليل'}</span>
+         </header>
+         <h3 ref={current ? detailsHeadingRef : undefined} tabIndex={-1}>{defense.defenseTitle}</h3>
+         {defense.scope && <p className="office-defense-scope"><strong>نطاق الدفع</strong> · {defense.scope}</p>}
+         {defense.basisFromCase && defense.basisFromCase !== analysis?.factualBasis && defense.basisFromCase !== analysis?.introduction && (
+           <p className="office-defense-scope"><strong>السند من القضية</strong> · {defense.basisFromCase}</p>
+         )}
+         {analysis && <DefenseAnalysisText analysis={analysis} />}
+         {!readOnly && titleDraft !== undefined && (
            <form className="office-memo-rename office-reference-fields" onSubmit={event => {
              event.preventDefault();
-             void handleApplyTitle();
+             if (canSaveTitle) void handleApplyTitle(defense.id, title);
            }}>
              <label className="office-field">
                عنوان الدفع
-               <input ref={titleInputRef} value={editingTitle} onChange={event => {
-                 const title = event.currentTarget.value;
-                 updateTitleDraft(activeDefense.id, title === activeDefense.defenseTitle ? undefined : title);
-               }}
-                 required disabled={isDefenseLocked} />
+               <input value={titleDraft} onChange={event => updateTitleDraft(defense.id, event.currentTarget.value)}
+                 autoFocus required disabled={isDefenseLocked} />
              </label>
              <div className="flex flex-wrap gap-2">
                <OfficeButton type="submit" secondary disabled={!canSaveTitle}>
-                 {view.savingTitleId === activeDefense.id ? 'جارٍ الحفظ…' : 'حفظ العنوان'}
+                 {view.savingTitleId === defense.id ? 'جارٍ الحفظ…' : 'حفظ العنوان'}
                </OfficeButton>
-               {titleDraft !== undefined && <OfficeButton secondary disabled={isDefenseLocked} onClick={() => {
-                 updateTitleDraft(activeDefense.id);
-                 titleInputRef.current?.focus({ preventScroll: true });
-               }}>إلغاء التعديل</OfficeButton>}
+               <OfficeButton secondary disabled={isDefenseLocked} onClick={() => updateTitleDraft(defense.id)}>إلغاء التعديل</OfficeButton>
              </div>
            </form>
-           {activeExplanation && (
-             <>
-               <button type="button" className="office-link" onClick={() => setRepeatAction({
-                 intent: 'RegenerateAfterSuccess', defenseId: activeDefense.id,
-               })}
-                 disabled={isDefenseLocked}>إعادة التحليل</button>
-               <button type="button" className="office-link" onClick={copyAnalysis}>نسخ النص</button>
-               <button type="button" className="office-link" onClick={downloadDoc}>تنزيل Word</button>
-             </>
-           )}
-           <button type="button" className="office-link" disabled={isDefenseLocked}
-             onClick={() => {
-               setDeleteError('');
-               setDefenseToDelete(activeDefense);
-             }}>حذف الدفع</button>
-         </details>
-       )}
-     </div>
- <div className="flex-1 flex flex-col">
- {!activeExplanation && activeDefenseIsAnalyzing && (
- <div className="flex flex-col gap-4">
- <AnalysisStepShell
- isLoading
- hasFailed={false}
- loadingTitle="جاري تحليل الدفع..."
- loadingSubtitle="يعمل المحرك الذكي على بناء التأصيل القانوني والسوابق القضائية لهذا الدفع."
- >
- <div />
- </AnalysisStepShell>
- {canCancelSingleAnalysis && <div className="flex justify-center">
- <button
- type="button"
- onClick={cancelCurrentDefenseAnalysis}
- disabled={isCancellingAnalysis}
- className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[var(--danger-soft)] dark:border-red-800/50 bg-white dark:app-surface-muted text-[var(--danger-text)] text-sm font-bold hover:bg-[var(--danger-soft)] dark:hover:bg-red-950/30 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
- >
- <IoTrashOutline className="text-base" />
- {isCancellingAnalysis ?'جاري الإلغاء...' :'إلغاء التحليل'}
- </button>
- </div>}
- </div>
- )}
-
- {!activeExplanation && !activeDefenseIsAnalyzing && (
-   <div className="office-memo-stage-footer">
-     <p className="office-memo-muted">{activeDefense.basisFromCase || 'التحليل يوضح أساس الدفع وتطبيقه على الوقائع.'}</p>
-     {!readOnly && (
-       <AnalysisStageActionButton label="حلّل الدفع" icon={IoSparklesOutline} variant="secondary"
-         disabled={isDefenseLocked} onClick={() => { void generateDetailedExplanation(activeDefense); }} />
-     )}
-   </div>
- )}
-
- {activeExplanation && (
-   <div className="office-memo-review">
-     {activeExplanation.introduction && <section><h4>التأصيل القانوني</h4><p>{activeExplanation.introduction}</p></section>}
-     {activeExplanation.factualBasis && <section><h4>الأساس الواقعي</h4><p>{activeExplanation.factualBasis}</p></section>}
-     {activeExplanation.legalApplication && <section><h4>التطبيق على القضية</h4><p>{activeExplanation.legalApplication}</p></section>}
-     {defenseDetailNotes.length > 0 && (
-       <details className="office-memo-details">
-         <summary>تفاصيل التحليل</summary>
-         {defenseDetailNotes.map(([label, note]) => <section key={label}><h4>{label}</h4><p>{note}</p></section>)}
-       </details>
-     )}
-     {(activeExplanation.legalTextsFull?.length > 0 || activeExplanation.cassationPrecedentsFull?.length > 0) && (
-       <details className="office-memo-details">
-         <summary>النصوص القانونية والسوابق القضائية</summary>
-         <ul>
-           {activeExplanation.legalTextsFull?.map((item, idx) => (
-             <li key={`law-${idx}`}><strong>{item.lawName} · المادة {item.articleNumber}</strong><p>{item.fullText}</p></li>
-           ))}
-           {activeExplanation.cassationPrecedentsFull?.map((item, idx) => (
-             <li key={`precedent-${idx}`}>
-               <strong>طعن {item.appealNumber} لسنة {item.judicialYear} · {item.sessionDate}</strong><p>{item.fullText}</p>
-             </li>
-           ))}
-         </ul>
-       </details>
-     )}
-   </div>
- )}
-
- </div>
- </AnalysisStageDocumentCard>
+         )}
+         {analyzing && !isParallelAnalysisRunning && (
+         <div className="flex flex-col gap-4">
+         <AnalysisStepShell
+         isLoading
+         hasFailed={false}
+         loadingTitle="جاري تحليل الدفع..."
+         loadingSubtitle="يعمل المحرك الذكي على بناء التأصيل القانوني والسوابق القضائية لهذا الدفع."
+         >
+         <div />
+         </AnalysisStepShell>
+         {!readOnly && defense.id === analysisDefenseId && <div className="flex justify-center">
+         <button
+         type="button"
+         onClick={cancelCurrentDefenseAnalysis}
+         disabled={isCancellingAnalysis}
+         className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[var(--danger-soft)] dark:border-red-800/50 bg-white dark:app-surface-muted text-[var(--danger-text)] text-sm font-bold hover:bg-[var(--danger-soft)] dark:hover:bg-red-950/30 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+         >
+         <IoTrashOutline className="text-base" />
+         {isCancellingAnalysis ?'جاري الإلغاء...' :'إلغاء التحليل'}
+         </button>
+         </div>}
+         </div>
+         )}
+         {!analysis && !analyzing && (
+           <div className="office-memo-stage-footer">
+             <p className="office-memo-muted">لا يوجد تحليل محفوظ لهذا الدفع.</p>
+             {!readOnly && (
+               <AnalysisStageActionButton label="حلّل الدفع" icon={IoSparklesOutline} variant="secondary"
+                 disabled={isDefenseLocked} onClick={() => { void generateDetailedExplanation(defense); }} />
+             )}
+           </div>
+         )}
+         {!readOnly && <div className="office-defense-actions">
+           {titleDraft === undefined && <button type="button" className="office-link" disabled={isDefenseLocked}
+             onClick={() => updateTitleDraft(defense.id, defense.defenseTitle)}>تعديل العنوان</button>}
+           {analysis && <>
+             <button type="button" className="office-link" onClick={() => void copyAnalysis(defense)}>نسخ النص</button>
+             <button type="button" className="office-link" onClick={() => downloadDoc(defense)}>تنزيل Word</button>
+             <button type="button" className="office-link" disabled={isDefenseLocked} onClick={() => setRepeatAction({
+               intent: 'RegenerateAfterSuccess', defenseId: defense.id,
+             })}>إعادة التحليل</button>
+           </>}
+           <button type="button" className="office-link office-defense-delete" disabled={isDefenseLocked}
+             onClick={() => { setDeleteError(''); setDefenseToDelete(defense); }}>حذف الدفع</button>
+         </div>}
+       </article>;
+     })}
+   </div>}
 
 </div>
  )}

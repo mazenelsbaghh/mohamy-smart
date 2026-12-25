@@ -28,14 +28,27 @@ namespace Lawyer.Application.Services
 			_emailService = emailService;
 		}
 
-		public async Task<Result<SubscriptionDto>> CreatePlanAsync(CreateSubscriptionDto dto, CancellationToken cancellationToken)
+		private static bool ValidPrice(decimal? value) => value is not decimal price ||
+            (price >= 0 && price <= 21474836 && Math.Round(price, 2) == price);
+
+        public async Task<Result<SubscriptionDto>> CreatePlanAsync(CreateSubscriptionDto dto, CancellationToken cancellationToken)
 		{
+			if (dto.Product is not ("AI" or "Office") || string.IsNullOrWhiteSpace(dto.Name) ||
+                (dto.Product != "AI" && (dto.Price <= 0 || dto.Name.Trim() is "Free Trial" or "الباقة التجريبية")) ||
+                dto.AiRequestsLimit < 0 ||
+                !ValidPrice(dto.Price) || !ValidPrice(dto.YearlyPrice) || dto.DurationDays > 3650 || dto.YearlyDurationDays > 3650)
+                return ApiExceptionResponse.BadRequest<SubscriptionDto>("راجع نوع الباقة والسعر والمدة والنقاط.");
+
+            if (dto.DurationDays <= 0 || dto.Price < 0 || dto.YearlyPrice is <= 0 || dto.YearlyDurationDays is <= 0)
+				return ApiExceptionResponse.BadRequest<SubscriptionDto>("راجع السعر والمدة قبل إنشاء الباقة.");
+
 			var entity = new Subscription
 			{
-				Name = dto.Name,
+				Product = dto.Product,
+                Name = dto.Name.Trim(),
 				Features = dto.Features,
 				Price = dto.Price,
-				AiRequestsLimit = dto.AiRequestsLimit,
+				AiRequestsLimit = dto.Product == "Office" ? 0 : dto.AiRequestsLimit,
 				DurationDays = dto.DurationDays,
 				IsPopular = dto.IsPopular,
 				ShowOnLanding = dto.ShowOnLanding,
@@ -52,6 +65,7 @@ namespace Lawyer.Application.Services
 			{
 				Id = entity.Id,
 				Name = entity.Name,
+                Product = entity.Product,
 				Price = entity.Price,
 				Features = entity.Features,
 				AiRequestsLimit = entity.AiRequestsLimit ?? 0,
@@ -77,10 +91,25 @@ namespace Lawyer.Application.Services
 
 			var plans = await query.ToListAsync(cancellationToken);
 
-			var result = plans.Select(p => new SubscriptionDto
+			var today = Subscription.BillingDay(DateTime.UtcNow);
+            foreach (var offer in plans) offer.SettlePrice(today);
+            var now = DateTime.UtcNow;
+            var counts = includeInactive
+                ? await _unitOfWork.Repository<LawyerSubscription>().AsQueryable().AsNoTracking()
+                    .Where(x => x.IsActive && x.StartDate <= now && x.EndDate > now)
+                    .GroupBy(x => x.SubscriptionId)
+                    .Select(g => new { Id = g.Key, Count = g.Select(x => x.LawyerId).Distinct().Count() })
+                    .ToDictionaryAsync(x => x.Id, x => x.Count, cancellationToken)
+                : null;
+            var result = plans.Select(p => new SubscriptionDto
 			{
 				Id = p.Id,
+                ActiveSubscribers = counts?.GetValueOrDefault(p.Id),
+                PriceChangeDay = includeInactive ? p.PriceChangeDay : null,
+                NextPrice = includeInactive ? p.NextPrice : null,
+                NextYearlyPrice = includeInactive ? p.NextYearlyPrice : null,
 				Name = p.Name,
+                Product = p.Product,
 				Price = p.Price,
 				Features = p.Features,
 				AiRequestsLimit = p.AiRequestsLimit ?? 0,
@@ -107,10 +136,13 @@ namespace Lawyer.Application.Services
 				.Take(pageSize)
 				.ToListAsync(cancellationToken);
 
-			var items = plans.Select(p => new SubscriptionDto
+			var today = Subscription.BillingDay(DateTime.UtcNow);
+            foreach (var offer in plans) offer.SettlePrice(today);
+            var items = plans.Select(p => new SubscriptionDto
 			{
 				Id = p.Id,
 				Name = p.Name,
+                Product = p.Product,
 				Price = p.Price,
 				Features = p.Features,
 				AiRequestsLimit = p.AiRequestsLimit ?? 0,
@@ -150,7 +182,10 @@ namespace Lawyer.Application.Services
 			{
 				LawyerId = lawyerId,
 				LawyerName = lawyer.ApplicationUser?.FullName ?? string.Empty,
+				LawyerSubscriptionId = newSub.Id,
+				SubscriptionId = plan.Id,
 				PlanName = plan.Name,
+                Product = plan.Product,
 				Price = plan.Price,
 				IsTrial = isTrial,
 				IsPaid = !isTrial,
@@ -165,12 +200,15 @@ namespace Lawyer.Application.Services
 		public async Task<Result<LawyerSubscription>> ActivateSubscriptionAsync(Guid lawyerId, int subscriptionId, string billingCycle, CancellationToken cancellationToken)
 		{
 			var plan = await _unitOfWork.Repository<Subscription>().FirstOrDefaultTrackedAsync(x => x.Id == subscriptionId, cancellationToken);
-			if (plan == null)
+			if (plan == null || !plan.IsActive)
 				return ApiExceptionResponse.NotFound<LawyerSubscription>("Plan not found");
 
 			var isYearly = billingCycle?.ToLower() == "yearly";
 
-			if (isYearly && !plan.YearlyPrice.HasValue)
+			if (plan.DurationDays <= 0 || plan.Price < 0 || (isYearly && plan.YearlyDurationDays is <= 0))
+				return ApiExceptionResponse.BadRequest<LawyerSubscription>("مدة الباقة أو سعرها غير صالح.");
+
+			if (isYearly && plan.YearlyPrice is null or <= 0)
 				return ApiExceptionResponse.BadRequest<LawyerSubscription>("Yearly billing is not available for this plan");
 
 			var lawyer = await _unitOfWork.Repository<Core.Models.Lawyer>()
@@ -193,8 +231,10 @@ namespace Lawyer.Application.Services
 				}
 			}
 
-			var current = await _unitOfWork.Repository<LawyerSubscription>()
-				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive, cancellationToken);
+			var office = plan.Product == "Office";
+            var current = await _unitOfWork.Repository<LawyerSubscription>()
+                .FirstOrDefaultTrackedAsync(x => x.LawyerId == lawyerId && x.IsActive &&
+                    (x.Subscription.Product == "Office") == office, cancellationToken);
 
 			if (current != null)
 			{
@@ -213,7 +253,7 @@ namespace Lawyer.Application.Services
 				Subscription = plan,
 				UsedAiRequests = 0,
 				StartDate = now,
-				EndDate = now.AddDays(durationDays),
+				EndDate = (office && current?.EndDate > now ? current.EndDate : now).AddDays(durationDays),
 				IsActive = true
 			};
 
@@ -254,9 +294,9 @@ namespace Lawyer.Application.Services
                         <div style=""margin-bottom: 12px;""><strong style=""color: #1B1B1B;"">اسم الباقة:</strong> {plan.Name}</div>
                         <div style=""margin-bottom: 12px;""><strong style=""color: #1B1B1B;"">تاريخ البدء:</strong> {subscription.StartDate:yyyy-MM-dd}</div>
                         <div style=""margin-bottom: 12px;""><strong style=""color: #1B1B1B;"">تاريخ الانتهاء:</strong> {subscription.EndDate:yyyy-MM-dd}</div>
-                        <div style=""margin-bottom: 0;""><strong style=""color: #1B1B1B;"">رصيد الاستفسارات:</strong> {plan.AiRequestsLimit} استفسار</div>
+                        <div style=""margin-bottom: 0;""><strong style=""color: #1B1B1B;"">الخدمة:</strong> {(plan.Product == "Office" ? "إدارة المكتب" : $"{plan.AiRequestsLimit} نقطة ذكاء اصطناعي")}</div>
                     </div>
-                    <p>يمكنك الآن البدء في استخدام جميع مميزات الذكاء الاصطناعي المتاحة لك بحرية تامة.</p>
+                    <p>يمكنك الآن البدء في استخدام مميزات باقتك.</p>
                 ";
 
 			await _emailService.SendEmailAsync(
@@ -274,7 +314,7 @@ namespace Lawyer.Application.Services
 		public async Task<Result<LawyerSubscriptionDto>> GetLawyerPlanAsync(Guid lawyerId, CancellationToken cancellationToken)
 		{
 			var sub = await _unitOfWork.Repository<LawyerSubscription>()
-				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive, cancellationToken ,x=>x.Subscription);
+				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive && x.Subscription.Product != "Office", cancellationToken ,x=>x.Subscription);
 
 			if (sub == null)
 				return ApiExceptionResponse.NotFound<LawyerSubscriptionDto>("No active subscription found");
@@ -284,22 +324,25 @@ namespace Lawyer.Application.Services
 			return ApiExceptionResponse.Success(new LawyerSubscriptionDto
 			{
 				LawyerId = lawyerId,
+				LawyerSubscriptionId = sub.Id,
+				SubscriptionId = sub.SubscriptionId,
 				PlanName = sub.Subscription.Name,
+                Product = sub.Subscription.Product,
 				Price = sub.Subscription.Price,
 				IsTrial = isTrial,
 				IsPaid = !isTrial,
-				StartDate = sub.StartDate,
-				EndDate = sub.EndDate,
+				StartDate = DateTime.SpecifyKind(sub.StartDate, DateTimeKind.Utc),
+				EndDate = DateTime.SpecifyKind(sub.EndDate, DateTimeKind.Utc),
 				UsedAiRequests = await ResolveUsedAiRequestsAsync(sub, cancellationToken),
 				Limit = sub.GetEffectiveAiRequestsLimit(),
-				IsActive = sub.IsActive
+				IsActive = sub.IsActive && sub.EndDate > DateTime.UtcNow
 			});
 		}
 
 		public async Task<Result<LawyerSubscriptionDto>> UpgradeSubscriptionAsync(Guid lawyerId, int newSubscriptionId, string billingCycle, CancellationToken cancellationToken)
 		{
 			var currentSub = await _unitOfWork.Repository<LawyerSubscription>()
-				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive, cancellationToken, x => x.Subscription);
+				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive && x.Subscription.Product != "Office", cancellationToken, x => x.Subscription);
 
 			if (currentSub == null)
 				return ApiExceptionResponse.BadRequest<LawyerSubscriptionDto>("No active subscription to upgrade");
@@ -308,7 +351,9 @@ namespace Lawyer.Application.Services
 			if (newPlan == null)
 				return ApiExceptionResponse.NotFound<LawyerSubscriptionDto>("Plan not found");
 
-			if (newPlan.Price <= currentSub.Subscription.Price)
+			if (newPlan.Price > 0 || newPlan.Product != "AI")
+                return ApiExceptionResponse.BadRequest<LawyerSubscriptionDto>("استخدم صفحة الدفع لتفعيل الباقة.");
+            if (newPlan.Price <= currentSub.Subscription.Price)
 				return ApiExceptionResponse.BadRequest<LawyerSubscriptionDto>("New plan must be higher than current plan");
 
 			return await SubscribeAsync(lawyerId, newSubscriptionId, billingCycle, cancellationToken);
@@ -320,15 +365,17 @@ namespace Lawyer.Application.Services
 
 
 
-		public async Task<Result<List<LawyerSubscriptionDto>>> GetLawyersPlanAsync(bool? isActive, bool? isPaid, CancellationToken cancellationToken)
+		public async Task<Result<List<LawyerSubscriptionDto>>> GetLawyersPlanAsync(bool? isActive, bool? isPaid, CancellationToken cancellationToken, Guid? recordId = null, bool recentOnly = false)
 		{
 			IQueryable<LawyerSubscription> query = _unitOfWork.Repository<LawyerSubscription>()
 				.AsQueryable()
 				.AsNoTracking()
 				.Include(x => x.Subscription);
 
+			var now = DateTime.UtcNow;
+			if (recordId.HasValue) query = query.Where(x => x.Id == recordId.Value);
 			if (isActive.HasValue)
-				query = query.Where(x => x.IsActive == isActive.Value);
+				query = query.Where(x => (x.IsActive && x.EndDate > now) == isActive.Value);
 
 			if (isPaid.HasValue)
 			{
@@ -337,6 +384,8 @@ namespace Lawyer.Application.Services
 					: query.Where(x => x.Subscription.Price <= 0 || x.Subscription.Name == SubscriptionPlanClassifier.TrialPlanName || x.Subscription.Name == SubscriptionPlanClassifier.LegacyTrialPlanName);
 			}
 
+			query = query.OrderByDescending(x => x.StartDate).ThenByDescending(x => x.Id);
+			if (recentOnly) query = query.Take(5);
 			var subscriptions = await query
 				.Include(x => x.Lawyer)
 					.ThenInclude(l => l.ApplicationUser)
@@ -346,15 +395,18 @@ namespace Lawyer.Application.Services
 			{
 				LawyerId = sub.LawyerId,
 				LawyerName = sub.Lawyer.ApplicationUser.FullName,
+				LawyerSubscriptionId = sub.Id,
+				SubscriptionId = sub.SubscriptionId,
 				PlanName = sub.Subscription.Name,
+                Product = sub.Subscription.Product,
 				Price = sub.Subscription.Price,
 				IsTrial = SubscriptionPlanClassifier.IsTrial(sub.Subscription),
 				IsPaid = SubscriptionPlanClassifier.IsPaid(sub.Subscription),
-				StartDate = sub.StartDate,
-				EndDate = sub.EndDate,
+				StartDate = DateTime.SpecifyKind(sub.StartDate, DateTimeKind.Utc),
+				EndDate = DateTime.SpecifyKind(sub.EndDate, DateTimeKind.Utc),
 				UsedAiRequests = sub.UsedAiRequests,
 				Limit = sub.GetEffectiveAiRequestsLimit(),
-				IsActive = sub.IsActive
+				IsActive = sub.IsActive && sub.EndDate > now
 			}).ToList();
 
 			return ApiExceptionResponse.Success(result, "Lawyers plans retrieved successfully");
@@ -362,28 +414,15 @@ namespace Lawyer.Application.Services
 
 		private async Task<int> ResolveUsedAiRequestsAsync(LawyerSubscription subscription, CancellationToken cancellationToken)
 		{
-			var transactionGroups = await _unitOfWork.Repository<AiPointTransaction>()
-				.AsQueryable()
-				.AsNoTracking()
-				.Where(t => t.LawyerSubscriptionId == subscription.Id)
-				.GroupBy(t => t.TransactionType)
-				.Select(g => new { Type = g.Key, Points = g.Sum(t => t.Points) })
-				.ToListAsync(cancellationToken);
-
-			if (transactionGroups.Count == 0)
-			{
-				return subscription.UsedAiRequests;
-			}
-
-			var charged = transactionGroups.FirstOrDefault(t => t.Type == AiPointTransactionType.Charge)?.Points ?? 0;
-			var restored = transactionGroups.FirstOrDefault(t => t.Type == AiPointTransactionType.Restore)?.Points ?? 0;
-			return Math.Max(0, charged - restored);
+			var used = await AiPointAccountingService.ReadUsedPointsAsync(
+				_unitOfWork.Repository<AiPointTransaction>().AsQueryable(), new[] { subscription.Id }, cancellationToken);
+			return used.TryGetValue(subscription.Id, out var points) ? points : subscription.UsedAiRequests;
 		}
 
 		public async Task<bool> CheckAiRequestAvailability(Guid lawyerId, CancellationToken cancellationToken = default)
 		{
 			var subscription = await _unitOfWork.Repository<LawyerSubscription>()
-				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive, cancellationToken , x=>x.Subscription);
+				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive && x.Subscription.Product != "Office", cancellationToken , x=>x.Subscription);
 
 			if (subscription == null)
 				return false;
@@ -398,7 +437,7 @@ namespace Lawyer.Application.Services
 			}
 
 			// Check available requests
-			return subscription.UsedAiRequests < subscription.GetEffectiveAiRequestsLimit();
+			return await ResolveUsedAiRequestsAsync(subscription, cancellationToken) < subscription.GetEffectiveAiRequestsLimit();
 		}
 
 
@@ -410,15 +449,38 @@ namespace Lawyer.Application.Services
 			if (plan == null)
 				return ApiExceptionResponse.NotFound<SubscriptionDto>("Plan not found");
 
-			if (dto.Name != null) plan.Name = dto.Name;
+			if (dto.DurationDays is <= 0 || dto.Price is < 0 || dto.YearlyPrice is <= 0 || dto.YearlyDurationDays is <= 0)
+				return ApiExceptionResponse.BadRequest<SubscriptionDto>("راجع السعر والمدة قبل حفظ الباقة.");
+
+			if (!ValidPrice(dto.Price) || !ValidPrice(dto.YearlyPrice) || dto.DurationDays > 3650 || dto.YearlyDurationDays > 3650 ||
+                (plan.Product != "AI" && (dto.Price <= 0 || dto.Name?.Trim() is "Free Trial" or "الباقة التجريبية")))
+                return ApiExceptionResponse.BadRequest<SubscriptionDto>("راجع السعر والمدة والنقاط.");
+            var today = Subscription.BillingDay(DateTime.UtcNow);
+            plan.SettlePrice(today);
+            if (dto.ChangeSchedule && dto.PriceChangeDay is DateOnly scheduled &&
+                (scheduled <= today || (dto.Price ?? plan.Price) <= 0 ||
+                 (dto.NextPrice == null && dto.NextYearlyPrice == null) ||
+                 dto.NextPrice is <= 0 || dto.NextYearlyPrice is <= 0 ||
+                 !ValidPrice(dto.NextPrice) || !ValidPrice(dto.NextYearlyPrice) ||
+                 (dto.NextYearlyPrice.HasValue && (dto.YearlyPriceSpecified ? dto.YearlyPrice : plan.YearlyPrice) == null)))
+                return ApiExceptionResponse.BadRequest<SubscriptionDto>("اختر يومًا مقبلًا وسعرًا موجبًا لمدة متاحة.");
+            if (dto.ChangeSchedule)
+            {
+                plan.PriceChangeDay = dto.PriceChangeDay;
+                plan.NextPrice = dto.PriceChangeDay.HasValue ? dto.NextPrice : null;
+                plan.NextYearlyPrice = dto.PriceChangeDay.HasValue ? dto.NextYearlyPrice : null;
+            }
+            if (plan.PriceChangeDay.HasValue && (dto.Price == 0 || (dto.YearlyPriceSpecified && dto.YearlyPrice == null && plan.NextYearlyPrice != null)))
+                return ApiExceptionResponse.BadRequest<SubscriptionDto>("ألغِ جدولة السعر قبل تعطيل المدة.");
+            if (dto.Name != null) plan.Name = dto.Name.Trim();
 			if (dto.Features != null) plan.Features = dto.Features;
 			if (dto.Price.HasValue) plan.Price = dto.Price.Value;
-			if (dto.AiRequestsLimit.HasValue) plan.AiRequestsLimit = dto.AiRequestsLimit.Value;
+			if (dto.AiRequestsLimit.HasValue) plan.AiRequestsLimit = plan.Product == "Office" ? 0 : dto.AiRequestsLimit.Value;
 			if (dto.DurationDays.HasValue) plan.DurationDays = dto.DurationDays.Value;
 			if (dto.IsActive.HasValue) plan.IsActive = dto.IsActive.Value;
 			if (dto.IsPopular.HasValue) plan.IsPopular = dto.IsPopular.Value;
 			if (dto.ShowOnLanding.HasValue) plan.ShowOnLanding = dto.ShowOnLanding.Value;
-			if (dto.YearlyPrice.HasValue) plan.YearlyPrice = dto.YearlyPrice.Value;
+			if (dto.YearlyPriceSpecified) plan.YearlyPrice = dto.YearlyPrice;
 			if (dto.YearlyDurationDays.HasValue) plan.YearlyDurationDays = dto.YearlyDurationDays.Value;
 
 			await _unitOfWork.Repository<Subscription>().Update(plan);
@@ -429,7 +491,9 @@ namespace Lawyer.Application.Services
 			return ApiExceptionResponse.Success(new SubscriptionDto
 			{
 				Id = plan.Id,
+                PriceChangeDay = plan.PriceChangeDay, NextPrice = plan.NextPrice, NextYearlyPrice = plan.NextYearlyPrice,
 				Name = plan.Name,
+                Product = plan.Product,
 				Price = plan.Price,
 				Features = plan.Features,
 				AiRequestsLimit = plan.AiRequestsLimit ?? 0,
@@ -453,7 +517,11 @@ namespace Lawyer.Application.Services
 			var lawyer = await _unitOfWork.Repository<Core.Models.Lawyer>()
 				.FirstOrDefaultAsync(x => x.Id == sub.LawyerId, cancellationToken, x => x.ApplicationUser);
 
-			sub.IsActive = !sub.IsActive;
+			if (!sub.IsActive && (sub.EndDate <= DateTime.UtcNow ||
+                await _unitOfWork.Repository<LawyerSubscription>().AnyAsync(x => x.LawyerId == sub.LawyerId &&
+                x.IsActive && x.EndDate > DateTime.UtcNow && x.Subscription.Product == sub.Subscription.Product, cancellationToken)))
+                return ApiExceptionResponse.BadRequest<LawyerSubscriptionDto>("الاشتراك منتهي أو توجد باقة سارية لنفس الخدمة.");
+            sub.IsActive = !sub.IsActive;
 			await _unitOfWork.Repository<LawyerSubscription>().Update(sub);
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -463,12 +531,15 @@ namespace Lawyer.Application.Services
 			{
 				LawyerId = sub.LawyerId,
 				LawyerName = lawyer?.ApplicationUser?.FullName ?? string.Empty,
+				LawyerSubscriptionId = sub.Id,
+				SubscriptionId = sub.SubscriptionId,
 				PlanName = sub.Subscription.Name,
-				StartDate = sub.StartDate,
-				EndDate = sub.EndDate,
+                Product = sub.Subscription.Product,
+				StartDate = DateTime.SpecifyKind(sub.StartDate, DateTimeKind.Utc),
+				EndDate = DateTime.SpecifyKind(sub.EndDate, DateTimeKind.Utc),
 				UsedAiRequests = sub.UsedAiRequests,
 				Limit = sub.GetEffectiveAiRequestsLimit(),
-				IsActive = sub.IsActive
+				IsActive = sub.IsActive && sub.EndDate > DateTime.UtcNow
 			}, $"Lawyer subscription {(sub.IsActive ? "activated" : "deactivated")} successfully");
 		}
 
@@ -477,7 +548,7 @@ namespace Lawyer.Application.Services
 			// Legacy pre-charge path. Chargeable AI job flows must use IAiPointAccountingService
 			// so points are deducted only after a usable AI result is produced.
 			var subscription = await _unitOfWork.Repository<LawyerSubscription>()
-					.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive, cancellationToken, x => x.Subscription);
+					.FirstOrDefaultAsync(x => x.LawyerId == lawyerId && x.IsActive && x.Subscription.Product != "Office", cancellationToken, x => x.Subscription);
 
 			if (subscription == null)
 				return ApiExceptionResponse.BadRequest<string>("No active subscription found. Please subscribe to a plan to use AI features.");
@@ -493,8 +564,8 @@ namespace Lawyer.Application.Services
 			var limit = subscription.GetEffectiveAiRequestsLimit();
 
 			var rowsAffected = await _unitOfWork.ExecuteSqlRawAsync(
-				"UPDATE LawyerSubscription SET UsedAiRequests = UsedAiRequests + 1 WHERE LawyerId = {0} AND IsActive = 1 AND UsedAiRequests < {1}",
-				new object[] { lawyerId, limit },
+				"UPDATE LawyerSubscriptions SET UsedAiRequests = UsedAiRequests + 1 WHERE Id = {0} AND IsActive = 1 AND UsedAiRequests < {1}",
+				new object[] { subscription.Id, limit },
 				cancellationToken);
 
 			if (rowsAffected == 0)
@@ -578,17 +649,21 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<List<SubscriptionDto>>> GetLandingPlansAsync(CancellationToken cancellationToken)
 		{
-			var plans = await _unitOfWork.Repository<Subscription>()
+			var sellOffice = await _unitOfWork.Repository<OfficePolicy>()
+                .AnyAsync(p => p.Id == 1 && p.RequireSubscription, cancellationToken);
+            var plans = await _unitOfWork.Repository<Subscription>()
 				.AsQueryable()
 				.AsNoTracking()
-				.Where(p => p.ShowOnLanding && p.IsActive)
-				.OrderBy(p => p.Price)
+				.Where(p => p.ShowOnLanding && p.IsActive && (sellOffice || p.Product != "Office"))
 				.ToListAsync(cancellationToken);
 
-			var result = plans.Select(p => new SubscriptionDto
+			var today = Subscription.BillingDay(DateTime.UtcNow);
+            foreach (var offer in plans) offer.SettlePrice(today);
+            var result = plans.OrderBy(p => p.Price).Select(p => new SubscriptionDto
 			{
 				Id = p.Id,
 				Name = p.Name,
+                Product = p.Product,
 				Price = p.Price,
 				Features = p.Features,
 				AiRequestsLimit = p.AiRequestsLimit ?? 0,

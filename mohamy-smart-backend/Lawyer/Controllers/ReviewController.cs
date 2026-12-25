@@ -19,9 +19,9 @@ namespace Lawyer.Controllers
 
         [HttpGet]
         [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> GetAllReviews([FromQuery] string? status, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10, CancellationToken ct = default)
+        public async Task<IActionResult> GetAllReviews([FromQuery] string? status, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 10, [FromQuery] string? search = null, CancellationToken ct = default)
         {
-            var result = await _reviewService.GetAllReviewsAsync(status, pageNumber, pageSize, ct);
+            var result = await _reviewService.GetAllReviewsAsync(status, pageNumber, pageSize, ct, search);
             return CreateResponse(result);
         }
 

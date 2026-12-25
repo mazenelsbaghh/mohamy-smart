@@ -1,3 +1,4 @@
+import { notifyPointChange } from '../APIs/pointChanges';
 import { useEffect, useRef } from'react';
 import * as signalR from'@microsoft/signalr';
 import { useAppDispatch, useAppSelector } from'./reduxHooks';
@@ -53,6 +54,7 @@ export function useAiJobSignalR(caseId: string | null, skipInitialFetch = false,
       return;
     }
   }
+  if (!ACTIVE_STATUSES.includes(job.status)) notifyPointChange();
   if (job.status === 'Conflict') {
   dispatch(upsertJob({ ...job, status: 'Failed' }));
   return;

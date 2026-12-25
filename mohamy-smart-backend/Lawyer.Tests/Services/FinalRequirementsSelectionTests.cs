@@ -59,7 +59,7 @@ public class FinalRequirementsSelectionTests
             .ReturnsAsync(Result<bool>.Success(data: true));
         var prompts = new Mock<IPromptService>();
         prompts.Setup(files => files.GetPromptIfExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("{defenses_json}");
+            .ReturnsAsync("تعليمات الطلبات الختامية");
         var service = new DefenseService(new UnitOfWork(db, MockUserManager.Create().Object),
             NullLogger<DefenseService>.Instance, factory.Object, access.Object, Mock.Of<IAiUsageTrackingService>(), prompts.Object);
         var request = new FinalRequirementsRequestDto
@@ -85,7 +85,8 @@ public class FinalRequirementsSelectionTests
             return;
         }
 
-        using var promptDefenses = JsonDocument.Parse(prompt!.Split("\n\n---")[0]);
+        prompt.Should().Contain(included.DefenseTitle, Exactly.Once());
+        using var promptDefenses = JsonDocument.Parse(prompt!.Split("\n\nDefenses:\n").Last());
         var defenseTitles = promptDefenses.RootElement.EnumerateObject().SelectMany(group => group.Value.EnumerateArray())
             .Select(defense => defense.GetProperty("defenseTitle").GetString());
         defenseTitles.Should().BeEquivalentTo(selection == "chosen"

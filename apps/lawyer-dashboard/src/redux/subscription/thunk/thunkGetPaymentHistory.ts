@@ -4,13 +4,14 @@ import { API_ROUTES } from'../../../APIs/routes';
 import type { TPaymentAttempt } from'../../../types/types';
 import { axiosErrorHandler } from"@mohamy/shared-api";
 
-const thunkGetPaymentHistory = createAsyncThunk<TPaymentAttempt[], void, { rejectValue: string }>('subscription/getPaymentHistory',
- async (_, thunkAPI) => {
+const thunkGetPaymentHistory = createAsyncThunk<{ items: TPaymentAttempt[]; hasNextPage: boolean }, number, { rejectValue: string }>('subscription/getPaymentHistory',
+ async (pageNumber, thunkAPI) => {
  try {
  const response = await api.get(API_ROUTES.GET_PAYMENT_HISTORY, {
- params: { pageNumber: 1, pageSize: 20 },
+ params: { pageNumber, pageSize: 20 }, signal: thunkAPI.signal,
  });
- return response.data.data.items;
+ const page = response.data.data;
+ return { items: page.data, hasNextPage: page.hasNextPage };
  } catch (error) {
  return thunkAPI.rejectWithValue(
  axiosErrorHandler(error)

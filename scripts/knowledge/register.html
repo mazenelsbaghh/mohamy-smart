@@ -1,0 +1,49 @@
+<header><div><b>محامي سمارت　/　مكتبة البحث</b><h1>سجل المصادر والتعديلات</h1>
+<p>ابحث في العناوين وبيانات النشر. يضم السجل مصادر متداخلة ونسخًا تاريخية. راجع نص المادة وتعديلاتها قبل الاستناد إليها.</p></div></header>
+<main>
+<nav><a href="../index.html">البحث داخل نصوص التشريعات</a><a href="coverage.csv">تغطية المكتبة الأصلية</a><a href="conflicts.csv">التعارضات والاستثناءات</a><a href="dates.csv">تواريخ البدء والاستثناءات</a></nav>
+<form id="search" style="margin-top:20px">
+<label>كلمات من العنوان أو المجال<input type="search" id="query" placeholder="مثلاً استئناف الجنايات أو المحاكم الاقتصادية"></label>
+<label>القسم<select id="kind"><option value="">كل المصادر</option></select></label>
+<label>الرقم<input id="number" inputmode="numeric" placeholder="رقم القانون أو الطعن"></label>
+<label>السنة<input id="year" inputmode="numeric" placeholder="إصدار أو قضائية"></label>
+<label style="grid-column:1/-1">نطاق الفحص<select id="filter"><option value="">كل الحالات</option><option value="date">بداية عمل لها سند منفصل</option><option value="matched">بيانات طعن مطابقة للصفحة الأولى</option><option value="partial">تشريعات بلا تاريخ بدء</option><option value="pdf">ملف مرتبط</option></select></label>
+</form>
+@COMMON@
+ const rows=await new Response(stream).json();
+ for(const k of new Set(rows.map(r=>r[0])))el('kind').add(new Option(k,k));
+ const items=rows.map(r=>({r,text:normalize(r.slice(0,10).join(' '))}));
+ let hits=[],offset=0,timer;
+ function show(){
+  for(const {r} of hits.slice(offset,offset+20)){
+   const [k,title,n,y,sector,issuer,day,pub,start,status,url,pdf,proof]=r;
+   const court=['نقض','مقتطفات مقابلة'].includes(k), amendment=k==='علاقات التعديل';
+   const a=add(el('results'),'article','');
+   add(a,'small',[k,n?(amendment?'الأصل ':'رقم ')+n:'',y?'لسنة '+y+(court?' ق':''):'',sector,issuer].filter(Boolean).join('　·　'));
+   add(a,'h2',title);
+   const dates=[day&&(court?'الجلسة ':'الإصدار ')+day,pub&&'النشر '+pub,start&&(amendment?'بدء التعديل ':'بدء العمل ')+start].filter(Boolean);
+   if(dates.length)add(a,'p',dates.join('　·　'));
+   add(a,'p',status);
+   link(a,'فتح المصدر',url);
+   link(a,k==='مقارنة بدء العمل'?'الفهرس المساند':'الملف المنشور',pdf);
+   if(proof!==url)link(a,court?'صفحة المقتطف':'سند تاريخ البدء',proof);
+  }
+  offset+=20;el('more').hidden=hits.length<=offset;
+ }
+ function filter(){
+  const words=normalize(el('query').value).split(/\s+/);
+  const n=normalize(el('number').value), y=normalize(el('year').value), kind=el('kind').value, f=el('filter').value;
+  hits=items.filter(({r,text})=>(!kind||r[0]===kind)&&(!n||normalize(r[2])===n)&&(!y||normalize(r[3])===y)&&
+   (!f||(f==='date'?r[0]==='تشريع'&&r[12]&&r[8]:f==='matched'?r[0]==='نقض'&&r[9].includes('تطابق الرقم'):f==='pdf'?r[11]:r[0]==='تشريع'&&!r[8]))&&
+   words.every(w=>text.includes(w)));
+  el('count').textContent=hits.length?fmt(hits.length)+' سجل مطابق':'لا توجد سجلات مطابقة. جرّب حذف أحد شروط البحث.';
+  el('results').replaceChildren();offset=0;show();
+ }
+ el('more').onclick=show;
+ el('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,150)};
+ el('search').onsubmit=e=>{e.preventDefault();filter()};
+ el('reset').onclick=()=>{el('search').reset();filter();el('query').focus()};
+ filter();
+}
+start().catch(()=>el('count').textContent='تعذر تحميل السجل المحلي.');
+</script></html>

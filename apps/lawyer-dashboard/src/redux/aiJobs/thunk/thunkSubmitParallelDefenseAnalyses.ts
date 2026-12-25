@@ -14,6 +14,7 @@ export type DefenseSubmission = {
 
 type ParallelDefenseArgs = {
   caseId: string;
+  caseFacts: string;
   defenses: DefenseSubmission[];
 };
 
@@ -26,7 +27,7 @@ const LOCAL_DEFENSE_GUID = '00000000-0000-0000-0000-000000000000';
 
 const thunkSubmitParallelDefenseAnalyses = createAsyncThunk<ParallelDefenseResult, ParallelDefenseArgs>(
   'aiJobs/submitParallelDefenseAnalyses',
-  async ({ caseId, defenses }, { dispatch, rejectWithValue, signal }) => {
+  async ({ caseId, caseFacts, defenses }, { dispatch, rejectWithValue, signal }) => {
     try {
       const delay = (ms: number) => new Promise<void>((resolve, reject) => {
         const timer = setTimeout(resolve, ms);
@@ -47,13 +48,14 @@ const thunkSubmitParallelDefenseAnalyses = createAsyncThunk<ParallelDefenseResul
         const inputJson = JSON.stringify({
           defenseId: isLocal ? LOCAL_DEFENSE_GUID : defense.defenseId,
           clientDefenseId: defense.clientDefenseId,
-          caseId,
+          caseId, caseFacts,
           defenseTitle: defense.defenseTitle,
           basisFromCase: defense.basisFromCase,
           scope: defense.scope,
         });
 
         const res = await api.post(`/cases/${caseId}/ai-jobs`, {
+          requestId: globalThis.crypto?.randomUUID?.(),
           stepType: 'AnalysisDefense',
           inputJson,
           runId: defense.clientDefenseId,

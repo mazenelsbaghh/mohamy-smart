@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import WorkflowDraftReview from '../../../../../../components/analysisWorkflow/WorkflowDraftReview';
 import { OfficeButton } from '../../../../../../components/office/OfficeUI';
@@ -12,6 +12,7 @@ import type { TCaseDetails, TLawsuitSubjects } from'../../../../../../redux/shar
 
 type TFinalStatementOfClaims = {
  caseId: string;
+ selectedFacts: string[];
  prevStep: () => void;
 };
 
@@ -54,7 +55,7 @@ const isLegacyFinalDraft = (value: string): boolean =>
 const normalizeCourtName = (courtType: string): string =>
  courtType || 'المحكمة المختصة';
 
-const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) => {
+const FinalStatementOfClaims = ({ caseId, selectedFacts, prevStep }: TFinalStatementOfClaims) => {
  const dispatch = useAppDispatch();
  const workflow = useAppSelector(state => state.preparingStatementOfClaimsSlice);
  const { outputs } = workflow;
@@ -114,26 +115,34 @@ const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) =
  normalizedLawsuitRequests,
  );
 
+ const claimant = lawsuitParties?.parties.find(p => /مدع[يى]/.test(p.role) && !p.role.includes('عليه')) ?? lawsuitParties?.parties[0];
+ const defendant = lawsuitParties?.parties.find(p => p !== claimant && p.role.includes('عليه'))
+   ?? lawsuitParties?.parties.find(p => p !== claimant);
+ const [confirmed, setConfirmed] = useState<{ scope: string; names: string[] }>();
+ const parties = [claimant, defendant];
+ const source = selectedFacts.join('\n');
+ const scope = JSON.stringify([caseId, source, claimant?.name, defendant?.name]);
+ const mismatch = /شركة|مؤسسة|جمعية/.test(source) && parties.some(p =>
+   !p?.name || !source.includes(p.name) || (/individual|طبيعي/i.test(p.type ?? '') && source.includes('شركة ' + p.name)));
+ const verified = confirmed?.scope === scope ? confirmed.names : undefined;
  const documentHtml = useMemo(() => {
- if (!hasAllSections || !lawsuitCaseType || !lawsuitParties || !lawsuitSubjects || !lawsuitFact || !lawsuitLegalBasis || !normalizedLawsuitRequests) {
- return'';
- }
-
-  const claimant = lawsuitParties.parties.find((party) => party.role.includes('مدع')) ?? lawsuitParties.parties[0];
-  const defendant = lawsuitParties.parties.find((party) => party.role.includes('مدعى عليه')) ?? lawsuitParties.parties[1];
+ if (!hasAllSections || !lawsuitCaseType || !lawsuitParties || !lawsuitSubjects || !lawsuitFact || !lawsuitLegalBasis || !normalizedLawsuitRequests) return '';
   const allRequests = [
   ...normalizedLawsuitRequests.principalRequests.map((item) => ({ ...item, type:'أصلية' })),
   ...normalizedLawsuitRequests.subsidiaryRequests.map((item) => ({ ...item, type:'احتياطية' })),
   ...normalizedLawsuitRequests.proceduralRequests.map((item) => ({ ...item, type:'إجرائية' })),
   ];
-  const claimantName = escapeHtml(claimant?.name || '........................................................');
-  const claimantAddress = escapeHtml(claimant?.address || '........................................................');
-  const claimantNationalId = claimant?.nationalId ? `، ويحمل بطاقة رقم قومي / ${escapeHtml(claimant.nationalId)}` : '';
-  const defendantName = escapeHtml(defendant?.name || '........................................................');
-  const defendantAddress = escapeHtml(defendant?.address || '........................................................');
+  const company = (name: string) => /شركة|مؤسسة|هيئة|جمعية/.test(name);
+  const known = (value?: string) => value && !/غير (?:محدد|معروف|متوفر|مذكور)|لم (?:يرد|يحدد|يتم تحديده|يذكر)|وصف أولي/.test(value.normalize('NFD').replace(/[\u064B-\u065F]/g, '')) ? value : '';
+  const claimantName = escapeHtml(verified?.[0] || claimant?.name || '........................................................');
+  const claimantAddress = escapeHtml(known(claimant?.address) || '........................................................');
+  const claimantNationalId = claimant?.nationalId && known(claimant.nationalId) && !company(claimantName) ? `، ويحمل بطاقة رقم قومي / ${escapeHtml(claimant.nationalId)}` : '';
+  const defendantName = escapeHtml(verified?.[1] || defendant?.name || '........................................................');
+  const defendantAddress = escapeHtml(known(defendant?.address) || '........................................................');
   const courtName = escapeHtml(normalizeCourtName(lawsuitCaseType.courtType));
-  const claimSubject = escapeHtml(lawsuitCaseType.caseSubType || lawsuitCaseType.caseMainType || lawsuitSubjects.subjectTitle || 'دعوى');
-  const factsParagraphs = splitParagraphs(lawsuitFact.factsNarrative);
+  const claimSubject = escapeHtml((lawsuitCaseType.caseSubType || lawsuitCaseType.caseMainType || lawsuitSubjects.subjectTitle || 'دعوى')
+    .replace(/\s*[([]?\s*وصف أولي\s*[)\]]?/gu, ' ').trim());
+  const factsParagraphs = splitParagraphs(lawsuitFact.factsNarrative).filter(line => !/^(?:الوقائع|وقائع الدعوى|الموضوع|وصف أولي)[:： ]*$/.test(line));
   const legalParagraphs = lawsuitLegalBasis.legalTexts.flatMap(text => {
    const citation = [text.articleNumber && `المادة رقم ${text.articleNumber}`, text.lawName].filter(Boolean).join(' من ');
    if (!text.articleNumber || !text.lawName || !text.articleText) {
@@ -145,7 +154,7 @@ const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) =
    ].filter(Boolean);
   });
   const cassationParagraphs = lawsuitLegalBasis.cassationRulings.flatMap(ruling => {
-   const citation = [ruling.court, ruling.appealNumber && `الطعن رقم ${ruling.appealNumber}`,
+   const citation = [ruling.court, ruling.appealNumber && `${ruling.court?.includes('الدستورية') ? 'القضية' : 'الطعن'} رقم ${ruling.appealNumber}`,
      ruling.judicialYear && `لسنة ${ruling.judicialYear}`, ruling.sessionDate && `جلسة ${ruling.sessionDate}`];
    if (!ruling.court || !ruling.rulingText) {
     return [citation.filter(Boolean).join(' · '), ruling.rulingText, ruling.applicationNotes].filter(Boolean);
@@ -156,36 +165,43 @@ const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) =
     ruling.applicationNotes && `وبانزال ما تقدم على موضوع الدعوى يتضح بأن المدعي ${ruling.applicationNotes}`,
    ].filter(Boolean);
   });
-  const requestParagraphs = allRequests.map((request, index) =>
+  const requestParagraphs = allRequests.filter((item, i) => allRequests.findIndex(other => other.requestText.trim() === item.requestText.trim()) === i).map((request, index) =>
   `${index + 1}- (${request.type}) ${request.requestText}${request.legalReference ? ` السند: ${request.legalReference}` : ''}`
   );
   const finalRequestText = requestParagraphs.length > 0
   ? requestParagraphs.join(' ')
   : '{{الطلبات الختامية}}';
 
+  const correctNames = (text: string) => [claimant, defendant].reduce((value,party,i) => {
+    const old = party?.name?.trim();
+    const name = verified?.[i]?.trim();
+    if (!old || !name || name === old) return value;
+    return value.split(old).join(name);
+  }, text);
   return `
   <div style="color:inherit;font-size:18px;font-weight:700;line-height:1.9;text-align:justify;direction:rtl;">
   <p style="text-align:center;font-size:21px;margin:0 0 8px;">صحيفة ${claimSubject}</p>
   <p style="margin:0 0 8px;">إنه في يوم ........................ الموافق .... / .... / ........ الساعة ........</p>
-  <p style="margin:0 0 8px;">بناءً على طلب السيد / ${claimantName}</p>
-  <p style="margin:0 0 8px;">المقيم / ${claimantAddress}${claimantNationalId}</p>
+  <p style="margin:0 0 8px;">بناءً على طلب / ${claimantName}</p>
+  <p style="margin:0 0 8px;">العنوان / ${claimantAddress}${claimantNationalId}</p>
   <p style="margin:0 0 8px;">ومحله المختار مكتب الأستاذ / ........................................................ المحامي.</p>
   <p style="margin:0 0 8px;">أنا ................................ محضر ${courtName} قد انتقلت في تاريخه إلى حيث إقامة:</p>
-  <p style="margin:0 0 8px;">السيد / ${defendantName}</p>
+  <p style="margin:0 0 8px;">المعلن إليه / ${defendantName}</p>
   <p style="margin:0 0 8px;">ويعلن في / ${defendantAddress}</p>
   <p style="margin:0 0 12px;">مخاطباً مع / ........................................................</p>
   <p style="text-align:center;font-size:20px;margin:0 0 12px;">وأعلنته بالآتي</p>
-  ${factsParagraphs.map((paragraph, index) => `<p style="margin:0 0 8px;">${index + 1}- ${escapeHtml(paragraph)}</p>`).join('')}
+  ${factsParagraphs.map((paragraph, index) => `<p style="margin:0 0 8px;">${index + 1}- ${escapeHtml(correctNames(paragraph))}</p>`).join('')}
   <p style="text-align:center;font-size:19px;margin:12px 0 8px;">السند القانوني</p>
-  ${legalParagraphs.map((paragraph) => `<p style="margin:0 0 8px;">${escapeHtml(paragraph)}</p>`).join('')}
-  ${cassationParagraphs.length > 0 ? '<p style="text-align:center;font-size:19px;margin:12px 0 8px;">أحكام محكمة النقض</p>' : ''}
-  ${cassationParagraphs.map((paragraph) => `<p style="margin:0 0 8px;">${escapeHtml(paragraph)}</p>`).join('')}
+  ${legalParagraphs.map((paragraph) => `<p style="margin:0 0 8px;">${escapeHtml(correctNames(paragraph))}</p>`).join('')}
+  ${cassationParagraphs.length > 0 ? '<p style="text-align:center;font-size:19px;margin:12px 0 8px;">' + (lawsuitLegalBasis.cassationRulings.every(r => !r.court || r.court.includes('النقض')) ? 'أحكام محكمة النقض' : 'أحكام قضائية') + '</p>' : ''}
+  ${cassationParagraphs.map((paragraph) => `<p style="margin:0 0 8px;">${escapeHtml(correctNames(paragraph))}</p>`).join('')}
   <p style="text-align:center;font-size:20px;margin:12px 0 8px;">بنـــاء عليــــه</p>
-  <p style="margin:0 0 8px;">أنا المحضر سالف الذكر قد انتقلت إلى حيث إقامة المعلن إليه وسلمته صورة من هذه الصحيفة للعلم بما جاء بها ونفاذ مفعولها قانوناً، وكلفته بالحضور أمام ${courtName}، وذلك بجلستها التي ستنعقد علناً في تمام الساعة التاسعة وما بعدها من صباح يوم ................ الموافق .... / .... / ........ لسماع الحكم بـ: ${escapeHtml(finalRequestText)}، مع إلزام المعلن إليه بالمصروفات ومقابل أتعاب المحاماة، وشمول الحكم بالنفاذ المعجل وبلا كفالة.</p>
+  <p style="margin:0 0 8px;">أنا المحضر سالف الذكر قد انتقلت إلى حيث إقامة المعلن إليه وسلمته صورة من هذه الصحيفة للعلم بما جاء بها ونفاذ مفعولها قانوناً، وكلفته بالحضور أمام ${courtName}، وذلك بجلستها التي ستنعقد علناً في الساعة ........ يوم ................ الموافق .... / .... / ........ لسماع الحكم بـ: ${escapeHtml(correctNames(finalRequestText))}.</p>
   <p style="text-align:left;margin:0;">ولأجل العلم /</p>
   </div>
   `;
  }, [
+ claimant, defendant, verified,
  hasAllSections,
  lawsuitCaseType,
  lawsuitParties,
@@ -196,14 +212,36 @@ const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) =
  ]);
 
  const savedDraft = asString(outputs[7]);
- const draftHtml = savedDraft && !isLegacyFinalDraft(savedDraft) ? savedDraft : documentHtml;
+ const needsConfirmation = !workflow.isReadOnly && !savedDraft && hasAllSections && mismatch && !verified;
+ const draftHtml = savedDraft && !isLegacyFinalDraft(savedDraft) ? savedDraft : needsConfirmation ? '' : documentHtml;
 
  useEffect(() => {
   if (draftHtml && draftHtml !== savedDraft && !workflow.isReadOnly) {
    dispatch(hydrateStatementStep({ stepNumber: 7, result: draftHtml }));
+   if (caseId) void dispatch(statementOfClaimsThunks.saveDraftStep({
+    routeId: caseId, stepNumber: 7, payload: draftHtml,
+   }));
   }
- }, [dispatch, draftHtml, savedDraft, workflow.isReadOnly]);
+ }, [caseId, dispatch, draftHtml, savedDraft, workflow.isReadOnly]);
 
+ if (needsConfirmation) return (
+   <form key={scope} className="office-panel space-y-4" dir="rtl" onSubmit={event => {
+     event.preventDefault();
+     const data = new FormData(event.currentTarget);
+     const names = ['claimant', 'defendant'].map(key => String(data.get(key) ?? '').trim());
+     if (names.every(Boolean)) setConfirmed({ scope, names });
+   }}>
+     <h2>تأكيد أسماء الأطراف وصفاتهم</h2>
+     <p>الأسماء والصفات في بيانات الأطراف لا تتطابق بالكامل مع الوقائع. اكتب الاسم والصفة كما في المستندات، وراجع ذكرهما في متن الصحيفة قبل التصدير.</p>
+     <h3>الوقائع المختارة</h3><p className="whitespace-pre-line">{source}</p>
+     {parties.map((party, index) => <label key={index} className="office-field">
+       {index ? 'اسم المدعى عليه وصفته' : 'اسم المدعي وصفته'}
+       <input required pattern=".*\S.*" name={index ? 'defendant' : 'claimant'} defaultValue={party?.name} />
+     </label>)}
+     <OfficeButton type="submit">تأكيد الأسماء وتجميع الصحيفة</OfficeButton>
+     <OfficeButton type="button" secondary onClick={prevStep}>{previousStageLabel}</OfficeButton>
+   </form>
+ );
  if (!draftHtml) {
   return (
    <section className="office-panel">
@@ -215,7 +253,7 @@ const FinalStatementOfClaims = ({ caseId, prevStep }: TFinalStatementOfClaims) =
  }
 
  return (
-  <WorkflowDraftReview
+  <WorkflowDraftReview run={workflow.runId ?? workflow.workflowId ?? caseId}
    key={workflow.snapshotId ?? workflow.runId ?? caseId}
    title="الصحيفة النهائية"
    name="صحيفة دعوى"

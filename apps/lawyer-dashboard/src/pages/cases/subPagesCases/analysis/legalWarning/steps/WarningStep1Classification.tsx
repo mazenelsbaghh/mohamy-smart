@@ -77,17 +77,17 @@ const WarningStep1Classification = ({ nextStep, selectedFacts }: TWarningStep1Pr
  loadingSubtitle="يقوم النظام بدراسة وقائع القضية وتحديد نوع الإنذار والأساس القانوني المناسب."
  steps={LEGAL_WARNING_STEPS}
  currentStepIndex={0}
- title="تصنيف الإنذار وتحديد الالتزامات"
+ title="نوع الإنذار والالتزام"
  sidebar={
  <>
  <AnalysisStageSidebarCard
  label="التصنيف"
  value={classification?.warningType}
  valueClassName="text-2xl"
- description="تم تحديد نوع الإنذار والأساس القانوني. يمكنك الانتقال لصياغة متن الإنذار."
+ description="راجع المطلوب من المُنذَر إليه قبل الصياغة."
  />
  <AnalysisStageActionButton
- label="الانتقال لصياغة الإنذار"
+ label="صياغة متن الإنذار"
  icon={IoArrowBackOutline}
  onClick={nextStep}
  />

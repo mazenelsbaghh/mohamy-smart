@@ -370,6 +370,56 @@ public class AiPointAccountingServiceTests : IDisposable
         transaction.Points.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true, 1, 9)]
+    [InlineData(false, 0, 10)]
+    public async Task HeldPoint_IsSeparateFromUsageUntilJobFinishes(bool succeeds, int used, int available)
+    {
+        var (plan, job) = await StartHeldRunAsync();
+        var during = (await _sut.GetCurrentBalanceAsync(plan.LawyerId, default)).Data!;
+        (during.Used, during.Held, during.Available).Should().Be((0, 1, 9));
+
+        var completed = succeeds
+            ? await _sut.ChargeSuccessfulJobAsync(job, plan.LawyerId, default)
+            : await _sut.MarkNoChargeAsync(job, plan.LawyerId, AiPointReasonCode.Failed, "failed", default);
+        var balance = completed.Data!.Balance!;
+        (balance.Used, balance.Held, balance.Available).Should().Be((used, 0, available));
+        (await _sut.GetCurrentBalanceAsync(plan.LawyerId, default)).Data.Should().Be(balance);
+    }
+
+    [Fact]
+    public async Task UnrelatedRefund_DoesNotHideAnotherJobsHold()
+    {
+        var (plan, _) = await StartHeldRunAsync();
+        foreach (var type in new[] { AiPointTransactionType.Charge, AiPointTransactionType.Restore })
+            _dbContext.Add(new AiPointTransaction
+            {
+                LawyerSubscriptionId = plan.Id, LawyerId = plan.LawyerId, TransactionType = type, Points = 2
+            });
+        await _dbContext.SaveChangesAsync();
+        var balance = (await _sut.GetCurrentBalanceAsync(plan.LawyerId, default)).Data!;
+        (balance.Used, balance.Held, balance.Available).Should().Be((0, 1, 9));
+    }
+
+    [Fact]
+    public async Task PointHistory_PageTwoIncludesOnlyRemainingTransactionsForThisLawyer()
+    {
+        var owner = Guid.NewGuid();
+        var time = DateTime.UtcNow;
+        _dbContext.AddRange(Enumerable.Range(0, 102).Select(i => new AiPointTransaction
+        {
+            Id = Guid.NewGuid(), LawyerId = i == 0 ? Guid.NewGuid() : owner, CreatedAt = time,
+            TransactionType = AiPointTransactionType.Charge, Points = 1
+        }));
+        await _dbContext.SaveChangesAsync();
+        var first = await _sut.GetHistoryAsync(owner, null, null, null, null, null, default);
+        var second = await _sut.GetHistoryAsync(owner, null, null, null, null, null, default, 2);
+        first.Meta!["hasNextPage"].Should().Be(true);
+        second.Meta!["hasNextPage"].Should().Be(false);
+        second.Data.Should().ContainSingle();
+        first.Data!.Concat(second.Data!).Select(t => t.Id).Distinct().Should().HaveCount(101);
+    }
+
     private async Task<(LawyerSubscription Subscription, AiJob Job)> StartHeldRunAsync()
     {
         var subscription = new LawyerSubscription
@@ -387,6 +437,57 @@ public class AiPointAccountingServiceTests : IDisposable
         await _dbContext.SaveChangesAsync();
         (await _sut.ReserveJobStartAsync(job, subscription.LawyerId, default)).Succeeded.Should().BeTrue();
         return (subscription, job);
+    }
+
+    [Fact]
+    public async Task ReanalyzingTheSameDefense_CostsOneMorePointOnlyOnSuccess()
+    {
+        var (plan, original) = await StartHeldRunAsync();
+        await _sut.ChargeSuccessfulJobAsync(original, plan.LawyerId, default);
+        var repeat = new AiJob
+        {
+            CaseId = original.CaseId,
+            RunId = original.RunId,
+            StepType = original.StepType,
+            IsRepeatAttempt = true,
+            RepeatIntent = AiRepeatIntent.RegenerateAfterSuccess,
+            ConfirmationAcceptedAt = DateTime.UtcNow,
+            ChargeState = AiChargeState.Pending
+        };
+        _dbContext.Add(repeat);
+        var reservation = await _sut.ReserveJobStartAsync(repeat, plan.LawyerId, default);
+        var pending = reservation.Data!.Balance!;
+        (pending.Used, pending.Held, pending.Available).Should().Be((1, 1, 8));
+
+        await _sut.ChargeSuccessfulJobAsync(repeat, plan.LawyerId, default);
+        await _sut.ChargeSuccessfulJobAsync(repeat, plan.LawyerId, default);
+        var final = (await _sut.GetCurrentBalanceAsync(plan.LawyerId, default)).Data!;
+        (final.Used, final.Held, final.Available).Should().Be((2, 0, 8));
+    }
+
+    [Fact]
+    public async Task FiveDefenseMemoCostsTenPointsIncludingReviewAndFinalDraft()
+    {
+        var (subscription, firstDefense) = await StartHeldRunAsync();
+        var owner = subscription.LawyerId;
+        await _sut.ChargeSuccessfulJobAsync(firstDefense, owner, default);
+        var steps = new[] { AiStepType.FactAnalysis, AiStepType.GenerateDefenses,
+            AiStepType.AnalysisDefense, AiStepType.AnalysisDefense, AiStepType.AnalysisDefense, AiStepType.AnalysisDefense,
+            AiStepType.FinalRequirements, AiStepType.DefenseMemoDraft };
+        foreach (var step in steps)
+        {
+            var job = new AiJob { CaseId = firstDefense.CaseId, RunId = firstDefense.RunId, StepType = step };
+            _dbContext.Add(job);
+            (await _sut.ReserveJobStartAsync(job, owner, default)).Succeeded.Should().BeTrue();
+            await _sut.ChargeSuccessfulJobAsync(job, owner, default);
+            await _sut.ChargeSuccessfulJobAsync(job, owner, default);
+        }
+        await _sut.ChargeSuccessfulDirectActionAsync(owner, AiStepType.ClarifyFacts, 1, firstDefense.CaseId,
+            "clarify-facts", null, "Review", default);
+        var balance = (await _sut.GetCurrentBalanceAsync(owner, default)).Data!;
+        (balance.Used, balance.Held, balance.Available).Should().Be((10, 0, 0));
+        (await _dbContext.AiPointTransactions.CountAsync(t => t.StepType == AiStepType.AnalysisDefense &&
+            t.TransactionType == AiPointTransactionType.Charge)).Should().Be(5);
     }
 
     [Fact]
@@ -488,7 +589,7 @@ public class AiPointAccountingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ValidateCanStartAsync_ShouldReturnSuccessWithCostZero_WhenRunAlreadyCharged()
+    public async Task ValidateCanStartAsync_DoesNotWaiveCostWhenAnotherStepWasCharged()
     {
         // Arrange
         var lawyerId = Guid.NewGuid();
@@ -496,7 +597,7 @@ public class AiPointAccountingServiceTests : IDisposable
         {
             Id = 1,
             Name = "تجريبية",
-            AiRequestsLimit = 111,
+            AiRequestsLimit = 1,
             DurationDays = 30
         };
         var lawyerSubscription = new LawyerSubscription
@@ -505,7 +606,7 @@ public class AiPointAccountingServiceTests : IDisposable
             LawyerId = lawyerId,
             SubscriptionId = 1,
             Subscription = subscription,
-            UsedAiRequests = 111, // 0 points remaining!
+            UsedAiRequests = 1, // 0 points remaining!
             StartDate = DateTime.UtcNow.AddDays(-5),
             EndDate = DateTime.UtcNow.AddDays(25),
             IsActive = true
@@ -535,13 +636,12 @@ public class AiPointAccountingServiceTests : IDisposable
         var result = await _sut.ValidateCanStartAsync(lawyerId, AiStepType.FactAnalysis, runId, "SmartAnalysis", CancellationToken.None);
 
         // Assert
-        result.Succeeded.Should().BeTrue(); // Should succeed even though Available is 0 points because cost becomes 0
-        result.Data.Should().NotBeNull();
-        result.Data!.Available.Should().Be(110); // Synced with the 1 point transaction
+        result.Succeeded.Should().BeFalse();
+        result.StatusCode.Should().Be(System.Net.HttpStatusCode.PaymentRequired);
     }
 
     [Fact]
-    public async Task ChargeSuccessfulJobAsync_ShouldNotChargePoints_WhenRunAlreadyCharged()
+    public async Task ChargeSuccessfulJobAsync_ChargesEachStepInOneRunOnlyOnce()
     {
         // Arrange
         var lawyerId = Guid.NewGuid();
@@ -602,14 +702,11 @@ public class AiPointAccountingServiceTests : IDisposable
         // Assert
         result.Succeeded.Should().BeTrue();
         result.Data.Should().NotBeNull();
-        result.Data!.ChargedPoints.Should().Be(0); // 0 points charged
-        result.Data.ChargeState.Should().Be(AiChargeState.NoCharge);
-        result.Data.Balance!.Used.Should().Be(10); // Remains 10
-
-        // Verify a NoCharge transaction was added
-        var hasNoChargeTx = await _dbContext.AiPointTransactions
-            .AnyAsync(t => t.AiJobId == job.Id && t.TransactionType == AiPointTransactionType.NoCharge);
-        hasNoChargeTx.Should().BeTrue();
+        result.Data!.ChargedPoints.Should().Be(1);
+        result.Data.ChargeState.Should().Be(AiChargeState.Charged);
+        await _sut.ChargeSuccessfulJobAsync(job, lawyerId, default);
+        (await _dbContext.AiPointTransactions.CountAsync(t => t.AiJobId == job.Id &&
+            t.TransactionType == AiPointTransactionType.Charge)).Should().Be(1);
     }
 
     public void Dispose()

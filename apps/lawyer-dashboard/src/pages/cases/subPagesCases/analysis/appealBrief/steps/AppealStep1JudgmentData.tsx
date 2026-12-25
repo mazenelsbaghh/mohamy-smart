@@ -29,7 +29,7 @@ const AppealStep1JudgmentData = ({ nextStep, selectedFacts }: TAppealStep1Props)
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'AppealBriefJudgmentData',
- autoSubmit: true,
+ autoSubmit: !judgmentData,
  inputJson: buildAnalysisInput((caseId as string) || caseId ||"", selectedFacts || []), // Or buildAnalysisInput if facts are required
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 1, result: parsed })),
  });

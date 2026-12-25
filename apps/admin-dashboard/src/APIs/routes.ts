@@ -2,6 +2,7 @@ export const ADMIN_ROUTES = {
  ACCOUNT: {
  PROFILE:"Account/profile",
  CHANGE_PASSWORD:"Account/change-password",
+ TWO_FACTOR:"Auth/admin/two-factor",
  },
  NOTIFICATION: {
  BASE:"Notification",
@@ -13,6 +14,9 @@ export const ADMIN_ROUTES = {
  BASE:"AiModelConfig",
  MODELS:"AiModelConfig/models",
  STAGES:"AiModelConfig/stages",
+ OPENAI:"AiModelConfig/openai",
+ OPENAI_KEY:"AiModelConfig/openai/key",
+ REFRESH_OPENAI:"AiModelConfig/openai/refresh",
  },
  AI_USAGE: {
  SUMMARY:"ai-usage/summary",

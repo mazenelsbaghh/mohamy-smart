@@ -48,7 +48,7 @@ namespace Lawyer.Application.Services
 		var activeTrialSubscribers = await _unitOfWork.Repository<LawyerSubscription>()
 			.AsQueryable()
 			.AsNoTracking()
-			.Where(s => s.IsActive && s.EndDate >= now && s.Subscription.Price == 0)
+			.Where(s => s.IsActive && s.EndDate > now && (s.Subscription.Price <= 0 || s.Subscription.Name == SubscriptionPlanClassifier.TrialPlanName || s.Subscription.Name == SubscriptionPlanClassifier.LegacyTrialPlanName))
 			.Select(s => s.LawyerId)
 			.Distinct()
 			.CountAsync(cancellationToken);
@@ -56,20 +56,16 @@ namespace Lawyer.Application.Services
 		var activePaidSubscribers = await _unitOfWork.Repository<LawyerSubscription>()
 			.AsQueryable()
 			.AsNoTracking()
-			.Where(s => s.IsActive && s.EndDate >= now && s.Subscription.Price > 0)
+			.Where(s => s.IsActive && s.EndDate > now && s.Subscription.Price > 0 && s.Subscription.Name != SubscriptionPlanClassifier.TrialPlanName && s.Subscription.Name != SubscriptionPlanClassifier.LegacyTrialPlanName)
 			.Select(s => s.LawyerId)
 			.Distinct()
 			.CountAsync(cancellationToken);
 
-		var totalSubscribers = await _unitOfWork.Repository<LawyerSubscription>()
-			.AsQueryable()
-			.AsNoTracking()
-			.Select(s => s.LawyerId)
-			.Distinct()
+		var expiredSubscribers = await _unitOfWork.Repository<LawyerSubscription>()
+			.AsQueryable().AsNoTracking()
+			.GroupBy(s => s.LawyerId)
+			.Where(g => !g.Any(s => s.IsActive && s.EndDate > now))
 			.CountAsync(cancellationToken);
-
-		var expiredSubscribers = totalSubscribers - (activeTrialSubscribers + activePaidSubscribers);
-		if (expiredSubscribers < 0) expiredSubscribers = 0;
 
 		var dto = new LawyersReportDto
 		{
@@ -95,21 +91,21 @@ namespace Lawyer.Application.Services
 			.AsNoTracking()
 			.Include(x => x.Subscription);
 
-		var subscriptions = await query.ToListAsync(cancellationToken);
-
-		var total = subscriptions.Count;
-		var active = subscriptions.Count(s => s.IsActive);
-		var totalPaid = subscriptions.Count(s => SubscriptionPlanClassifier.IsPaid(s.Subscription));
-		var activePaid = subscriptions.Count(s => s.IsActive && SubscriptionPlanClassifier.IsPaid(s.Subscription));
-		var totalTrial = subscriptions.Count(s => SubscriptionPlanClassifier.IsTrial(s.Subscription));
-
-		var countPerPlan = subscriptions
-			.GroupBy(s => s.Subscription.Name)
-			.Select(g => new PlanCountDto
-			{
-				PlanName = g.Key,
-				Count = g.Count()
-			})
+		var now = DateTime.UtcNow;
+		var plans = await query.GroupBy(s => new { s.Subscription.Name, s.Subscription.Price })
+			.Select(g => new {
+				g.Key.Name, g.Key.Price, Count = g.Count(),
+				Active = g.Count(s => s.IsActive && s.EndDate > now)
+			}).ToListAsync(cancellationToken);
+		var paid = plans.Where(p => p.Price > 0 && p.Name != SubscriptionPlanClassifier.TrialPlanName
+			&& p.Name != SubscriptionPlanClassifier.LegacyTrialPlanName).ToList();
+		var total = plans.Sum(p => p.Count);
+		var active = plans.Sum(p => p.Active);
+		var totalPaid = paid.Sum(p => p.Count);
+		var activePaid = paid.Sum(p => p.Active);
+		var totalTrial = total - totalPaid;
+		var countPerPlan = plans.GroupBy(p => p.Name)
+			.Select(g => new PlanCountDto { PlanName = g.Key, Count = g.Sum(p => p.Count) })
 			.ToList();
 
 		var paymentQuery = _unitOfWork.Repository<Payment>()
@@ -118,12 +114,12 @@ namespace Lawyer.Application.Services
 			.Where(p => p.Status == PaymentStatus.Success);
 
 		var totalRevenue = await paymentQuery.SumAsync(p => p.Amount, cancellationToken);
-		var churned = subscriptions.Count(s => !s.IsActive);
+		var churned = total - active;
 		
 		var totalPaymentsCount = await paymentQuery.CountAsync(cancellationToken);
 		
 		var payments = await paymentQuery
-			.OrderByDescending(p => p.Created)
+			.OrderByDescending(p => p.Created).ThenByDescending(p => p.Id)
 			.Skip((pageNumber - 1) * pageSize)
 			.Take(pageSize)
 			.ToListAsync(cancellationToken);
@@ -226,7 +222,9 @@ namespace Lawyer.Application.Services
 		{
 			var receipts = await _unitOfWork.Repository<Payment>().AsQueryable().AsNoTracking()
 				.Where(p => p.Status == PaymentStatus.Success)
-				.Select(p => new { p.Created, p.Amount })
+				// Aggregate UTC hours in SQL before assigning Cairo periods (including ISO weeks).
+				.GroupBy(p => new { p.Created.Year, p.Created.Month, p.Created.Day, p.Created.Hour })
+				.Select(g => new { g.Key.Year, g.Key.Month, g.Key.Day, g.Key.Hour, Amount = g.Sum(p => p.Amount) })
 				.ToListAsync(cancellationToken);
 			var cairo = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo");
 			string PeriodLabel(DateTime timestamp)
@@ -240,7 +238,7 @@ namespace Lawyer.Application.Services
 				};
 			}
 
-			var dataPoints = receipts.GroupBy(p => PeriodLabel(p.Created))
+			var dataPoints = receipts.GroupBy(p => PeriodLabel(new DateTime(p.Year, p.Month, p.Day, p.Hour, 0, 0, DateTimeKind.Utc)))
 				.OrderBy(g => g.Key)
 				.Select(g => new RevenueDataPointDto { Label = g.Key, Amount = g.Sum(p => p.Amount) })
 				.ToList();
@@ -270,6 +268,7 @@ namespace Lawyer.Application.Services
 				.Include(l => l.ApplicationUser)
 				.Select(l => new LawyerCasesStatsDto
 				{
+					UserId = l.ApplicationUserId,
 					LawyerId = l.Id,
 					FullName = l.ApplicationUser.FullName,
 					PhoneNumber = l.ApplicationUser.PhoneNumber,
@@ -283,7 +282,7 @@ namespace Lawyer.Application.Services
 				query = query.Where(l => l.FullName.Contains(search) || (l.PhoneNumber != null && l.PhoneNumber.Contains(search)));
 			}
 
-			query = query.OrderByDescending(l => l.CasesCount).ThenBy(l => l.FullName);
+			query = query.OrderByDescending(l => l.CasesCount).ThenBy(l => l.FullName).ThenBy(l => l.UserId);
 
 			var totalCount = await query.CountAsync(cancellationToken);
 

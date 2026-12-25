@@ -1,102 +1,61 @@
+import { OfficeAccessProvider } from '../pages/office/OfficeAccessProvider';
 import '../components/office/Office.css';
-import { useEffect, useLayoutEffect, useState, useMemo, useRef } from"react"
-import { Outlet, useLocation } from"react-router-dom"
-import Sidebar from"../components/sidebar/Sidebar"
-import Header from"../components/header/Header";
-import { SidebarContext, sidebarMobileQuery } from"../components/sidebar/sidebarContext";
-import { readOfficeTheme } from './officeTheme';
+import { OfficeShell } from '@mohamy/shared-ui/navigation';
+import { useCallback, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { IoDocumentText, IoGrid } from 'react-icons/io5';
+import { GoLaw } from 'react-icons/go';
+import { FaFileSignature, FaUsers } from 'react-icons/fa';
+import { FaCalendarDays, FaBookOpen } from 'react-icons/fa6';
+import { BsChatTextFill } from 'react-icons/bs';
+import { OfficeAlerts } from '../pages/office/OfficeAlerts';
+import CaseJobNotices from '../components/analysisWorkflow/CaseJobNotices';
+import Header from '../components/header/Header';
+import ConfirmDialog from '../components/common/ConfirmDialog';
+import { useAppDispatch } from '../hooks/reduxHooks';
+import thunkLogout from '../redux/auth/thunk/thunkLogout';
+import LeaveGuard from '../router/LeaveGuard';
+import { saveUnsavedWork } from '../utils/unsavedWork';
 
+const links = [
+  { to: '/', label: 'الصفحة الرئيسية', icon: <IoGrid /> },
+  { to: '/cases', label: 'القضايا', icon: <GoLaw /> },
+  { to: '/clients', label: 'الموكلين', icon: <FaUsers /> },
+  { to: '/documents', label: 'المستندات', icon: <IoDocumentText /> },
+  { to: '/legal-contracts', label: 'العقود القانونية', icon: <FaFileSignature /> },
+  { to: '/legal-library', label: 'المكتبة القانونية', icon: <FaBookOpen /> },
+  { to: '/agenda', label: 'الأجندة', icon: <FaCalendarDays /> },
+  { to: '/chat', label: 'المحادثة الذكية', icon: <BsChatTextFill /> },
+];
 
-const Layout = () => {
- const [theme, setTheme] = useState(readOfficeTheme);
+export default function Layout() {
+  const dispatch = useAppDispatch();
+  const location = useLocation();
+  const [unsavedLogout, setUnsavedLogout] = useState(false);
+  // Signing out clears drafts from this device, so send the pending edits first.
+  const onLogout = useCallback(async () => {
+    if (await saveUnsavedWork({ signingOut: true })) dispatch(thunkLogout());
+    else setUnsavedLogout(true);
+  }, [dispatch]);
 
- const [isSidebarOpen, setIsSidebarOpen] = useState(false);
- const location = useLocation();
- const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
- const mainContentRef = useRef<HTMLDivElement>(null);
- const sidebarOpenedAt = useRef<string | null>(null);
-
- useEffect(() => {
- setIsSidebarOpen(false);
- }, [location.key]);
-
- useEffect(() => {
-   if (isSidebarOpen) {
-     sidebarOpenedAt.current ??= location.key;
-     return;
-   }
-   const openedAt = sidebarOpenedAt.current;
-   if (openedAt === null) return;
-   sidebarOpenedAt.current = null;
-   const trigger = sidebarTriggerRef.current;
-   if (openedAt === location.key && trigger?.getClientRects().length) {
-     trigger.focus({ preventScroll: true });
-   } else if (!mainContentRef.current?.contains(document.activeElement)) {
-     mainContentRef.current?.focus({ preventScroll: true });
-   }
- }, [isSidebarOpen, location.key]);
-
- // Lock body scroll when mobile drawer is open
- useEffect(() => {
- if (!isSidebarOpen) return;
- const viewport = window.matchMedia(sidebarMobileQuery);
- if (!viewport.matches) return;
- const previousOverflow = document.body.style.overflow;
- document.body.style.overflow = 'hidden';
- const closeOnDesktop = (event: MediaQueryListEvent) => {
-   if (!event.matches) setIsSidebarOpen(false);
- };
- viewport.addEventListener('change', closeOnDesktop);
- return () => {
-   viewport.removeEventListener('change', closeOnDesktop);
-   document.body.style.overflow = previousOverflow;
- };
- }, [isSidebarOpen]);
-
- const sidebarValue = useMemo(() => ({
- isOpen: isSidebarOpen,
- setIsOpen: setIsSidebarOpen,
- toggle: () => setIsSidebarOpen((v) => !v),
- }), [isSidebarOpen]);
-
- useLayoutEffect(() => {
-   document.documentElement.classList.toggle('dark', theme === 'dark');
-   try { localStorage.setItem('theme', theme); } catch { /* Keep the selected theme for this session. */ }
- }, [theme]);
-
- return (
- <SidebarContext.Provider value={sidebarValue}>
- {/* Outer shell — not a landmark, just layout */}
-  <div className={`office-layout flex ${theme}`}>
- <a href="#main-content" inert={isSidebarOpen} className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-[var(--surface-color)] focus:text-[var(--title-color)] dark:focus:bg-[#1a1d24] dark:focus:text-white focus:rounded shadow-lg">
- تخطي إلى المحتوى الرئيسي
- </a>
- <div className={`sidebar-box ${isSidebarOpen ? 'open' : 'closed'}`}>
- <Sidebar />
- </div>
- {/* Mobile backdrop */}
- {isSidebarOpen && (
- <button
- type="button"
- aria-hidden="true"
- tabIndex={-1}
- onClick={() => setIsSidebarOpen(false)}
- className="fixed inset-0 block bg-[#1b1b1b]/50 backdrop-blur-sm z-30 lg:hidden"
- />
- )}
- <div role="main" inert={isSidebarOpen} className="outlet-box min-h-screen flex flex-col relative z-10">
- <Header theme={theme} setTheme={setTheme} sidebarTriggerRef={sidebarTriggerRef} />
- <div ref={mainContentRef} id="main-content" tabIndex={-1} data-page={location.pathname.split('/')[1] || 'home'} className="office-workspace flex-grow pb-10 px-4 sm:px-10 mt-6 relative z-0">
- <Outlet />
- </div>
- <footer className="w-full text-center py-4 mt-auto border-t app-border app-text-muted text-xs sm:text-sm select-none">
- <p>محامي سمارت يقدم تكنولوجيا ذكية لتوفير وقتك، وتظل المراجعة النهائية للمسودات والمسؤولية القانونية كاملة من اختصاصك المهني.</p>
- </footer>
- </div>
- <div aria-live="polite" aria-atomic="true" className="sr-only" />
- </div>
- </SidebarContext.Provider>
- )
+  return (
+    <OfficeShell label="أدوات المكتب" links={links} Header={Header} NavLink={NavLink}
+      ConfirmDialog={ConfirmDialog} onLogout={onLogout} locationKey={location.key}
+      page={location.pathname.split('/')[1] || 'home'}
+      mainClassName="office-workspace flex-grow pb-10 px-4 sm:px-10 mt-6 relative z-0"
+      footer={
+        <footer className="w-full text-center py-4 mt-auto border-t app-border app-text-muted text-xs sm:text-sm select-none">
+          <p>محامي سمارت يقدم تكنولوجيا ذكية لتوفير وقتك، وتظل المراجعة النهائية للمسودات والمسؤولية القانونية كاملة من اختصاصك المهني.</p>
+        </footer>
+      }>
+      <LeaveGuard />
+      <ConfirmDialog isOpen={unsavedLogout} onClose={() => setUnsavedLogout(false)}
+        onConfirm={() => { setUnsavedLogout(false); dispatch(thunkLogout()); }}
+        title="تعديلات غير محفوظة"
+        description="لديك تعديلات لم تُحفظ بعد. تسجيل الخروج يحذف المسودات من هذا الجهاز، ولن تتمكن من استعادتها."
+        confirmText="تسجيل الخروج بدون حفظ" cancelText="البقاء واستكمال العمل" danger />
+      <CaseJobNotices />
+      <OfficeAccessProvider><OfficeAlerts><Outlet /></OfficeAlerts></OfficeAccessProvider>
+    </OfficeShell>
+  );
 }
-
-export default Layout

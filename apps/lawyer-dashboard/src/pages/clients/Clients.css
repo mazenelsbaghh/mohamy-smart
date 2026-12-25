@@ -96,3 +96,9 @@
 @container office-records (max-width:285px) {
   .office-record-table td:has(.client-phone) { grid-column:1/-1; }
 }
+
+.clients-list .office-directory > .ms-loading { margin-block: 18px; }
+.clients-list .office-context[aria-hidden] .ms-loading {
+  --ms-fill: var(--office-sage-line);
+  margin-block: 18px;
+}

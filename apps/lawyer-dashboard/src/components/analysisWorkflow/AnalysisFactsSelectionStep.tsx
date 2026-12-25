@@ -1,17 +1,19 @@
-import { Check, ListChecks, PenLine, Circle, CircleCheck, Plus, Play } from 'lucide-react';
+import { PointEstimate } from '@mohamy/shared-ui/pricing';
+import ReviewList from './ReviewList';
+import { reviewEvent } from '../../hooks/useServerWorkflow';
+import { Check, PenLine, Plus, Play } from 'lucide-react';
 import { OfficeButton } from '../office/OfficeUI';
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useDisclosure } from'@heroui/react';
 import { isAxiosError } from 'axios';
 import { IoReload, IoShieldCheckmarkOutline } from 'react-icons/io5';
-import { useAppDispatch } from'../../hooks/reduxHooks';
+import { useAppDispatch, useAppSelector } from'../../hooks/reduxHooks';
 import AddNewFact from'../forms/AddNewFact';
 import FormModal from'../ui/form/FormModal';
 import { AnalysisStageLayout } from './AnalysisStageLayout';
 import { evaluateFactsGaps } from'../../services/clarifyFacts/clarifyFactsApi';
 import type { ClarifyFactsQuestion } from'../../services/clarifyFacts/clarifyFactsApi';
-import thunkUpdateCaseFacts from'../../redux/cases/thunk/thunkUpdateCaseFacts';
 import thunkGetSingleCase from '../../redux/cases/thunk/thunkGetSingleCase';
 import api from '../../APIs/api';
 import { FACT_CLARIFICATIONS_LABEL, parseCaseFacts } from './analysisFacts';
@@ -76,7 +78,9 @@ type AnalysisFactsSelectionStepProps = {
  caseId?: string; // We need caseId for the ClarifyFacts API
  onRunAll?: () => void;
  isAutoRunning?: boolean;
- estimatedSteps?: number;
+ outputs?: object;
+ pendingDefenses?: number;
+ reviewed?: boolean;
  readOnly?: boolean;
  startError?: string | null;
 };
@@ -91,7 +95,7 @@ const AnalysisFactsSelectionStep = ({
  title = 'مراجعة الوقائع',
  facts,
  setFacts,
- selectedFacts,
+ selectedFacts: inputs,
  setSelectedFacts,
  metricLabel = 'الوقائع المختارة',
  sidebarDescription,
@@ -103,12 +107,14 @@ const AnalysisFactsSelectionStep = ({
  caseId,
  onRunAll,
  isAutoRunning = false,
- estimatedSteps,
+ outputs, pendingDefenses, reviewed,
  readOnly = false,
  startError,
 }: AnalysisFactsSelectionStepProps) => {
  const dispatch = useAppDispatch();
+ const selectedFacts = useMemo(() => inputs.filter(item => facts.includes(item)), [inputs, facts]);
  const hasFacts = facts.length > 0;
+ const selectedSet = useMemo(() => new Set(selectedFacts), [selectedFacts]);
  const clarifyHeadingId = useId();
  const reviewStatusId = useId();
  const runAllTitleId = useId();
@@ -119,7 +125,10 @@ const AnalysisFactsSelectionStep = ({
  const workflowRoute = parts[parts.indexOf('document-selection') + 1] ?? 'case';
  return workflowRoute;
  }, [location.pathname]);
- const clarifyStorageKey = caseId ? `mohamy_clarify_facts_${caseId}_${workflowStorageScope}` : null;
+ const balance = useAppSelector(state => state.subscription?.aiPointBalance?.available);
+ const owner = useAppSelector(state => state.auth.user?.userId);
+ const currentRun = useAppSelector(state => state.aiJobs.activeRunId);
+ const clarifyStorageKey = caseId && owner ? `mohamy_clarify_facts_${owner}_${currentRun ?? "new"}_${caseId}_${workflowStorageScope}` : null;
  const nextStepLabel = getWorkflowCatalogItem(workflowStorageScope)?.stepLabels[1] ?? startLabel;
 
  // ── Pre-flight clarification state ──
@@ -127,10 +136,8 @@ const AnalysisFactsSelectionStep = ({
  const [clarifyAnswers, setClarifyAnswers] = useState<AnswerMap>({});
  const [reviewedFacts, setReviewedFacts] = useState<string[] | null>(null);
  const [isClarifyLoading, setIsClarifyLoading] = useState(false);
- const [isClarifySaving, setIsClarifySaving] = useState(false);
  const [factsSync, setFactsSync] = useState<'current' | 'outdated' | 'refreshing' | 'failed'>('current');
  const factsNeedRefresh = factsSync !== 'current';
- const [clarifySaveError, setClarifySaveError] = useState<string | null>(null);
  const [isFactSaving, setIsFactSaving] = useState(false);
  const [factSaveError, setFactSaveError] = useState<string | null>(null);
  const factSaveInProgress = useRef(false);
@@ -143,6 +150,7 @@ const AnalysisFactsSelectionStep = ({
  const runAllButtonRef = useRef<HTMLButtonElement>(null);
  const runAllHeadingRef = useRef<HTMLHeadingElement>(null);
  const pendingFocus = useRef<RefObject<HTMLElement | null> | null>(null);
+ const [email, setEmail] = useState(false);
  const [runAllSelection, setRunAllSelection] = useState<string[]>();
  
  const [clarifyState, setClarifyState] = useState<Pick<ClarifyPersistedState, 'done' | 'skipped' | 'count'>>(() => {
@@ -190,8 +198,10 @@ const AnalysisFactsSelectionStep = ({
  selection = reviewedFacts,
  ) => {
  if (!clarifyStorageKey) return;
+ const value = JSON.stringify({ ...state, questions, answers, reviewedFacts: selection });
+ window.dispatchEvent(new CustomEvent(reviewEvent, { detail: { key: clarifyStorageKey, value } }));
  try {
- localStorage.setItem(clarifyStorageKey, JSON.stringify({ ...state, questions, answers, reviewedFacts: selection }));
+ localStorage.setItem(clarifyStorageKey, value);
  } catch { /* The active review remains available when browser storage is unavailable. */ }
  };
 
@@ -240,7 +250,6 @@ const AnalysisFactsSelectionStep = ({
  setSelectedFacts(previous => [...new Set([...previous, ...additions])]);
  resetClarifyState();
  setClarifyError(null);
- setClarifySaveError(null);
  if (!hasFacts) pendingFocus.current = hasAlreadyProceededInWorkflow ? nextButtonRef : reviewButtonRef;
  onClose();
  if (caseId) void dispatch(thunkGetSingleCase({ id: caseId }));
@@ -263,12 +272,11 @@ const AnalysisFactsSelectionStep = ({
  try {
  setIsClarifyLoading(true);
  setClarifyError(null);
- const questions = await evaluateFactsGaps(caseId, selectedFacts);
+ const questions = await evaluateFactsGaps(caseId, selectedFacts, workflowStorageScope);
  const newState = { done: questions.length === 0, skipped: false, count: 0 };
  pendingFocus.current = newState.done ? nextButtonRef : clarifyHeadingRef;
  setClarifyQuestions(questions);
  setClarifyAnswers({});
- setClarifySaveError(null);
  setClarifyState(newState);
  setReviewedFacts(selectedFacts);
  persistClarifyState(newState, questions, {}, selectedFacts);
@@ -292,7 +300,6 @@ const AnalysisFactsSelectionStep = ({
  if (thunkGetSingleCase.fulfilled.match(refresh) && String(refresh.payload?.id) === caseId) {
    pendingFocus.current = factsContentRef;
    setClarifyError(null);
-   setClarifySaveError(null);
    setFactsSync('current');
  } else {
    pendingFocus.current = refreshFactsRef;
@@ -327,53 +334,20 @@ const AnalysisFactsSelectionStep = ({
  const reviewMatchesSelection = reviewedFacts === null || (reviewedFacts.length === selectedFacts.length
    && reviewedFacts.every(fact => normalizedSelection.includes(normalizeReviewFact(fact))));
  const canConfirmClarifications = reviewMatchesSelection && selectedFacts.length > 0 && clarifyQuestions.length > 0
-   && answeredCount === clarifyQuestions.length && !isClarifySaving && !factsNeedRefresh;
+   && answeredCount === clarifyQuestions.length && !factsNeedRefresh;
 
- const handleClarifyConfirm = async () => {
+ const handleClarifyConfirm = () => {
  if (!canConfirmClarifications) return;
- setClarifySaveError(null);
- const lines = clarifyQuestions.map((q, idx) => {
- return `سؤال: ${normalizeReviewFact(q.questionText)} | الإجابة: ${normalizeReviewFact(answerText(clarifyAnswers[idx]))}`;
+ const lines = clarifyQuestions.flatMap((q, idx) => {
+   const answer = normalizeReviewFact(answerText(clarifyAnswers[idx]));
+   return answer ? [q.field ? q.field + ': ' + answer : normalizeReviewFact(q.questionText) + ' — إجابة المحامي: ' + answer] : [];
  });
- const enrichment = ` ${FACT_CLARIFICATIONS_LABEL} ${lines.join(' ؛ ')}`;
-
- const targetFact = selectedFacts[0];
- const enrichedFacts = facts.map((f) => f === targetFact ? f + enrichment : f);
- const enrichedSelected = selectedFacts.map((f) => f === targetFact ? f + enrichment : f);
-
- if (caseId) {
- setIsClarifySaving(true);
- try {
- await dispatch(thunkUpdateCaseFacts({ caseId, facts: enrichedFacts.join('\n\n'), previousFacts: facts })).unwrap();
- } catch (error) {
- if (error === 'conflict') {
-   pendingFocus.current = refreshFactsRef;
-   setFactsSync('outdated');
- } else {
-   pendingFocus.current = confirmButtonRef;
-   setClarifySaveError('تعذّر حفظ التوضيحات. أعد المحاولة.');
- }
- return;
- } finally {
- setIsClarifySaving(false);
- }
- }
-
- setFacts(enrichedFacts);
- setSelectedFacts(enrichedSelected);
- markClarifyDone(false, clarifyQuestions.length, enrichedSelected);
+ setSelectedFacts([...selectedFacts, FACT_CLARIFICATIONS_LABEL + '\n' + lines.join('\n')]);
+ markClarifyDone(false, lines.length);
  };
 
- const handleClarifySkip = () => {
- markClarifyDone(true, clarifyQuestions.length);
- };
-
- // If there is no caseId passed or continueLabel exists indicating the step is already passed in a workflow...
- // Also, if they've answered/skipped, they can proceed.
- // NOTE: `continueLabel` usually means they already have data for the NEXT step, so they might not need to clarify again.
- // We'll enforce clarification if it's the first time (`continueLabel` === `startLabel` usually or just use clarifyDone)
  const hasAlreadyProceededInWorkflow = continueLabel && continueLabel !== startLabel;
- const canProceed = !factsNeedRefresh && (!caseId || hasAlreadyProceededInWorkflow || (reviewMatchesSelection && (clarifyState.done || clarifyState.skipped)));
+ const canProceed = !factsNeedRefresh && (!caseId || hasAlreadyProceededInWorkflow || (reviewMatchesSelection && (clarifyState.done && !clarifyState.skipped)));
  const showClarifyQuestions = !readOnly && (reviewMatchesSelection || selectedFacts.length === 0)
    && clarifyQuestions.length > 0 && !clarifyState.done;
  const showPreviousAnswers = !readOnly && !factsNeedRefresh && !reviewMatchesSelection && answeredCount > 0
@@ -382,9 +356,10 @@ const AnalysisFactsSelectionStep = ({
    facts.find(fact => normalizeReviewFact(fact) === normalizeReviewFact(reviewed)));
  const resumableReviewedFacts = previousReviewedFacts && previousReviewedFacts.every((fact): fact is string => fact !== undefined)
    ? previousReviewedFacts : null;
+ const hasNote = inputs.length > selectedFacts.length;
  const showReviewStatus = reviewMatchesSelection && clarifyState.done && !hasAlreadyProceededInWorkflow && selectedFacts.length > 0;
  const canStartWorkflow = !readOnly && canProceed && selectedFacts.length > 0
-   && !isStarting && !isAutoRunning && !isClarifyLoading && !isClarifySaving && !isFactSaving;
+   && !isStarting && !isAutoRunning && !isClarifyLoading && !isFactSaving;
  const showRunAllConfirm = Boolean(onRunAll) && canStartWorkflow && runAllSelection === selectedFacts;
 
  useEffect(() => {
@@ -393,7 +368,7 @@ const AnalysisFactsSelectionStep = ({
    pendingFocus.current = null;
    target.focus({ preventScroll: true });
    target.scrollIntoView({ block: 'nearest' });
- }, [hasFacts, canProceed, showClarifyQuestions, isClarifyLoading, isClarifySaving, showRunAllConfirm, factsSync]);
+ }, [hasFacts, canProceed, showClarifyQuestions, isClarifyLoading, showRunAllConfirm, factsSync]);
 
  const handleRunAllClick = () => {
    if (!canStartWorkflow) return;
@@ -414,26 +389,59 @@ const AnalysisFactsSelectionStep = ({
 
  return (
  <AnalysisStageLayout factsReview
- title={title}
- actions={hasFacts && !readOnly && <OfficeButton secondary icon={Plus} onClick={openFactEditor}
-   disabled={isClarifySaving || isClarifyLoading || factsNeedRefresh}>إضافة واقعة</OfficeButton>}
- sidebar={hasFacts && (canProceed || selectedFacts.length === 0) && (
- <>
- {canProceed && <p className="office-fact-count" role="status">{metricLabel} · {formatFactCount(selectedFacts.length)}</p>}
+ title={title === 'مراجعة الوقائع' && hasFacts && !readOnly ? 'اختَر الوقائع' : title}
+ actions={hasFacts && !readOnly && !hasAlreadyProceededInWorkflow && <OfficeButton secondary icon={Plus} onClick={openFactEditor}
+   disabled={isClarifyLoading || factsNeedRefresh}>إضافة واقعة</OfficeButton>}
+ sidebar={hasFacts && (
+ <div className="office-before-next">
+ <div className="review-summary" role="status">
+   <h3>{metricLabel}</h3>
+   <strong>{formatFactCount(selectedFacts.length)}</strong>
+   {selectedFacts.length < facts.length && <p>المستبعدة · {formatFactCount(facts.length - selectedFacts.length)}</p>}
+ </div>
+ {!readOnly && !canProceed && !showClarifyQuestions && !factsNeedRefresh && (
+ <div className="office-fact-check">
+ <p>هنفحص التفاصيل الناقصة قبل {nextStepLabel}.</p>
+ <OfficeButton ref={reviewButtonRef}
+ title="مراجعة اكتمال الوقائع بنقطة واحدة"
+ onClick={handleEvaluateClarify}
+ disabled={isClarifyLoading || selectedFacts.length === 0}
+ secondary={Boolean(clarifyError)}
+ aria-busy={isClarifyLoading || undefined}
+ >
+ {isClarifyLoading && <IoReload className="motion-safe:animate-spin" aria-hidden/>}
+ {clarifyError ? 'إعادة المحاولة' : isClarifyLoading ? 'جارٍ مراجعة الوقائع…' : 'راجع الاختيار · نقطة واحدة'}
+ </OfficeButton>
+
+ {isClarifyLoading && <p className="office-clarify-progress" role="status">جارٍ تجهيز أسئلة التوضيح.</p>}
+
+ {clarifyError && (
+ <p role="alert" className="text-xs text-center text-[var(--danger-text)] font-medium">
+ {clarifyError}
+ </p>
+ )}
+
+</div>
+ )}
+ {showClarifyQuestions && <p>أجب عن أسئلة التوضيح أو تخطّها للمتابعة.</p>}
+ {showReviewStatus && !hasNote && clarifyState.count > 0 && !clarifyState.skipped &&
+   <button type="button" className="office-link" onClick={resetClarifyState}>مراجعة الاختيار مجددًا</button>}
  {showReviewStatus && (
  <p id={reviewStatusId} className="office-fact-review-status" role="status">
  <IoShieldCheckmarkOutline size={18} aria-hidden />
  <span>
  {clarifyState.skipped
  ?'تم تخطي الأسئلة'
+ : clarifyState.count > 0 && !hasNote ? 'لم تُنقل التوضيحات لهذه النسخة. أعد مراجعة الاختيار عند الحاجة.'
  : clarifyState.count === 0
  ?'لم يقترح المساعد أسئلة إضافية'
- :'تم حفظ التوضيحات في وقائع القضية'}
+ :'أُضيفت الإجابات لهذه النسخة فقط. وقائع القضية الأصلية كما هي.'}
  </span>
  </p>
  )}
 
- {!readOnly && canProceed && <p className="office-run-cost">نقطة واحدة لكل تشغيل جديد، وتشمل كل مراحله. مراجعة الوقائع تُحسب منفصلة.</p>}
+ {!readOnly && canProceed && <PointEstimate route={workflowStorageScope} outputs={outputs}
+   pendingDefenses={pendingDefenses} reviewed={reviewed} balance={balance}/>}
  {!readOnly && canProceed && !showRunAllConfirm && <OfficeButton ref={nextButtonRef} className="office-stage-action"
  aria-describedby={showReviewStatus ? reviewStatusId : undefined}
  onClick={onStart} disabled={!canStartWorkflow}>
@@ -451,9 +459,11 @@ const AnalysisFactsSelectionStep = ({
  {showRunAllConfirm && (
  <section className="office-run-confirmation" aria-labelledby={runAllTitleId}>
    <h3 id={runAllTitleId} ref={runAllHeadingRef} tabIndex={-1}>تشغيل المسار كاملًا</h3>
-   {estimatedSteps && estimatedSteps > 0 ? <p>عدد المراحل المتوقعة {estimatedSteps.toLocaleString('ar-EG')}</p> : null}
+   <p>بعد تأكيد بدء التشغيل على الخادم، يمكنك إغلاق المتصفح أو الجهاز. تُخصم نقطة لكل خطوة توليد ناجحة{workflowStorageScope === 'defense-memo' ? ' ونقطة لكل دفع يتم تحليله تلقائيًا' : ''}. يتوقف التشغيل عند نفاد الرصيد ويستأنف تلقائيًا بعد الشحن.</p>
+   <p>تُراجع الوقائع والطلبات قبل الصياغة النهائية بنقطة عند نجاح الفحص. إذا ظهر تعارض، ينتظر المسار إجابتك ثم يكمل تلقائيًا. التجميع المحلي والحفظ والتنزيل مجانًا.</p>
+   <label className="flex gap-2 items-center"><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} />أرسل لي بريدًا عند الانتهاء دون تفاصيل القضية</label>
    <div className="office-save-actions">
-     <OfficeButton onClick={handleRunAllConfirm}>تأكيد التشغيل</OfficeButton>
+     <OfficeButton onClick={() => { window.dispatchEvent(new CustomEvent('workflow-email', {detail: email})); handleRunAllConfirm(); }}>تأكيد التشغيل</OfficeButton>
      <OfficeButton secondary onClick={handleRunAllCancel}>إلغاء</OfficeButton>
    </div>
  </section>
@@ -461,10 +471,10 @@ const AnalysisFactsSelectionStep = ({
 
  {!readOnly && selectedFacts.length === 0 && !isStarting && (
  <p className="text-xs text-center text-[var(--danger-text)] font-medium">
- يجب اعتماد واقعة واحدة على الأقل للاستمرار
+ اختر واقعة واحدة على الأقل للمتابعة.
  </p>
  )}
- </>
+ </div>
  )}
  >
  <div className="office-facts-content" ref={factsContentRef} tabIndex={-1}>
@@ -482,44 +492,26 @@ const AnalysisFactsSelectionStep = ({
  )}
  {hasFacts ? (
  <>
- <p className="office-facts-intro">{title === 'مراجعة الوقائع' ? 'اختَر الوقائع التي تريد استخدامها في هذا المسار.' : sidebarDescription}</p>
- {facts.map((fact, idx) => {
- const isSelected = selectedFacts.includes(fact);
-
- return (
- <button type="button" key={`${fact}-${idx}`} className="office-fact" aria-pressed={isSelected}
-   disabled={readOnly || isClarifyLoading || isClarifySaving || factsSync === 'refreshing'} onClick={()=>toggleFact(fact)}>
- {isSelected ? <CircleCheck size={24} strokeWidth={1.65} aria-hidden/> : <Circle size={24} strokeWidth={1.65} aria-hidden/>}
- <span><b>الواقعة {(idx+1).toLocaleString('ar-EG')}</b><span className="office-fact-text">{fact}</span></span>
- </button>
- );
- })}
-
- {!readOnly && !canProceed && !showClarifyQuestions && !factsNeedRefresh && (
- <div className="office-fact-check" data-sticky-action={facts.length > 3}>
- <h3 role="status">{metricLabel} · {formatFactCount(selectedFacts.length)}</h3><p>هنراجع التفاصيل قبل الانتقال إلى {nextStepLabel}.</p>
- <OfficeButton ref={reviewButtonRef}
- title="مراجعة اكتمال الوقائع بنقطة واحدة"
- icon={isClarifyLoading ? undefined : ListChecks}
- onClick={handleEvaluateClarify}
- disabled={isClarifyLoading || selectedFacts.length === 0}
- secondary={Boolean(clarifyError)}
- aria-busy={isClarifyLoading || undefined}
- >
- {isClarifyLoading && <IoReload className="motion-safe:animate-spin" aria-hidden/>}
- {clarifyError ? 'إعادة المحاولة' : isClarifyLoading ? 'جارٍ مراجعة الوقائع…' : 'راجع اكتمال الوقائع · نقطة واحدة'}
- </OfficeButton>
-
- {isClarifyLoading && <p className="office-clarify-progress" role="status">جارٍ تجهيز أسئلة التوضيح.</p>}
-
- {clarifyError && (
- <p role="alert" className="text-xs text-center text-[var(--danger-text)] font-medium">
- {clarifyError}
- </p>
+ {!!hasAlreadyProceededInWorkflow && !readOnly && <p className="office-facts-intro">الوقائع ثابتة بعد بدء التوليد. لتغيير الاختيار ابدأ نسخة جديدة.</p>}
+ {(readOnly || title !== 'مراجعة الوقائع') && (
+   <p className="office-facts-intro">{readOnly ? 'الوقائع في هذه النسخة للعرض فقط.' : sidebarDescription}</p>
  )}
+ <ReviewList key={`${clarifyStorageKey}-${facts.length}`} items={facts} column="الوقائع"
+   searchLabel="ابحث في الوقائع" selectedLabel="المختارة" excludedLabel="المستبعدة"
+   isSelected={fact => selectedSet.has(fact)} searchText={(fact, index) => `${index + 1} ${fact}`}>
+   {(fact, idx) => {
+     const isSelected = selectedSet.has(fact);
+     return (
+       <button type="button" key={`${fact}-${idx}`} className="office-fact review-row" aria-pressed={isSelected}
+         disabled={readOnly || !!hasAlreadyProceededInWorkflow || isClarifyLoading || factsSync === 'refreshing'} onClick={() => toggleFact(fact)}>
+         <span><span className="sr-only">الواقعة </span>{(idx + 1).toLocaleString('ar-EG')}</span>
+         <span>{fact}</span>
+         <span className="inclusion-status" aria-hidden><span className="review-switch" data-included={isSelected} />{isSelected ? "مُدرجة" : "مستبعدة"}</span>
+       </button>
+     );
+   }}
+ </ReviewList>
 
-</div>
- )}
  {showClarifyQuestions && (
  <section className="office-clarify-questions office-reference-fields" aria-labelledby={clarifyHeadingId}>
    <header className="office-clarify-heading">
@@ -528,15 +520,16 @@ const AnalysisFactsSelectionStep = ({
        {answeredCount.toLocaleString('ar-EG')} من {clarifyQuestions.length.toLocaleString('ar-EG')} إجابة مكتملة
      </p>
    </header>
+   <p>جاوب على اللي تعرفه فقط. تقدر تسيب أي سؤال وتأكد باقي الإجابات لهذه النسخة.</p>
    {clarifyQuestions.map((question, index) => {
      const answer = clarifyAnswers[index];
      const isCustom = answer?.selected === '__custom__';
      const groupName = `${clarifyHeadingId}-question-${index}`;
      const customInputId = `${groupName}-answer`;
-     return <fieldset key={index} className="office-clarify-question" disabled={isClarifySaving}>
+     return <fieldset key={index} className="office-clarify-question">
        <legend>{question.questionText}</legend>
        <div className="office-clarify-options">
-         {question.suggestedOptions.map((option, optionIndex) => <ClarificationChoice
+         {Array.from(new Set([...question.suggestedOptions, "غير معلوم"])).map((option, optionIndex) => <ClarificationChoice
            key={optionIndex} label={option} groupName={groupName} selected={answer?.selected === option}
            onSelect={() => handleClarifySelect(index, option)} />)}
          <ClarificationChoice
@@ -544,20 +537,17 @@ const AnalysisFactsSelectionStep = ({
            onSelect={() => handleClarifySelect(index, '__custom__')} />
          {isCustom && <label className="office-field">
            نص الإجابة
-           <textarea id={customInputId} rows={2} value={answer.custom ?? ''} onChange={event => handleClarifyCustomChange(index, event.target.value)} />
+           <textarea maxLength={2000} id={customInputId} rows={2} value={answer.custom ?? ''} onChange={event => handleClarifyCustomChange(index, event.target.value)} />
          </label>}
        </div>
      </fieldset>;
    })}
    {selectedFacts.length === 0 && <p className="office-clarify-progress">اختَر واقعة علشان تحفظ التوضيحات.</p>}
-   {clarifySaveError && <p className="office-clarify-error" role="alert">{clarifySaveError}</p>}
    <div className="office-clarify-actions">
      <OfficeButton ref={confirmButtonRef} disabled={!canConfirmClarifications} onClick={() => void handleClarifyConfirm()}>
-       {isClarifySaving ? 'جارٍ حفظ التوضيحات…' : 'تأكيد التوضيحات'}
+       تأكيد التوضيحات
      </OfficeButton>
-     <OfficeButton secondary disabled={isClarifySaving || factsNeedRefresh || selectedFacts.length === 0} onClick={handleClarifySkip}>
-       تخطي الأسئلة
-     </OfficeButton>
+     <small>جاوب كل سؤال أو اختَر «غير معلوم» حتى لا تُفترض معلومة. كتابة إجابة متاحة دائمًا.</small>
    </div>
  </section>
  )}
@@ -570,8 +560,8 @@ const AnalysisFactsSelectionStep = ({
  )}
 
  {showPreviousAnswers && (
- <details className="office-facts-refresh">
-   <summary>إجاباتك السابقة</summary>
+ <section className="office-facts-refresh">
+   <h3>إجاباتك السابقة</h3>
    <dl>
      {clarifyQuestions.map((question, index) => {
        const answer = answerText(clarifyAnswers[index]);
@@ -582,7 +572,7 @@ const AnalysisFactsSelectionStep = ({
      pendingFocus.current = clarifyHeadingRef;
      setSelectedFacts(resumableReviewedFacts);
    }}>الرجوع للاختيار اللي راجعته</OfficeButton>}
- </details>
+ </section>
  )}
  </div>
 

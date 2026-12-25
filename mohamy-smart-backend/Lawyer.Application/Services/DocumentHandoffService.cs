@@ -1,4 +1,5 @@
 using Lawyer.Application.DTOs.Client;
+using Lawyer.Application.Common.Interface;
 using Lawyer.Application.IServices;
 using Lawyer.Core.Exceptions;
 using Lawyer.Core.IRepositories;
@@ -17,10 +18,16 @@ namespace Lawyer.Application.Services
     {
         private readonly IUnitOfWork _unitOfWork;
 
-        public DocumentHandoffService(IUnitOfWork unitOfWork)
+        private readonly IFileUploadService _fileUploadService;
+
+        public DocumentHandoffService(IUnitOfWork unitOfWork, IFileUploadService fileUploadService)
         {
             _unitOfWork = unitOfWork;
+            _fileUploadService = fileUploadService;
         }
+
+        private static string? ReceiptUrl(Guid id, string? storedPath) =>
+            string.IsNullOrEmpty(storedPath) ? null : $"/api/v1/document-receipts/{id}/download";
 
         public async Task<Result<IEnumerable<DocumentHandoffDto>>> GetByClientAsync(Guid clientId)
         {
@@ -36,7 +43,7 @@ namespace Lawyer.Application.Services
                         ClientId = d.ClientId,
                         DocumentName = d.DocumentName,
                         DeliveryDate = d.DeliveryDate,
-                        ReceiptFilePath = d.ReceiptFilePath,
+                        ReceiptFilePath = ReceiptUrl(d.Id, d.ReceiptFilePath),
                         CreatedAt = d.Created
                     })
                     .ToListAsync();
@@ -64,13 +71,7 @@ namespace Lawyer.Application.Services
                     if (string.IsNullOrEmpty(ext) || !allowedExtensions.Contains(ext))
                         return Result<DocumentHandoffDto>.Error(System.Net.HttpStatusCode.BadRequest, $"File type '{ext}' is not allowed. Allowed types: {string.Join(", ", allowedExtensions)}");
 
-                    var uploadsDir = Path.Combine("wwwroot", "uploads", "receipts");
-                    Directory.CreateDirectory(uploadsDir);
-                    var fileName = $"{Guid.NewGuid()}_{dto.ReceiptFile.FileName}";
-                    var fullPath = Path.Combine(uploadsDir, fileName);
-                    using var stream = new FileStream(fullPath, FileMode.Create);
-                    await dto.ReceiptFile.CopyToAsync(stream);
-                    receiptPath = $"/uploads/receipts/{fileName}";
+                    receiptPath = await _fileUploadService.UploadGeneralFileAsync(dto.ReceiptFile, "receipts");
                 }
 
                 var entity = new DocumentHandoff
@@ -90,7 +91,7 @@ namespace Lawyer.Application.Services
                     ClientId = entity.ClientId,
                     DocumentName = entity.DocumentName,
                     DeliveryDate = entity.DeliveryDate,
-                    ReceiptFilePath = entity.ReceiptFilePath,
+                    ReceiptFilePath = ReceiptUrl(entity.Id, entity.ReceiptFilePath),
                     CreatedAt = entity.Created
                 });
             }

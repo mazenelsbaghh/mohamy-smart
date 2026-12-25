@@ -1,6 +1,8 @@
+import usePageTitle from '../../hooks/usePageTitle';
 import OfficeReader from '../../components/office/OfficeReader';
 import './OfficeContracts.css';
 import { OfficeBackToList, OfficeButton, OfficeHeader } from '../../components/office/OfficeUI';
+import ReadingTools from '../../components/office/ReadingTools';
 import { useOfficeSectionNavigation } from '../../components/office/useOfficeSectionNavigation';
 import { ArrowLeft } from 'lucide-react';
 import React, { useCallback, useEffect, useId, useRef, useState } from'react';
@@ -9,7 +11,8 @@ import { useDispatch, useSelector } from'react-redux';
 import api from '../../APIs/api';
 import { axiosErrorHandler } from '@mohamy/shared-api';
 import { isAxiosError } from 'axios';
-import type { TLegalContractDetails } from '@mohamy/shared-types';
+import type { TLegalContractDetails } from '../../types/types';
+import { ContractCost, ContractDraftError } from './ContractPoints';
 import { API_ROUTES } from '../../APIs/routes';
 import { lastOpenedContractKey } from './officeContractTemplates';
 import { contractDirectoryPath } from './contractDirectoryPath';
@@ -29,7 +32,6 @@ type ClauseEdit = ClauseReference & {
  latestText?: string;
 };
 
-const clauseIndexPreviewCount = 3;
 const draftRefreshInterval = 5000;
 const draftRefreshWindow = 600000;
 
@@ -118,12 +120,10 @@ const ContractDetails: React.FC = () => {
 
  const userId = useSelector((state: RootState) => state.auth.user?.userId);
  const [selectedIndex, setSelectedIndex] = useState<number>();
- const [indexExpanded, setIndexExpanded] = useState(false);
- const clauseIndexId = useId();
  const clauseEditorId = useId();
  const clauseErrorId = useId();
  const savedClauseHeadingId = useId();
- const { listHeadingRef, selectedItemRef, detailsHeadingRef, backButtonRef, showDetails, returnToList } = useOfficeSectionNavigation();
+ const { reading, listHeadingRef, selectedItemRef, detailsHeadingRef, backButtonRef, showDetails, returnToList } = useOfficeSectionNavigation();
  const savedClauseHeading = useRef<HTMLHeadingElement>(null);
  const clauseEditorRef = useRef<HTMLTextAreaElement>(null);
  const loadLatestButtonRef = useRef<HTMLButtonElement>(null);
@@ -131,6 +131,7 @@ const ContractDetails: React.FC = () => {
  const [saving, setSaving] = useState(false);
  const [loadingLatest, setLoadingLatest] = useState(false);
  const [refreshFailed, setRefreshFailed] = useState(false);
+ const [redraftError, setRedraftError] = useState<{ contractId: string; message: string }>();
  const [saveError, setSaveError] = useState<{ message: string; conflict?: boolean }>();
  const editorBusy = saving || loadingLatest;
  const comparingClause = editing?.latestText !== undefined && !saveError?.conflict;
@@ -151,14 +152,26 @@ const ContractDetails: React.FC = () => {
    }
  }, [userId, id, currentContract?.contractId]);
 
+ function clauseKey(index:number) {
+   return userId && id ? 'contract-edit:' + JSON.stringify([userId,id,index]) : '';
+ }
+ function savedEdit(index:number) {
+   try {
+     const value = JSON.parse(sessionStorage.getItem(clauseKey(index)) || 'null');
+     return value && typeof value.text === 'string' && value.title === currentContract?.contractTypeName &&
+       value.heading === reviewSections.find(s => s.index === index)?.title ? value.text as string : null;
+   } catch { return null; }
+ }
  function closeClauseEditor() {
+   if (editing) {
+     try { sessionStorage.removeItem(clauseKey(editing.index)); } catch { /* optional */ }
+   }
    setEditing(null);
    setSaveError(undefined);
    requestAnimationFrame(() => {
      const heading = detailsHeadingRef.current;
-     const backButton = backButtonRef.current;
      heading?.focus({ preventScroll: true });
-     (backButton?.getClientRects().length ? backButton : heading)?.scrollIntoView({ block: 'nearest' });
+     heading?.scrollIntoView({ block: 'nearest' });
    });
  }
 
@@ -290,6 +303,8 @@ const ContractDetails: React.FC = () => {
            طلبك محفوظ في قائمة العقود.{Number.isFinite(refreshUntil) && !isDraftingDelayed && ' المسودة هتظهر هنا تلقائيًا.'}
          </p> : emptyDraft ? <p>لا يوجد نص محفوظ في المسودة. يمكنك تحديثها للتحقق من وجود نص جديد.</p> : null}
        </div>
+       {failedDraft && <ContractCost />}
+       {failedDraft && redraftError?.contractId === currentContract.contractId && <ContractDraftError message={redraftError.message} />}
        <div className="office-clause-actions">
          <OfficeButton secondary disabled={isFetchingDetail || isGenerating}
            onClick={() => void refreshContract()}>
@@ -297,12 +312,14 @@ const ContractDetails: React.FC = () => {
          </OfficeButton>
          {failedDraft && <OfficeButton disabled={isGenerating || isFetchingDetail} onClick={async () => {
        const signal = latestReadScope.current?.signal;
+       setRedraftError(undefined);
        try {
          const next = await dispatch(createLegalContract({ clientId: currentContract.clientId, contractTypeCode: currentContract.contractTypeCode,
            details: currentContract.inputDetails, customClauses: currentContract.customClauses ?? undefined })).unwrap();
          if (!signal?.aborted) navigate('/legal-contracts/' + next.contractId, { state });
-       } catch {
-         if (!signal?.aborted) sileo.error({ title: 'تعذّرت إعادة الصياغة. بيانات العقد محفوظة.' });
+       } catch (error) {
+         if (!signal?.aborted) setRedraftError({ contractId: currentContract.contractId,
+           message: typeof error === 'string' && error ? error : 'تعذّرت إعادة الصياغة. بيانات العقد محفوظة.' });
        }
          }}>{isGenerating ? 'جارٍ طلب إعادة الصياغة…' : 'إعادة الصياغة بنفس البيانات'}</OfficeButton>}
          <Link className="office-link" to={listPath} state={directoryState}>العودة للعقود</Link>
@@ -316,14 +333,10 @@ const ContractDetails: React.FC = () => {
  const section = reviewSections.find(part => part.index === selectedIndex)
    ?? reviewSections.find(part => part.title.includes('أطراف'))
    ?? reviewSections[0];
- const selectedPosition = reviewSections.indexOf(section);
- const visibleClauseCount = clauseIndexPreviewCount + (selectedPosition >= clauseIndexPreviewCount ? 1 : 0);
  const caption = (part: ContractSection) => part.title === 'افتتاحية وأطراف' ? 'الأطراف' : part.title;
- const paragraphs = section?.lines.filter(line => line.trim()) ?? [];
 
  function selectClause(partIndex: number) {
    setSelectedIndex(partIndex);
-   setIndexExpanded(false);
    setSaveError(undefined);
    showDetails();
  }
@@ -338,16 +351,18 @@ const ContractDetails: React.FC = () => {
          onClick={() => window.print()}>طباعة أو حفظ PDF</OfficeButton>}/>
      </div>
 
+     {Boolean(currentContract.incompleteSections?.length) && <div className="office-clause-edit-alert print:hidden" role="alert">
+       <b>العقد يحتاج إلى استكمال قبل استخدامه.</b> راجع الأقسام التالية:
+       <ul className="list-disc ps-6">{currentContract.incompleteSections?.map(name => <li key={name}>{name}</li>)}</ul>
+     </div>}
+     <ReadingTools label="البحث في العقد" target=".office-clause-panel" description="راجع البنود وعدّل أي بند قبل الطباعة."
+         storageKey={userId && id ? 'reading:' + userId + ':contract:' + id : undefined} />
      <div className="office-contract-reader print:hidden">
-       <nav aria-label="فهرس البنود" className="office-context office-clause-index" data-expanded={indexExpanded}>
+       <nav aria-label="فهرس البنود" className="office-context office-clause-index">
          <h2 ref={listHeadingRef} tabIndex={-1}>فهرس البنود</h2>
-         {reviewSections.length > visibleClauseCount && <OfficeButton secondary className="office-clause-index-toggle"
-           aria-expanded={indexExpanded} aria-controls={clauseIndexId} onClick={() => setIndexExpanded(expanded => !expanded)}>
-           {indexExpanded ? 'طي الفهرس' : `عرض كل البنود (${reviewSections.length.toLocaleString('ar-EG')})`}
-         </OfficeButton>}
-         <ol id={clauseIndexId}>{reviewSections.map((part, position) => (
-           <li key={part.index} data-extra={position >= clauseIndexPreviewCount ? '' : undefined}><button type="button" className="office-clause-link"
-             aria-current={part === section ? 'true' : undefined}
+         <ol>{reviewSections.map((part, position) => (
+           <li key={part.index}><button type="button" className="office-clause-link"
+             data-reading-link={part.index} aria-current={(reading && !editing ? String(part.index) === reading : part === section) ? 'true' : undefined}
              ref={part === section ? selectedItemRef : undefined}
              onClick={() => selectClause(part.index)}
              disabled={editing !== null || loadingLatest}>
@@ -359,11 +374,33 @@ const ContractDetails: React.FC = () => {
 
        <section className="office-panel office-clause-panel office-reference-fields">
          {section && <>
+           <div className="office-contract-reading-head">
+             <h2>نص العقد</h2>
+             {!editing && <OfficeReader title={currentContract.contractTypeName}
+               read={() => reviewSections.map(part => [caption(part), ...part.lines].join('\n')).join('\n\n')}/>}
+           </div>
            {!editing && <OfficeBackToList ref={backButtonRef} onClick={returnToList}>العودة لفهرس البنود</OfficeBackToList>}
-           <div className="office-panel-head"><h2 ref={detailsHeadingRef} tabIndex={-1}>{caption(section)}</h2>
-           {!editing && <OfficeReader title={currentContract.contractTypeName}
-             read={() => reviewSections.map(part => [caption(part), ...part.lines].join('\n')).join('\n\n')}/>}</div>
-           {editing ? <form aria-busy={editorBusy} onSubmit={event => {
+           {reviewSections.map((part, position) => {
+             const current = section.index === part.index;
+             const backup = !editing && savedEdit(part.index);
+             const paragraphs = part.lines.filter(line => line.trim());
+             return <section key={part.index} className="office-clause-body" data-reading-id={part.index} data-current={current}>
+               {typeof backup === 'string' && backup !== part.lines.join('\n') &&
+                 <button type="button" className="office-link" disabled={editorBusy} onClick={()=>{
+                   setSelectedIndex(part.index);
+                   setEditing({index:part.index, text:backup, latestText:part.lines.join('\n'), expected:currentContract.generatedContent});
+                 }}>قارن تعديلك غير المحفوظ بالنص الحالي</button>}
+               <div className="office-clause-title">
+                 <h3 ref={current ? detailsHeadingRef : undefined} tabIndex={-1}>
+                   <span>{(position + 1).toLocaleString('ar-EG')}</span>{caption(part)}
+                 </h3>
+                 {!editing && <button type="button" className="office-link" disabled={loadingLatest || refreshFailed}
+                   aria-label={'تعديل البند · ' + caption(part)} onClick={() => {
+                     setSelectedIndex(part.index);
+                     setEditing({ index: part.index, text: part.lines.join('\n'), expected: currentContract.generatedContent });
+                   }}>تعديل البند</button>}
+               </div>
+           {editing && editing.index === part.index ? <form aria-busy={editorBusy} onSubmit={event => {
              event.preventDefault();
              void saveClause();
            }}>
@@ -377,6 +414,10 @@ const ContractDetails: React.FC = () => {
                  <textarea ref={clauseEditorRef} id={clauseEditorId} rows={7} autoFocus value={editing.text} readOnly={editorBusy}
                    aria-describedby={saveError ? clauseErrorId : undefined}
                    onChange={event => {
+                     const key = clauseKey(editing.index);
+                     try {
+                       if (key) sessionStorage.setItem(key, JSON.stringify({text:event.target.value,heading:part.title,title:currentContract.contractTypeName}));
+                     } catch { /* The live editor and conflict checks remain available. */ }
                      setEditing({ ...editing, text: event.target.value });
                      if (saveError && !saveError.conflict) setSaveError(undefined);
                    }}
@@ -403,8 +444,8 @@ const ContractDetails: React.FC = () => {
                <OfficeButton secondary disabled={editorBusy} onClick={cancelClauseEdit}>إلغاء</OfficeButton>
              </div>
            </form> : <>
-             {loadingLatest && <p role="status">جارٍ تحديث نسخة العقد…</p>}
-             {refreshFailed && !loadingLatest && <>
+             {current && loadingLatest && <p role="status">جارٍ تحديث نسخة العقد…</p>}
+             {current && refreshFailed && !loadingLatest && <>
                <p role="alert">تعذّر تحديث العقد. ظاهر قدامك آخر نص تم تحميله.</p>
                <div className="office-clause-actions">
                  <OfficeButton secondary onClick={() => void refreshAfterDiscard({ index: section.index, expected: currentContract.generatedContent })}>
@@ -415,21 +456,13 @@ const ContractDetails: React.FC = () => {
              {paragraphs.length === 0 && <p className="office-clause-empty">البند فارغ. يمكنك إضافة نصه من «تعديل البند».</p>}
              {paragraphs.map((line, lineIndex) => {
                const party = line.match(/^\s*(الطرف (?:الأول|الثاني|الثالث|الرابع))\s*[:：]\s*(.+)/);
-               return <div className="office-field" key={lineIndex}>
-                 {party && <b>{party[1]}</b>}<p className="office-field-preview whitespace-pre-wrap">{party?.[2] || line.trim()}</p>
+               return <div className="office-clause-text" key={lineIndex}>
+                 {party && <b>{party[1]}</b>}<p className="whitespace-pre-wrap">{party?.[2] || line.trim()}</p>
                </div>;
              })}
-             <OfficeButton secondary disabled={loadingLatest || refreshFailed} onClick={() => {
-               setEditing({ index: section.index, text: section.lines.join('\n'), expected: currentContract.generatedContent });
-             }}>تعديل البند</OfficeButton>
-             {reviewSections.length > 1 && <nav className="contract-paging" aria-label="التنقل بين البنود">
-               <button type="button" disabled={loadingLatest || selectedPosition <= 0}
-                 onClick={() => selectClause(reviewSections[selectedPosition - 1].index)}>السابق</button>
-               <span aria-live="polite">بند {(selectedPosition + 1).toLocaleString('ar-EG')} من {reviewSections.length.toLocaleString('ar-EG')}</span>
-               <button type="button" disabled={loadingLatest || selectedPosition >= reviewSections.length - 1}
-                 onClick={() => selectClause(reviewSections[selectedPosition + 1].index)}>التالي <ArrowLeft size={16} aria-hidden/></button>
-             </nav>}
            </>}
+             </section>;
+           })}
          </>}
          {!section && <p>لا يوجد نص جاهز للمراجعة.</p>}
        </section>
@@ -451,6 +484,7 @@ const ContractDetails: React.FC = () => {
 };
 
 export default function ContractDetailsRoute() {
+  usePageTitle('تفاصيل العقد');
  const { id } = useParams<{ id: string }>();
  return <ContractDetails key={id}/>;
 }

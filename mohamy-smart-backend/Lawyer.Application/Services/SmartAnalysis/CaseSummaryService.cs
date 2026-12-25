@@ -211,7 +211,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                 await foreach (var job in memoJobs.AsAsyncEnumerable().WithCancellation(cancellationToken))
                 {
-                    var savedAt = job.CompletedAt ?? job.CreatedAt;
+                    var savedAt = DateTime.SpecifyKind(job.CompletedAt ?? job.CreatedAt, DateTimeKind.Utc);
                     summary.LastSavedAt ??= savedAt;
                     if (job.Status is AiJobStatus.Queued or AiJobStatus.Processing ||
                         !TryReadMemoDraft(job.ResultJson, out var isApproved))

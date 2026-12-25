@@ -1,4 +1,4 @@
-.office-memo-work { padding-block: 14px; }
+.office-memo-work { padding-block-end: 14px; }
 .office-memo-view-heading { scroll-margin-block-start: 16px; }
 .office-memo-view-heading:focus-visible { outline: 2px solid var(--office-muted); outline-offset: 3px; border-radius: 4px; }
 .office-memo-actions {

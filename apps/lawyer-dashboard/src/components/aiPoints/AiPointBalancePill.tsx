@@ -12,8 +12,11 @@ type AiPointBalancePillProps = {
 export function AiPointBalancePill({ balance, status, compact = false }: AiPointBalancePillProps) {
   const isInactive = balance?.subscriptionActive === false;
   const isEmpty = Boolean(balance && balance.available <= 0);
+  if (!balance && (status === 'idle' || status === 'pending')) {
+    return <span role="status" className="inline-block w-16 h-6 rounded-full bg-default-100"><span className="sr-only">تحميل الرصيد</span></span>;
+  }
   const label = !balance
-    ? status === 'idle' || status === 'pending' ? 'جارٍ تحميل الرصيد…' : 'الرصيد غير متاح'
+    ? 'الرصيد غير متاح'
     : isInactive ? 'غير مشترك' : isEmpty ? 'رصيد غير كافٍ (٠)' : null;
 
   return (

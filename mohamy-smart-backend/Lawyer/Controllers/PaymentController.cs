@@ -1,3 +1,4 @@
+using Lawyer.Application.Dtos;
 using Lawyer.Application.IServices;
 using Lawyer.Controllers.Base;
 using Lawyer.Core.Exceptions;
@@ -38,6 +39,7 @@ namespace Lawyer.Controllers
 			[FromQuery] int subscriptionId,
 			[FromQuery] string paymentMethod,
 			[FromQuery] string billingCycle = "monthly",
+            [FromQuery] decimal? expectedPrice = null, [FromQuery] int? expectedDays = null,
 			CancellationToken ct = default)
 		{
 			var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -50,7 +52,7 @@ namespace Lawyer.Controllers
 			if (lawyer == null)
 				return BadRequest(Result<string>.Error(System.Net.HttpStatusCode.BadRequest, "Lawyer profile not found."));
 
-			var result = await _paymobService.InitiatePaymentAsync(lawyer.Id, subscriptionId, paymentMethod, billingCycle, ct);
+			var result = await _paymobService.InitiatePaymentAsync(lawyer.Id, subscriptionId, paymentMethod, billingCycle, ct, expectedPrice, expectedDays);
 			return CreateResponse(result);
 		}
 
@@ -104,7 +106,12 @@ namespace Lawyer.Controllers
 						return Redirect($"{frontendBaseUrl}?status=error");
 				}
 
-				var processing = await _paymobService.HandleLocalGetCallbackAsync(merchantOrderId, success, data, receivedHmac, ct);
+				if (string.Equals(Request.Query["pending"], "true", StringComparison.OrdinalIgnoreCase))
+					return Redirect($"{frontendBaseUrl}?status=pending&transactionId={merchantOrderId}");
+
+				var receipt = new GatewayReceipt(Request.Query["id"].ToString(), Request.Query["amount_cents"].ToString(),
+					Request.Query["currency"].ToString());
+				var processing = await _paymobService.HandleLocalGetCallbackAsync(merchantOrderId, success, data, receivedHmac, receipt, ct);
 				if (!processing.Succeeded)
 					return Redirect($"{frontendBaseUrl}?status=error&transactionId={merchantOrderId}");
 
@@ -115,7 +122,7 @@ namespace Lawyer.Controllers
 			}
 			catch
 			{
-				return Redirect($"{frontendBaseUrl}/payment/status?status=error");
+				return Redirect($"{frontendBaseUrl}?status=error");
 			}
 		}
 

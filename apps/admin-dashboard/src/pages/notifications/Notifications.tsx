@@ -1,6 +1,7 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { CustomButton, Container } from'@mohamy/shared-ui';
 import { useEffect, useState } from'react';
-import { Card, CardBody, Chip, Spinner } from'@heroui/react';
+import { Card, CardBody, Chip } from'@heroui/react';
 
 import HeadTitle from'../../components/public/headTitle/HeadTitle';
 import { useAppDispatch, useAppSelector } from'../../hooks/reduxHooks';
@@ -8,8 +9,8 @@ import { fetchNotifications } from'../../redux/notifications/thunk/fetchNotifica
 import { markNotificationRead } from'../../redux/notifications/thunk/markNotificationRead';
 import { markAllNotificationsRead } from'../../redux/notifications/thunk/markAllNotificationsRead';
 import { deleteNotification } from'../../redux/notifications/thunk/deleteNotification';
-import { clearNotificationsError } from'../../redux/notifications/notificationsSlice';
-import { showSuccessToast, showErrorToast } from'../../utils/toastHelpers';
+
+import { showSuccessToast } from'../../utils/toastHelpers';
 import AdminFilterToolbar from'../../components/adminFilters/AdminFilterToolbar';
 import { recordMatchesAdminSearch } from'../../components/adminFilters/adminFilterUtils';
 
@@ -39,13 +40,6 @@ const Notifications = () => {
  useEffect(() => {
  dispatch(fetchNotifications());
  }, [dispatch]);
-
- useEffect(() => {
- if (error) {
- showErrorToast(error);
- dispatch(clearNotificationsError());
- }
- }, [error, dispatch]);
 
  const handleMarkRead = async (id: string) => {
  const result = await dispatch(markNotificationRead(id));
@@ -99,11 +93,13 @@ const Notifications = () => {
  const isFiltering = Boolean(searchQuery.trim() || readFilter || typeFilter);
 
  return (
- <div className='notifications'>
+ <section className='notifications'>
  <Container>
  <HeadTitle title='الإشعارات' />
+ {error && <p role="alert">تعذّر تحميل الإشعارات. <button onClick={() => dispatch(fetchNotifications())}>إعادة المحاولة</button></p>}
 
- <div className="flex justify-between items-center mb-6">
+ {!error && !isLoading && <>
+ <div className="flex flex-wrap gap-3 justify-between items-center mb-6">
  <div className="flex items-center gap-2">
  <FaBell className="text-primary-500" />
  <p className="app-text-muted">
@@ -162,40 +158,37 @@ const Notifications = () => {
  ]}
  />
 
+ </>}
  {isLoading && (
  <div className="flex flex-col items-center justify-center py-20 gap-4">
- <Spinner size="lg" color="primary" />
- <p className="app-text-subtle">جاري تحميل الإشعارات...</p>
+ <LoadingState variant="table" />
  </div>
  )}
 
- {!isLoading && items.length === 0 && (
+ {!error && !isLoading && items.length === 0 && (
  <div className="flex flex-col items-center justify-center py-20 gap-4">
- <FaBell className="text-gray-300 text-6xl" />
+ <FaBell className="text-[var(--office-muted)] text-3xl" />
  <p className="app-text-subtle text-lg">لا توجد إشعارات حالياً</p>
  </div>
  )}
 
- {!isLoading && items.length > 0 && filteredItems.length === 0 && (
+ {!error && !isLoading && items.length > 0 && filteredItems.length === 0 && (
  <div className="flex flex-col items-center justify-center py-20 gap-4">
- <FaBell className="text-gray-300 text-6xl" />
+ <FaBell className="text-[var(--office-muted)] text-3xl" />
  <p className="app-text-subtle text-lg">لا توجد إشعارات مطابقة للفلاتر الحالية</p>
  </div>
  )}
 
  <div className="flex flex-col gap-4">
- {filteredItems.map((notification) => (
+ {!error && !isLoading && filteredItems.map((notification) => (
  <Card
  key={notification.notificationId}
- className={`transition-colors ${
- notification.isRead
- ?'bg-white'
- :'bg-[var(--info-soft)] border border-[var(--info-soft)]'
- }`}
+ className="admin-notice"
+ data-read={notification.isRead}
  >
  <CardBody className="p-4">
- <div className="flex justify-between items-start gap-4">
- <div className="flex-1">
+ <div className="flex flex-wrap justify-between items-start gap-4">
+ <div className="flex-1 min-w-40 break-words">
  <div className="flex items-center gap-2 mb-2">
  <h3 className="font-bold text-[var(--title-color)]">
  {notification.title}
@@ -208,7 +201,7 @@ const Notifications = () => {
  {typeLabelMap[notification.type] || notification.type}
  </Chip>
  {!notification.isRead && (
- <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
+ <span className="w-2 h-2 rounded-full bg-[var(--office-accent)] inline-block" />
  )}
  </div>
  <p className="app-text-muted text-sm mb-2">
@@ -221,7 +214,7 @@ const Notifications = () => {
  <div className="flex flex-col gap-2">
  {!notification.isRead && (
  <button
- className="flex items-center gap-1 text-[var(--blue-color)] text-sm hover:underline"
+ className="flex items-center gap-1 text-[var(--office-text)] text-sm hover:underline"
  onClick={() => handleMarkRead(notification.notificationId)}
  >
  <FaEnvelopeOpen />
@@ -229,7 +222,7 @@ const Notifications = () => {
  </button>
  )}
  <button
- className="flex items-center gap-1 text-[var(--danger-color)] text-sm hover:underline"
+ className="flex items-center gap-1 text-[var(--danger-text)] text-sm hover:underline"
  onClick={() => handleDelete(notification.notificationId)}
  >
  <FaTrash />
@@ -242,7 +235,7 @@ const Notifications = () => {
  ))}
  </div>
  </Container>
- </div>
+ </section>
  );
 };
 

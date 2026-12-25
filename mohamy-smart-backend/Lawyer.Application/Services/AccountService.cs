@@ -30,9 +30,10 @@ namespace Lawyer.Application.Services
         private readonly ISmsSender _smsSender;
         private readonly IEmailService _emailService;
         private readonly IDateTimeProvider _dateTimeProvider;
+        private readonly IUserContextProvider _userContextProvider;
 
 		public AccountService(IUnitOfWork unitOfWork, UserManager<ApplicationUser> userManager,
-  ILogger<AccountService> logger, ISmsSender smsSender, IEmailService emailService, IDateTimeProvider dateTimeProvider)
+  ILogger<AccountService> logger, ISmsSender smsSender, IEmailService emailService, IDateTimeProvider dateTimeProvider, IUserContextProvider userContextProvider)
 		{
 			_unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
 			_userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
@@ -40,6 +41,7 @@ namespace Lawyer.Application.Services
             _smsSender = smsSender;
             _emailService = emailService;
             _dateTimeProvider = dateTimeProvider;
+            _userContextProvider = userContextProvider;
 		}
 
         private static string MaskPhone(string phoneNumber)
@@ -94,8 +96,8 @@ namespace Lawyer.Application.Services
 			if (subscriptionIsActive.HasValue)
 			{
 				query = subscriptionIsActive.Value
-					? query.Where(u => u.Lawyer != null && u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive))
-					: query.Where(u => u.Lawyer != null && !u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive));
+					? query.Where(u => u.Lawyer != null && u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow))
+					: query.Where(u => u.Lawyer != null && !u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow));
 			}
 
 			if (!string.IsNullOrWhiteSpace(normalizedSearch))
@@ -108,7 +110,7 @@ namespace Lawyer.Application.Services
 					(u.Lawyer != null && u.Lawyer.Specialization != null && EF.Functions.Like(u.Lawyer.Specialization, $"%{normalizedSearch}%")) ||
 					(u.Lawyer != null && u.Lawyer.ExperienceNumber != null && EF.Functions.Like(u.Lawyer.ExperienceNumber, $"%{normalizedSearch}%")) ||
 					(u.Lawyer != null && u.Lawyer.LawFirmName != null && EF.Functions.Like(u.Lawyer.LawFirmName, $"%{normalizedSearch}%")) ||
-					(u.Lawyer != null && u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive && EF.Functions.Like(ls.Subscription.Name, $"%{normalizedSearch}%"))));
+					(u.Lawyer != null && u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow && EF.Functions.Like(ls.Subscription.Name, $"%{normalizedSearch}%"))));
 			}
 
 			query = query.OrderByDescending(u => u.CreatedAt);
@@ -140,10 +142,10 @@ namespace Lawyer.Application.Services
 
 				// Subscription info
 				SubscriptionPlanName = u.Lawyer != null
-					? u.Lawyer.LawyerSubscriptions.Where(ls => ls.IsActive).Select(ls => ls.Subscription.Name).FirstOrDefault()
+					? u.Lawyer.LawyerSubscriptions.Where(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow).Select(ls => ls.Subscription.Name).FirstOrDefault()
 					: null,
 				SubscriptionIsActive = u.Lawyer != null
-					? u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive)
+					? u.Lawyer.LawyerSubscriptions.Any(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow)
 					: (bool?)null,
 
 				// Cases count — populated from caseCounts dictionary after materialization
@@ -211,7 +213,7 @@ namespace Lawyer.Application.Services
 				.AsQueryable()
 				.IgnoreQueryFilters()
 				.Include(u => u.Lawyer)
-					.ThenInclude(l => l!.LawyerSubscriptions.Where(ls => ls.IsActive))
+					.ThenInclude(l => l!.LawyerSubscriptions.Where(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow))
 					.ThenInclude(ls => ls.Subscription)
 				.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
@@ -241,7 +243,7 @@ namespace Lawyer.Application.Services
 			_logger.LogInformation("User {UserId} updated by admin.", userId);
 
 			var activeSubscription = user.Lawyer?.LawyerSubscriptions?
-				.Where(ls => ls.IsActive)
+				.Where(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow)
 				.Select(ls => ls.Subscription)
 				.FirstOrDefault();
 
@@ -265,7 +267,7 @@ namespace Lawyer.Application.Services
 				LawFirmName = user.Lawyer?.LawFirmName,
 				BirthDate = user.Lawyer?.BirthDate,
 				SubscriptionPlanName = activeSubscription?.Name,
-				SubscriptionIsActive = user.Lawyer?.LawyerSubscriptions?.Any(ls => ls.IsActive),
+				SubscriptionIsActive = user.Lawyer?.LawyerSubscriptions?.Any(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow),
 				NumberOfCases = numberOfCases
 			};
 
@@ -288,6 +290,7 @@ namespace Lawyer.Application.Services
 			user.IsActive = false;
 			user.RefreshToken = null;
 			user.RefreshTokenExpiresAt = null;
+			await UserSessions.RevokeAllAsync(_unitOfWork, userId, _dateTimeProvider.UtcNow, cancellationToken);
 
 			await _userManager.UpdateAsync(user);
 
@@ -333,6 +336,8 @@ namespace Lawyer.Application.Services
 
 			user.RefreshToken = null;
 			user.RefreshTokenExpiresAt = null;
+			// Other devices are signed out; the one making the change stays in.
+			await UserSessions.RevokeAllAsync(_unitOfWork, userId, _dateTimeProvider.UtcNow, cancellationToken, _userContextProvider.GetCurrentContext().SessionId);
 
             otpEntity.ConsumedAtUtc = _dateTimeProvider.UtcNow;
             otpEntity.IsVerified = false;
@@ -551,44 +556,6 @@ namespace Lawyer.Application.Services
             return ApiExceptionResponse.Success("تم تغيير رقم الهاتف بنجاح.");
         }
 
-		public async Task<bool> LogoutAsync(string userId)
-		{
-			if (string.IsNullOrEmpty(userId)) return false;
-
-			try
-			{
-				var user = await _userManager.FindByIdAsync(userId);
-				if (user != null)
-				{
-					user.RefreshToken = null;
-					user.RefreshTokenExpiresAt = _dateTimeProvider.UtcNow;
-					await _userManager.UpdateAsync(user);
-				}
-			}
-			catch (Exception)
-			{
-				return false;
-			}
-
-			return true;
-		}
-
-
-
-		public async Task<bool> LogoutAllDevicesAsync(string userId)
-		{
-			if (string.IsNullOrEmpty(userId)) return false;
-
-			var user = await _userManager.FindByIdAsync(userId);
-			if (user != null)
-			{
-				user.RefreshToken = null;
-				user.RefreshTokenExpiresAt = _dateTimeProvider.UtcNow;
-				await _userManager.UpdateAsync(user);
-			}
-
-			return true;
-		}
 
 
 

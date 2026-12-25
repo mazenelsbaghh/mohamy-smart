@@ -39,6 +39,8 @@ namespace Lawyer.Application.IServices.AI
     {
         public const int GeminiMaxOutputTokens = 65_536;
 
+        public bool Grounded { get; init; }
+        public string? KnowledgeQuery { get; init; }
         public float Temperature { get; init; } = 0.1f;
         public int MaxTokens { get; init; } = GeminiMaxOutputTokens;
         public string? Model { get; init; } // Optional: override default model

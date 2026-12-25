@@ -17,6 +17,12 @@ export const snapshotDateFormat = new Intl.DateTimeFormat('ar-EG', {
   day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
+const normalizeWorkflowType = (type: string) => type === 'DefenseMemo' ? 'defense-memo' : type;
+
+/** Older defence memo versions were saved under "DefenseMemo". */
+export const isSameWorkflowType = (first?: string | null, second?: string | null) =>
+  first != null && second != null && normalizeWorkflowType(first) === normalizeWorkflowType(second);
+
 export function parseWorkflowSnapshotId(value: string): number | null {
   const id = Number(value);
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(id) ? id : null;
@@ -27,7 +33,7 @@ export function isWorkflowSnapshotFor(
   { id, caseId, workflowType }: Pick<WorkflowSnapshotRecord, 'id' | 'caseId' | 'workflowType'>,
 ): record is WorkflowSnapshotRecord {
   return record?.id === id && typeof record.caseId === 'string' &&
-    record.caseId.toLowerCase() === caseId.toLowerCase() && record.workflowType === workflowType;
+    record.caseId.toLowerCase() === caseId.toLowerCase() && isSameWorkflowType(record.workflowType, workflowType);
 }
 
 export function parseWorkflowSnapshotOutputs(outputsJson: string): Record<string, unknown> {

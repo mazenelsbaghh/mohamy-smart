@@ -8,9 +8,9 @@ import { IoAdd, IoRemove, IoClose } from'react-icons/io5';
 import usePageTitle from '../../hooks/usePageTitle';
 
 
-import { Table, TableHeader, TableColumn, TableBody, TableRow, TableCell, Select, SelectItem } from'@heroui/react';
+import { Checkbox, Table, TableHeader, TableColumn, TableBody, TableRow, TableCell, Select, SelectItem } from'@heroui/react';
 import { tableClassNames } from'@mohamy/shared-ui';
-import type { EstateInput, HeirInput } from'./engine/inheritanceTypes';
+import type { EstateInput, HeirInput, InheritanceOptions } from'./engine/inheritanceTypes';
 import { HeirType } from'./engine/inheritanceTypes';
 import { HEIR_CATEGORIES, getHeirLabel } from'./engine/inheritanceData';
 import { calculateInheritance } from'./engine/inheritanceEngine';
@@ -24,6 +24,7 @@ const InheritanceCalculator = () => {
  const [amounts, setAmounts] = useState({ totalValue: '', debts: '', bequests: '' });
  const estateForm = useRef<HTMLFormElement>(null);
  const [heirs, setHeirs] = useState<HeirInput[]>([]);
+ const [options, setOptions] = useState<InheritanceOptions>({});
  const [selectedHeirType, setSelectedHeirType] = useState<HeirType>(HeirType.SON);
  usePageTitle('حاسبة المواريث');
  const [screen, setScreen] = useState(0);
@@ -42,7 +43,8 @@ const InheritanceCalculator = () => {
  const netBeforeBequests = Math.max(0, estate.totalValue - estate.debts);
  const maxBequest = netBeforeBequests / 3;
 
- const result = useMemo(() => screen === 2 ? calculateInheritance(estate, heirs) : null, [screen, estate, heirs]);
+ const result = useMemo(() => screen === 2 ? calculateInheritance(estate, heirs, options) : null, [screen, estate, heirs, options]);
+ const hasHeir = (...types: HeirType[]) => heirs.some(heir => types.includes(heir.type));
 
  function changeScreen(next: number) {
    if (next > 0) {
@@ -132,7 +134,8 @@ const InheritanceCalculator = () => {
  case'fard': return'فرض';
  case'fard_radd': return'فرض + رد';
  case"ta'sib": return'تعصيب';
- case'radd': return'رد';
+ case'fard_tasib': return'فرض + تعصيب';
+ case'rahim': return'إرث بالرحم';
  case'wasiyya_wajiba': return'وصية واجبة';
  default: return type;
  }
@@ -143,7 +146,8 @@ const InheritanceCalculator = () => {
  case'fard': return'share-type-fard';
  case'fard_radd': return'share-type-radd';
  case"ta'sib": return'share-type-tasib';
- case'radd': return'share-type-radd';
+ case'fard_tasib': return'share-type-tasib';
+ case'rahim': return'share-type-tasib';
  case'wasiyya_wajiba': return'share-type-wasiyya';
  default: return'';
  }
@@ -210,12 +214,33 @@ const InheritanceCalculator = () => {
  </div>
  )}
 
+ {heirs.length > 0 && <div className="heir-facts">
+ {hasHeir(HeirType.SON_OF_SON, HeirType.DAUGHTER_OF_SON) && <Checkbox isSelected={options.multipleSonBranches ?? false}
+   onValueChange={multipleSonBranches => setOptions(current => ({ ...current, multipleSonBranches }))}>
+   أولاد الابن من أكثر من ابن متوفى
+ </Checkbox>}
+ {hasHeir(HeirType.SON_OF_DAUGHTER, HeirType.DAUGHTER_OF_DAUGHTER) && <Checkbox isSelected={options.multipleDaughterBranches ?? false}
+   onValueChange={multipleDaughterBranches => setOptions(current => ({ ...current, multipleDaughterBranches }))}>
+   أولاد البنت من أكثر من بنت متوفاة
+ </Checkbox>}
+ <Checkbox isSelected={options.hasDistantKindred ?? false}
+   onValueChange={hasDistantKindred => setOptions(current => ({ ...current, hasDistantKindred }))}>
+   يوجد أقارب آخرون من ذوي الأرحام، مثل العمة أو الخال أو أولاد الأخت
+ </Checkbox>
+ </div>}
+
  {heirError && <p className="inheritance-error" role="alert">{heirError}</p>}
  <OfficeButton className="inheritance-next" icon={ArrowLeft} onClick={() => changeScreen(2)}>عرض النتيجة</OfficeButton></section>}
  {screen === 2 && <section className="results-card">
  <h2>نتيجة توزيع التركة</h2>
+ <p className="inheritance-notice" role="note">النتيجة استرشادية ويجب أن يراجعها متخصص قبل الاعتماد عليها. الحساب وفق قانون المواريث ٧٧ لسنة ١٩٤٣ وأحكام الوصية الواجبة في القانون ٧١ لسنة ١٩٤٦، ولا يشمل موانع الإرث أو الحمل أو المفقود أو الأحفاد الأبعد من الدرجة الأولى.</p>
 
- {!result || result.shares.length === 0 ? (
+ {result?.status === 'needs_review' ? (
+ <div className="warnings-list" role="alert">
+ <p><strong>تحتاج مراجعة متخصص</strong></p>
+ {result.reviewReasons.map(reason => <p key={reason}>{reason}</p>)}
+ </div>
+ ) : !result || result.shares.length === 0 ? (
  <div className="empty-results">
  {heirs.length === 0
  ?'أضف الورثة لحساب الأنصبة'
@@ -271,10 +296,17 @@ const InheritanceCalculator = () => {
  <span className="summary-label">الموزّع</span>
  <span className="summary-value">{formatCurrency(result.totalDistributed)} ج.م</span>
  </div>
+ {result.bequestAmount > 0 && (
+ <div className="summary-item">
+ <span className="summary-label">الوصية</span>
+ <span className="summary-value">{formatCurrency(result.bequestAmount)} ج.م</span>
+ </div>
+ )}
  {result.remainingEstate > 0 && (
  <div className="summary-item">
  <span className="summary-label">المتبقي</span>
  <span className="summary-value">{formatCurrency(result.remainingEstate)} ج.م</span>
+ {result.remainderReason && <span className="summary-label">{result.remainderReason}</span>}
  </div>
  )}
  {result.isOversubscribed && result.awlRate && (

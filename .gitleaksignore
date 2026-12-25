@@ -1,0 +1,10 @@
+# Old leaks that stay in history. Listing them here keeps the scan useful for new ones; it does not make them safe.
+# Every value below must be treated as public and replaced at its provider.
+39fc67df6ceb8da6b8cb2a22137fa6ca7a20c9e2:server-deployment-plan.md:generic-api-key:366
+5bf4726c7d1673e5938a5b08cbb585679f9d1712:mohamy-smart-backend/Lawyer/.local/DataProtectionKeys/key-8ecd8b37-608a-4342-864d-ad64dd59c47d.xml:generic-api-key:2
+5bf4726c7d1673e5938a5b08cbb585679f9d1712:specs/003-security-secrets-hardening/tasks.md:gcp-api-key:518
+5bf4726c7d1673e5938a5b08cbb585679f9d1712:specs/060-p0-critical-security-fixes/quickstart.md:gcp-api-key:90
+5bf4726c7d1673e5938a5b08cbb585679f9d1712:specs/060-p0-critical-security-fixes/tasks.md:gcp-api-key:65
+5bf4726c7d1673e5938a5b08cbb585679f9d1712:specs/060-p0-critical-security-fixes/tasks.md:gcp-api-key:227
+# Published checksum of a tokenizer file, not a key.
+scripts/cassation/rag_vectors.py:generic-api-key:12

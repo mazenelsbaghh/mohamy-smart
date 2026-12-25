@@ -1,4 +1,4 @@
-import { DEFENSE_MEMO_STEP_DEFS, STATEMENT_OF_CLAIMS_STEP_DEFS, APPEAL_BRIEF_STEP_DEFS, ADMIN_COMPLAINT_STEP_DEFS, RULING_ANALYSIS_STEP_DEFS, LEGAL_WARNING_STEP_DEFS, EXEC_REQUEST_STEP_DEFS } from '../../../../components/analysisWorkflow/workflowConstants';
+import { STATEMENT_VISIBLE_STEP_DEFS, DEFENSE_MEMO_STEP_DEFS, STATEMENT_OF_CLAIMS_STEP_DEFS, APPEAL_BRIEF_STEP_DEFS, ADMIN_COMPLAINT_STEP_DEFS, RULING_ANALYSIS_STEP_DEFS, LEGAL_WARNING_STEP_DEFS, EXEC_REQUEST_STEP_DEFS } from '../../../../components/analysisWorkflow/workflowConstants';
 import React from'react';
 import { IoFlash, IoDocumentTextOutline, IoBriefcaseOutline } from'react-icons/io5';
 import { FaGavel, FaExclamationTriangle, FaBalanceScale, FaFileAlt } from'react-icons/fa';
@@ -34,7 +34,7 @@ export const WORKFLOW_CATALOG: WorkflowCatalogItem[] = [
  screenTitle:"صحيفة الدعوى",
   selectionTitle:"صحيفة دعوى",
   description:"إنشاء صحيفة دعوى كاملة مع جميع البيانات المطلوبة.",
-  totalSteps: STATEMENT_OF_CLAIMS_STEP_DEFS.length,
+  totalSteps: STATEMENT_VISIBLE_STEP_DEFS.length,
  stepLabels: STATEMENT_OF_CLAIMS_STEP_DEFS.map(step => step.label),
  icon: IoDocumentTextOutline as React.ComponentType<{ className?: string }>
  },
@@ -43,7 +43,7 @@ export const WORKFLOW_CATALOG: WorkflowCatalogItem[] = [
  route:"appeal-brief",
  label:"صحيفة الاستئناف",
  screenTitle:"صحيفة الاستئناف",
- selectionTitle:"صحيفة طعن",
+ selectionTitle:"صحيفة الاستئناف",
  description:"إعداد صحيفة الاستئناف من استخراج بيانات الحكم وحتى التجميع النهائي.",
  totalSteps: APPEAL_BRIEF_STEP_DEFS.length,
  stepLabels: APPEAL_BRIEF_STEP_DEFS.map(step => step.label),

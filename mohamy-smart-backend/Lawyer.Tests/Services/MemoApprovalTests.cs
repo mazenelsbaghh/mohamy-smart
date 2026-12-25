@@ -96,17 +96,18 @@ public class MemoApprovalTests
         access.Setup(x => x.ValidateAsync(caseId, "owner", false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<bool>.Success(data: true));
         var service = new DraftAutoSaveService(unit, NullLogger<DraftAutoSaveService>.Instance, access.Object);
-        var approval = new SaveWorkflowDraftRequest { Payload = JsonSerializer.SerializeToElement(new { memoHtml = "version one", isApproved = true }) };
+        var approval = new SaveWorkflowDraftRequest { Payload = JsonSerializer.SerializeToElement(new { memoHtml = "version one", appliedReview = "review/v1", isApproved = true, outputs = new Dictionary<string, string> { ["5"] = "uncorrected" } }) };
         var first = await service.SaveDraftAsync(caseId, 5, approval, "owner", default);
         first.Succeeded.Should().BeTrue();
         var retry = await service.SaveDraftAsync(caseId, 5, approval, "owner", default);
         retry.Succeeded.Should().BeTrue();
         var snapshot = await fixture.DbContext.WorkflowSnapshots.SingleAsync();
-        snapshot.OutputsJson.Should().Contain("version one");
+        snapshot.OutputsJson.Should().Contain("version one").And.NotContain("uncorrected");
         var edit = await service.SaveDraftAsync(caseId, 5, new SaveWorkflowDraftRequest { Payload = "version two" }, "owner", default);
         edit.Succeeded.Should().BeTrue();
         var job = await fixture.DbContext.AiJobs.SingleAsync();
         using var result = JsonDocument.Parse(job.ResultJson!);
+        result.RootElement.GetProperty("appliedReview").GetString().Should().Be("review/v1");
         result.RootElement.GetProperty("isApproved").GetBoolean().Should().BeFalse();
         (await fixture.DbContext.WorkflowSnapshots.SingleAsync()).OutputsJson.Should().Be(snapshot.OutputsJson);
     }

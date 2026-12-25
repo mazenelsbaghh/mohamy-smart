@@ -1,3 +1,4 @@
+import usePageTitle from '../../hooks/usePageTitle';
 import { planSelection } from './planSelection';
 import { otpResendSeconds, readOtpCooldown, rememberPhoneVerificationCooldown } from './useOtpCooldown';
 import AccountField from './AccountField';
@@ -24,6 +25,7 @@ function registrationConflictField(message: string) {
 }
 
 const SignUp = () => {
+  usePageTitle('إنشاء حساب جديد');
  const location = useLocation();
  const plan = planSelection(location.search);
  const detailsToCorrect = (location.state as { signUpDetails?: SignUpDetails } | null)?.signUpDetails;

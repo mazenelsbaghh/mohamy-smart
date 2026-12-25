@@ -14,7 +14,7 @@ import type { AiJob } from '../../../redux/aiJobs/aiJobsSlice';
 import thunkGetAllAiJobs from '../../../redux/aiJobs/thunk/thunkGetAllAiJobs';
 import { getAiJobProgressLabel, getWorkflowIdForAiJob, isActiveAiJob } from '../../../redux/aiJobs/workflowJobMetadata';
 import { WORKFLOW_THUNKS_MAP, isWorkflowCompleted as sharedIsWorkflowCompleted, buildWorkflowHref as sharedBuildHref } from'../../../redux/shared/workflowUtils';
-import { buildWorkflowSnapshotPayload } from '../../../redux/shared/workflowSnapshotUtils';
+import { buildWorkflowSnapshotPayload, isSameWorkflowType } from '../../../redux/shared/workflowSnapshotUtils';
 
 import api from '../../../APIs/api';
 import type { DraftWorkflowState } from'../../../redux/shared/workflowTypes';
@@ -237,7 +237,7 @@ const CaseAnalysis = ({ caseId, workflowState }: { caseId: string; workflowState
            const completed = draft ? isWorkflowCompletedLocal(draft.key, draft.state) : false;
            const inProgress = Boolean(draft && !completed);
            const snapshotCount = dbSnapshots.filter(snapshot =>
-             snapshot.workflowType === catalogItem.id && snapshot.caseId === caseId).length;
+             isSameWorkflowType(snapshot.workflowType, catalogItem.id) && snapshot.caseId === caseId).length;
            const versionCount = snapshotCount + (draft ? 1 : 0);
            const status = activeJob ? 'جارٍ التنفيذ' : completed ? 'منجزة' : inProgress ? 'مسودة' : 'لم تبدأ';
            const actionLabel = activeJob ? activeJobLabel ?? 'جاري التنفيذ'

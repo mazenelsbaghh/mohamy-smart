@@ -1,6 +1,7 @@
 using Lawyer.Application.Common.Interface;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using System;
 using System.Collections.Generic;
@@ -12,16 +13,36 @@ namespace Lawyer.Infrastructure.Services
 {
 	public class FileUploadService : IFileUploadService
 	{
-		private readonly IWebHostEnvironment _env;
+		private readonly string _root;
+		// Uploads used to live under wwwroot. Files not moved yet are still found there.
+		private readonly string? _legacyRoot;
 
 		private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
 		{
-			".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png"
+			".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png", ".webp"
 		};
 
-		public FileUploadService(IWebHostEnvironment env)
+		public FileUploadService(IWebHostEnvironment env, IConfiguration configuration)
 		{
-			_env = env;
+			var configured = configuration["Storage:UploadsPath"];
+			_root = Path.GetFullPath(string.IsNullOrWhiteSpace(configured)
+				? Path.Combine(env.ContentRootPath, "App_Data", "uploads")
+				: configured);
+			_legacyRoot = string.IsNullOrEmpty(env.WebRootPath) ? null : Path.GetFullPath(Path.Combine(env.WebRootPath, "uploads"));
+		}
+
+		public string? FindStoredFile(string? storedPath)
+		{
+			const string prefix = "/uploads/";
+			if (storedPath is null || !storedPath.StartsWith(prefix, StringComparison.Ordinal)) return null;
+
+			foreach (var root in new[] { _root, _legacyRoot })
+			{
+				if (root is null) continue;
+				var path = Path.GetFullPath(Path.Combine(root, storedPath[prefix.Length..]));
+				if (path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(path)) return path;
+			}
+			return null;
 		}
 
 		private static string SanitizeFileName(string rawFileName)
@@ -46,11 +67,7 @@ namespace Lawyer.Infrastructure.Services
 
 			ValidateFileExtension(file.FileName);
 
-			var rootPath = _env.WebRootPath;
-			if (string.IsNullOrEmpty(rootPath))
-				throw new InvalidOperationException("Root path is not configured.");
-
-			var uploadsFolder = Path.Combine(rootPath, "uploads", "clients", clientId);
+			var uploadsFolder = Path.Combine(_root, "clients", clientId);
 			Directory.CreateDirectory(uploadsFolder);
 
 			var safeFileName = SanitizeFileName(file.FileName);
@@ -75,11 +92,7 @@ namespace Lawyer.Infrastructure.Services
 
 			ValidateFileExtension(file.FileName);
 
-			var rootPath = _env.WebRootPath;
-			if (string.IsNullOrEmpty(rootPath))
-				throw new InvalidOperationException("Root path is not configured.");
-
-			var uploadsFolder = Path.Combine(rootPath, "uploads", folderName);
+			var uploadsFolder = Path.Combine(_root, folderName);
 			Directory.CreateDirectory(uploadsFolder);
 
 			var safeFileName = SanitizeFileName(file.FileName);

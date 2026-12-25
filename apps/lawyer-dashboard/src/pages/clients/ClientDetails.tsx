@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { OfficeButton, OfficeHeader, OfficeTabs } from '../../components/office/OfficeUI';
 import usePageTitle from '../../hooks/usePageTitle';
 import { useDirectoryRowFocus } from '../../hooks/useDirectoryRowFocus';
@@ -22,7 +23,8 @@ import { FiEye, FiTrash2 } from 'react-icons/fi';
 import { MdOutlineFilePresent } from 'react-icons/md';
 import { HiOutlineDocumentText } from 'react-icons/hi';
 import DocumentHandoffTab from './tabs/DocumentHandoffTab';
-import FinancialsTab from './tabs/FinancialsTab';
+import ClientOverview from '../office/ClientOverview';
+import Register from '../office/Register';
 import { Tooltip } from '@heroui/react';
 import '../../components/office/OfficeRecordTable.css';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
@@ -75,6 +77,7 @@ const detailTabs = [
  { key: 'accounts', label: 'الحسابات' },
  { key: 'documents', label: 'المستندات' },
  { key: 'powers-of-attorney', label: 'التوكيلات' },
+ { key: 'contacts', label: 'التواصل والطلبات' },
 ] as const;
 const detailTabLabels = detailTabs.map(option => option.label);
 const clientFileClassName = 'client-details office-page office-reference-frame office-reference-tabs';
@@ -109,6 +112,7 @@ const ClientDetails = ({ id }: { id?: string }) => {
    else next.set('tab', detailTabs[index].key);
    setParams(next, { replace: true, state });
  };
+ const [handoffRevision, updateHandoffs] = useState(0);
  const [isEditing, setIsEditing] = useState(false);
  const [editFailed, setEditFailed] = useState(false);
   const [cancelPoaTarget, setCancelPoaTarget] = useState<TClientPOA | null>(null);
@@ -231,6 +235,7 @@ const ClientDetails = ({ id }: { id?: string }) => {
    <div><dt>القضايا النشطة</dt><dd>{activeCasesCount.toLocaleString('ar-EG')}</dd></div>
    <div><dt>القضايا المغلقة</dt><dd>{closedCasesCount.toLocaleString('ar-EG')}</dd></div>
  </dl>
+ {tab===0 && <ClientOverview key={clientDetails.id} id={clientDetails.id} phone={clientDetails.phoneNumber} name={clientDetails.clientName}/>}
  <OfficeTabs labels={detailTabLabels} active={tab} onChange={changeTab}/>
  <div className="office-client-tabs">
 
@@ -264,7 +269,7 @@ const ClientDetails = ({ id }: { id?: string }) => {
 
  <section hidden={tab!==3} className="office-panel client-poa-panel">
    <h2>توكيلات الموكل{poaLoading === 'succeeded' && ` (${clientPOAs.length.toLocaleString('ar-EG')})`}</h2>
-   {!clientPOAs.length && poaLoading === 'pending' ? <p role="status">جارٍ تحميل التوكيلات…</p> :
+   {!clientPOAs.length && poaLoading === 'pending' ? <OfficePlaceholder label="جارٍ تحميل التوكيلات…" /> :
    !clientPOAs.length && poaLoading === 'failed' ? (
      <div className="office-choice-notice">
        <p role="alert">تعذّر تحميل التوكيلات.</p>
@@ -394,8 +399,10 @@ const ClientDetails = ({ id }: { id?: string }) => {
  </section>
 
  <div className="client-support-panels">
- {(tab===0 || tab===2) && <DocumentHandoffTab key={clientDetails.id} clientId={clientDetails.id}/>}
- {tab===1 && <FinancialsTab clientId={clientDetails.id} clientName={clientDetails.clientName}/>}
+ {(tab===1 || tab===2 || tab===4) && <Register key={clientDetails.id + '-' + tab}
+   section={tab===1 ? 'money' : tab===2 ? 'originals' : 'contacts'}
+   client={{ clientId:clientDetails.id, clientName:clientDetails.clientName }} changed={() => updateHandoffs(n => n+1)}/>}
+ {(tab===0 || tab===2) && <DocumentHandoffTab key={clientDetails.id + '-' + handoffRevision} clientId={clientDetails.id}/>}
  </div>
  </div>
  </div>

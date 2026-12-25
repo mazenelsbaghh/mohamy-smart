@@ -1,3 +1,4 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { Container, CustomTable } from'@mohamy/shared-ui';
 import { useEffect, useState } from"react";
 import { useParams, useNavigate } from"react-router-dom";
@@ -7,7 +8,6 @@ import HeadTitle from"../../components/public/headTitle/HeadTitle";
 import StatsCard from"../../components/public/statsCards/StatsCard";
 import SubTitle from"../../components/public/subTitle/SubTitle";
 
-import { Spinner } from"@heroui/react";
 import { FaDollarSign, FaRobot, FaFileAlt, FaChartBar } from"react-icons/fa";
 import { GoArrowRight } from"react-icons/go";
 import { IoChevronDownOutline } from"react-icons/io5";
@@ -42,7 +42,7 @@ const LawyerUsageDetail = () => {
  const navigate = useNavigate();
  const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
  const [expandedWorkflowKey, setExpandedWorkflowKey] = useState<string | null>(null);
- const { lawyerDetail, isLoadingLawyerDetail, dateFrom, dateTo } = useAppSelector(
+ const { lawyerDetail, isLoadingLawyerDetail, requests, dateFrom, dateTo } = useAppSelector(
  (state) => state.aiUsage
  );
 
@@ -64,9 +64,13 @@ const LawyerUsageDetail = () => {
  <section className="ai-usage">
  <Container>
  <HeadTitle title="تفاصيل استخدام المحامي" />
- <div className="flex justify-center items-center min-h-[50vh]">
- <Spinner size="lg" color="primary" />
- </div>
+ {!isLoadingLawyerDetail && requests.lawyerDetail && id ? (
+   <p role="alert">تعذّر تحميل تفاصيل الاستخدام.{' '}
+     <button className="office-link" onClick={() => dispatch(fetchLawyerUsageDetail({
+       lawyerId: id, from: dateFrom || undefined, to: dateTo || undefined,
+     }))}>إعادة المحاولة</button>
+   </p>
+ ) : <LoadingState variant="cards" message="تحميل تفاصيل الاستخدام" />}
  </Container>
  </section>
  );
@@ -136,7 +140,7 @@ const LawyerUsageDetail = () => {
  </div>
 
  <div className="w-full mt-5">
- <SubTitle title="اتجاه التكاليف اليومية :" />
+ <SubTitle title="اتجاه التكاليف اليومية" />
  {dailyTableData.length > 0 ? (
  <div className="daily-chart-container">
  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
@@ -144,7 +148,7 @@ const LawyerUsageDetail = () => {
  <CartesianGrid strokeDasharray="3 3" />
  <XAxis dataKey="date" tick={{ fontSize: 12 }} tickFormatter={fmtDate} />
  <YAxis tick={{ fontSize: 12 }} />
- <Tooltip formatter={(value: number) => `$${value.toFixed(4)}`} />
+ <Tooltip formatter={(value) => typeof value === 'number' ? `$${value.toFixed(4)}` : '—'} />
  <Legend />
  <Line type="monotone" dataKey="aiCost" name="AI" stroke="#34BF49" strokeWidth={2} dot={false} />
  <Line type="monotone" dataKey="ocrCost" name="OCR" stroke="#06B6D4" strokeWidth={2} dot={false} />
@@ -157,7 +161,7 @@ const LawyerUsageDetail = () => {
  </div>
 
  <div className="w-full mt-5">
- <SubTitle title="تفصيل التكاليف اليومية :" />
+ <SubTitle title="تفصيل التكاليف اليومية" />
  {dailyTableData.length > 0 ? (
  <CustomTable data={dailyTableData} columns={dailyColumns} />
  ) : (
@@ -166,7 +170,7 @@ const LawyerUsageDetail = () => {
  </div>
 
  <div className="w-full mt-5">
- <SubTitle title="تفصيل القضايا والمسارات :" />
+ <SubTitle title="تفصيل القضايا والمسارات" />
  {(lawyerDetail.perCaseWorkflows || []).length > 0 ? (
  <div className="flex flex-col gap-3">
  {(lawyerDetail.perCaseWorkflows || []).map((caseWorkflow) => {
@@ -175,7 +179,7 @@ const LawyerUsageDetail = () => {
  <div key={caseWorkflow.caseId} className="ai-usage-panel">
  <button
  type="button"
- className="w-full flex items-center justify-between gap-4 text-end"
+ className="w-full flex items-center justify-between gap-4 text-start"
  onClick={() => {
  setExpandedCaseId(isCaseExpanded ? null : caseWorkflow.caseId);
  setExpandedWorkflowKey(null);
@@ -201,7 +205,7 @@ const LawyerUsageDetail = () => {
  <div key={workflowId} className="rounded-2xl border app-border bg-[#FCFCFD] p-4">
  <button
  type="button"
- className="w-full flex items-center justify-between gap-3 text-end"
+ className="w-full flex items-center justify-between gap-3 text-start"
  onClick={() => setExpandedWorkflowKey(isWorkflowExpanded ? null : workflowId)}
  >
  <div className="flex flex-col items-start">
@@ -253,7 +257,7 @@ const LawyerUsageDetail = () => {
  {/* ─── Standalone workflows (e.g., Contract Generation) ─── */}
  {(lawyerDetail.standaloneCosts || []).length > 0 && (
  <div className="w-full mt-5">
- <SubTitle title="مسارات مستقلة (العقود وغيرها) :" />
+ <SubTitle title="مسارات مستقلة (العقود وغيرها)" />
  <div className="flex flex-col gap-3">
  {(lawyerDetail.standaloneCosts || []).map((workflow) => {
  const workflowId = `standalone-${workflow.workflowKey}`;
@@ -262,7 +266,7 @@ const LawyerUsageDetail = () => {
  <div key={workflowId} className="ai-usage-panel">
  <button
  type="button"
- className="w-full flex items-center justify-between gap-3 text-end"
+ className="w-full flex items-center justify-between gap-3 text-start"
  onClick={() => setExpandedWorkflowKey(isExpanded ? null : workflowId)}
  >
  <div className="flex flex-col items-start">
@@ -305,7 +309,7 @@ const LawyerUsageDetail = () => {
  )}
 
  <div className="w-full mt-5">
- <SubTitle title="تفصيل النماذج :" />
+ <SubTitle title="تفصيل النماذج" />
  {modelTableData.length > 0 ? (
  <CustomTable data={modelTableData} columns={modelColumns} />
  ) : (

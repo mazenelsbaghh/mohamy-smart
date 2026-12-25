@@ -66,22 +66,22 @@ namespace Lawyer.Application.Services
             Step2Output = w.Step2Output,
             Step3Output = w.Step3Output,
             Step4Output = w.Step4Output,
-            CreatedAt = w.CreatedAt,
-            UpdatedAt = w.UpdatedAt,
+            CreatedAt = DateTime.SpecifyKind(w.CreatedAt, DateTimeKind.Utc),
+            UpdatedAt = DateTime.SpecifyKind(w.UpdatedAt, DateTimeKind.Utc),
             RunId = w.RunId,
             CurrentAccessibleStep = w.CurrentAccessibleStep,
             LastCompletedStep = w.LastCompletedStep,
-            IsReadOnly = w.Status != WorkflowStatus.InProgress
+            IsReadOnly = w.Status == WorkflowStatus.Abandoned
         };
         protected override string BuildPreviousStepsContext(RulingAnalysisWorkflow workflow, int currentStep)
         {
             var sb = new System.Text.StringBuilder();
             if (currentStep > 1 && !string.IsNullOrWhiteSpace(workflow.Step1Output))
-                sb.AppendLine($"--- ناتج الخطوة 1 (تحليل منطوق الحكم — التهم والنقاط المقضي بها) ---\n{workflow.Step1Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 1 (تحليل منطوق الحكم — التهم والنقاط المقضي بها) ---\n{AnalysisHelpers.PromptOutput(workflow.Step1Output)}\n");
             if (currentStep > 2 && !string.IsNullOrWhiteSpace(workflow.Step2Output))
-                sb.AppendLine($"--- ناتج الخطوة 2 (تحليل أسباب الحكم — المنطق القضائي والأدلة المستند إليها) ---\n{workflow.Step2Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 2 (تحليل أسباب الحكم — المنطق القضائي والأدلة المستند إليها) ---\n{AnalysisHelpers.PromptOutput(workflow.Step2Output)}\n");
             if (currentStep > 3 && !string.IsNullOrWhiteSpace(workflow.Step3Output))
-                sb.AppendLine($"--- ناتج الخطوة 3 (تقييم عيوب الحكم — نوع العيب ودرجة جسامته) ---\n{workflow.Step3Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 3 (تقييم عيوب الحكم — نوع العيب ودرجة جسامته) ---\n{AnalysisHelpers.PromptOutput(workflow.Step3Output)}\n");
             return sb.ToString();
         }
 

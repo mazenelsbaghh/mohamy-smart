@@ -34,7 +34,8 @@ export function AiPointConfirmDialog({
       title={titleByIntent[repeatIntent]} appearance="office">
       <div className="office-save-facts" dir="rtl" aria-busy={isSubmitting}>
         <div className="grid gap-2">
-          <p>تُخصم {pointsLabel} من رصيدك عند اكتمال النتيجة بنجاح. المحاولة غير الناجحة مجانية.</p>
+          <p>إعادة التوليد تكلف {pointCost > 0 ? pointsLabel : 'نقطة واحدة'} عند النجاح.</p>
+          {repeatIntent !== 'RetryAfterFailure' && <p>النتيجة الجديدة هتحل محل النص الحالي عند النجاح. احتفظ بأي تعديلات محتاجها.</p>}
           {balance && <p className="text-[var(--office-muted)]">الرصيد المتاح الآن: {balance.available} نقطة</p>}
         </div>
         <div className="office-save-actions">

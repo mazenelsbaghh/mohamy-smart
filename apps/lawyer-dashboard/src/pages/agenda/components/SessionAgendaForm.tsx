@@ -1,3 +1,4 @@
+import { appointmentInstant } from '../agendaDates';
 import { useEffect, useImperativeHandle, useState } from 'react';
 import { useForm, useWatch, type SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -49,6 +50,7 @@ export default function SessionAgendaForm({ caseId, previousSessions, onCancel, 
     });
   useImperativeHandle(ref, () => ({ getDraft: getValues }), [getValues]);
 
+  const status = useWatch({ control, name: 'status' });
   const previousSessionId = useWatch({ control, name: 'previousSessionId' });
   const sessionOptions = previousSessions.filter(item => item.type === 'Session' && item.id !== initialSession?.id);
   const previousSessionAvailable = sessionOptions.some(item => item.id === previousSessionId);
@@ -66,8 +68,8 @@ export default function SessionAgendaForm({ caseId, previousSessions, onCancel, 
     setFailed(false);
     const item = {
       ...data,
-      date: new Date(data.date).toISOString(),
-      endDate: data.endDate ? new Date(data.endDate).toISOString() : null,
+      date: appointmentInstant(data.date),
+      endDate: data.endDate ? appointmentInstant(data.endDate) : null,
       caseId,
     };
 
@@ -95,6 +97,8 @@ export default function SessionAgendaForm({ caseId, previousSessions, onCancel, 
           endDate: register('endDate'),
           status: register('status'),
         }} />
+        {status !== initialSession?.status && (status === 'Completed' || status === 'Postponed') &&
+          <p role="status">متابعة المكتب · {status === 'Completed' ? 'متابعة قرار الجلسة' : 'تأكيد موعد التأجيل'} بعد الحفظ.</p>}
         <div className="agenda-form-pair">
           <AgendaField label="نوع الجلسة" error={errors.sessionType?.message}>
             {attributes => (
@@ -132,7 +136,7 @@ export default function SessionAgendaForm({ caseId, previousSessions, onCancel, 
                     <option value="">اختر جلسة سابقة</option>
                     {missingSavedSession && <option value={savedPreviousSession ?? ''}>الجلسة المرتبطة بالموعد</option>}
                     {sessionOptions.map(item => (
-                      <option key={item.id} value={item.id}>{item.title} · {new Date(item.date).toLocaleDateString('ar-EG')}</option>
+                      <option key={item.id} value={item.id}>{item.title} · {new Date(item.date).toLocaleDateString('ar-EG', {timeZone:'Africa/Cairo'})}</option>
                     ))}
                   </select>
                 )}

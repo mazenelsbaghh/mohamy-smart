@@ -199,5 +199,7 @@ export interface AiUsageState {
  error: string | null;
  dateFrom: string | null;
  dateTo: string | null;
- lastFetchedAt: number | null;
+ lawyerPages: number;
+ lawyerCount: number;
+ requests: Partial<Record<'summary' | 'modelUsage' | 'lawyers' | 'lawyerDetail', string>>;
 }

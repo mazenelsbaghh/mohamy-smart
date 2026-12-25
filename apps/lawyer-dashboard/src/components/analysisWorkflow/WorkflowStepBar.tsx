@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { AutoSaveButton } from './AutoSaveButton';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { IoArrowBackOutline } from 'react-icons/io5';
@@ -11,6 +11,7 @@ type WorkflowStepBarProps = {
  steps: Step[];
  active: number;
  workflowTitle?: string;
+ historyAction?: ReactNode;
  isAutoSaving: boolean;
  autoSaveError: string | null;
  lastSavedAt: string | null;
@@ -27,6 +28,7 @@ const WorkflowStepBar = ({
   steps,
   active,
   workflowTitle,
+  historyAction,
   isAutoSaving,
   autoSaveError,
   lastSavedAt,
@@ -111,7 +113,7 @@ const WorkflowStepBar = ({
             <IoArrowBackOutline className="rotate-180" aria-hidden/>العودة لملف القضية
           </button>
         )}
-        <span className="office-step-position">المرحلة {humanStep.toLocaleString('ar-EG')} من {total.toLocaleString('ar-EG')}</span>
+        {historyAction}
         {resolvedRunStatus !== 'current' && (
           <span className={`office-workflow-version text-xs font-bold px-2.5 py-1 rounded-lg border ${status.className}`}>
             {status.text}

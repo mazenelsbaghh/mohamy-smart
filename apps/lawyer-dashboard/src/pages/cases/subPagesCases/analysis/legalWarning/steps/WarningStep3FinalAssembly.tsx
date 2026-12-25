@@ -71,7 +71,7 @@ const WarningStep3FinalAssembly = ({ selectedFacts, prevStep }: TWarningStep3Pro
  currentStepIndex={2}
  >
   {finalDocument && (
-   <WorkflowDraftReview
+   <WorkflowDraftReview run={workflow.runId ?? workflow.workflowId ?? caseId}
     key={workflow.snapshotId ?? workflow.runId ?? workflow.workflowId}
     title="الإنذار الرسمي النهائي"
     name="إنذار"

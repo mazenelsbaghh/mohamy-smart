@@ -1,3 +1,5 @@
+import { LoadingState } from '@mohamy/shared-ui';
+import WaitStatus from '../analysisWorkflow/WaitStatus';
 import { useId } from 'react';
 import { Check, CircleAlert, Info } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -73,11 +75,9 @@ export function WorkflowOpeningLoader({ failure, onRetry }: { failure?: Workflow
   if (failure) return <WorkflowOpeningError failure={failure} onRetry={onRetry} />;
 
   return (
-    <SmartAnalysisLoader
-      title="جارٍ تجهيز مساحة العمل"
-      subtitle="جارٍ استرجاع بيانات القضية."
-      showSafeNavigateBanner={false}
-    />
+    <div role="progressbar" aria-label="جارٍ تجهيز مساحة العمل">
+      <LoadingState variant="text" message="جارٍ استرجاع بيانات القضية." />
+    </div>
   );
 }
 
@@ -132,6 +132,7 @@ export default function SmartAnalysisLoader({
     <section className="office-panel office-analysis-loading" aria-labelledby={headingId} dir="rtl">
       <div role="status">
         <h2 id={headingId}>{isReconnecting ? 'جارٍ إعادة الاتصال بالتحليل' : displayTitle}</h2>
+        <WaitStatus queued={jobStatus === 'Queued'} />
         <p>{isReconnecting ? 'جارٍ استرجاع حالة التحليل السابق.' : subtitle}</p>
       </div>
       <div className="office-auto-progress-track office-analysis-loading-track" role="progressbar" aria-labelledby={headingId}>

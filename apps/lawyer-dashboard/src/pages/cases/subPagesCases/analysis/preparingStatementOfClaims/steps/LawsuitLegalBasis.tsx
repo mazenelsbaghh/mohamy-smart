@@ -107,7 +107,7 @@ const LawsuitLegalBasis = ({ caseId, nextStep, prevStep, caseType, selectedFacts
 
  {data && (
  <div className="flex flex-col gap-2">
- <AnalysisStageActionButton label="الانتقال إلى الطلبات" icon={IoArrowBackOutline} onClick={nextStep} />
+ <AnalysisStageActionButton label="راجع الطلبات" icon={IoArrowBackOutline} onClick={nextStep} />
  <AnalysisStageActionButton label="العودة إلى موضوع الدعوى" icon={IoArrowForwardOutline} onClick={prevStep} variant="secondary" />
  </div>
  )}
@@ -126,15 +126,15 @@ const LawsuitLegalBasis = ({ caseId, nextStep, prevStep, caseType, selectedFacts
  </ul> : <p>لم ترد نصوص قانونية في النتيجة.</p>}
  </AnalysisStageSectionCard>
 
- <AnalysisStageSectionCard label="أحكام النقض">
+ <AnalysisStageSectionCard label="الأحكام القضائية">
  {data.cassationRulings.length ? <ul className="divide-y divide-[var(--office-line)]" role="list">
  {data.cassationRulings.map(ruling => (
    <LegalReferenceEntry key={ruling.id}
-     title={[ruling.court, ruling.appealNumber && `الطعن رقم ${ruling.appealNumber}`,
-       ruling.judicialYear && `السنة القضائية ${ruling.judicialYear}`].filter(Boolean).join(' · ') || 'حكم نقض'}
+     title={[ruling.court, ruling.appealNumber && `${ruling.court?.includes('الدستورية') ? 'القضية' : 'الطعن'} رقم ${ruling.appealNumber}`,
+       ruling.judicialYear && `السنة القضائية ${ruling.judicialYear}`].filter(Boolean).join(' · ') || 'حكم قضائي'}
      text={ruling.rulingText} sessionDate={ruling.sessionDate} applicationNotes={ruling.applicationNotes} />
  ))}
- </ul> : <p>لم ترد أحكام نقض في النتيجة.</p>}
+ </ul> : <p>لم ترد أحكام قضائية في النتيجة.</p>}
  </AnalysisStageSectionCard>
  </>
  )}

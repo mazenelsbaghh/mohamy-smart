@@ -1,12 +1,12 @@
 import "./globals.css";
 import type { Metadata } from "next";
-import Script from "next/script";
+import AnalyticsConsent from "@/components/analyticsConsent/AnalyticsConsent";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://mohamy-smart.com'),
-  title: "محامي سمارت | المنصة القانونية الأذكى لإدارة القضايا",
-  description: "اكتشف محامي سمارت، المنصة القانونية الأولى عربياً المدعومة بالذكاء الاصطناعي. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ. طورتها شركة قانوني للتكنولوجيا الذكية (EGY Legal for Smart Technology) من الإسكندرية، مصر ✓ جرب المنصة الآن مجاناً!",
+  title: "محامي سمارت | منصة قانونية ذكية لإدارة القضايا",
+  description: "اكتشف محامي سمارت، منصة قانونية عربية مدعومة بالذكاء الاصطناعي. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ. طورتها شركة قانوني للتكنولوجيا الذكية (EGY Legal for Smart Technology) من الإسكندرية، مصر ✓ جرب المنصة الآن مجاناً!",
   keywords: [
     "محامي سمارت", "Mohamy Smart", "المنصة القانونية", "الذكاء الاصطناعي للمحامين",
     "إدارة القضايا", "تحليل المستندات القانونية", "برنامج إدارة مكاتب المحاماة",
@@ -26,8 +26,8 @@ export const metadata: Metadata = {
   creator: "EGY Legal for Smart Technology",
   publisher: "شركة قانوني للتكنولوجيا الذكية",
   openGraph: {
-    title: "محامي سمارت | المنصة القانونية الأذكى لإدارة القضايا",
-    description: "اكتشف محامي سمارت، المنصة القانونية الأولى عربياً. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ بالذكاء الاصطناعي ✓ جرب المنصة الآن مجاناً!",
+    title: "محامي سمارت | منصة قانونية ذكية لإدارة القضايا",
+    description: "اكتشف محامي سمارت، منصة قانونية عربية. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ بالذكاء الاصطناعي ✓ جرب المنصة الآن مجاناً!",
     locale: "ar_EG",
     type: "website",
     url: process.env.NEXT_PUBLIC_SITE_URL || 'https://mohamy-smart.com',
@@ -44,8 +44,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "محامي سمارت | المنصة القانونية الأذكى لإدارة القضايا",
-    description: "اكتشف محامي سمارت، المنصة القانونية الأولى عربياً. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ بالذكاء الاصطناعي ✓ جرب المنصة الآن مجاناً!",
+    title: "محامي سمارت | منصة قانونية ذكية لإدارة القضايا",
+    description: "اكتشف محامي سمارت، منصة قانونية عربية. أدر قضاياك وموكليك، وحلل المستندات المعقدة في ثوانٍ بالذكاء الاصطناعي ✓ جرب المنصة الآن مجاناً!",
     images: ["/images/og-image.png"],
   },
   alternates: {
@@ -77,7 +77,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                   "width": 512,
                   "height": 512
                 },
-                "description": "شركة قانوني للتكنولوجيا الذكية (EGY Legal for Smart Technology) هي شركة تكنولوجيا قانونية مصرية متخصصة في تطوير الحلول القانونية الذكية المدعومة بالذكاء الاصطناعي. طورت منصة محامي سمارت، أول منصة قانونية عربية بالذكاء الاصطناعي لدعم المحامين والمكاتب القانونية في مصر والوطن العربي.",
+                "description": "شركة قانوني للتكنولوجيا الذكية (EGY Legal for Smart Technology) هي شركة تكنولوجيا قانونية مصرية متخصصة في تطوير الحلول القانونية الذكية المدعومة بالذكاء الاصطناعي. طورت منصة محامي سمارت، منصة قانونية عربية بالذكاء الاصطناعي لدعم المحامين والمكاتب القانونية في مصر والوطن العربي.",
                 "foundingLocation": {
                   "@type": "Place",
                   "name": "الإسكندرية، مصر"
@@ -105,7 +105,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                   "name": "مصر والوطن العربي"
                 },
                 "knowsAbout": ["القانون المصري", "الذكاء الاصطناعي القانوني", "إدارة القضايا", "تحليل المستندات القانونية", "LegalTech"],
-                "slogan": "المنصة القانونية الأذكى لإدارة القضايا",
+                "slogan": "منصة قانونية ذكية لإدارة القضايا",
                 "sameAs": [
                   "https://www.instagram.com/mohamysmart",
                   "https://www.tiktok.com/@mohamysmart",
@@ -119,7 +119,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 "name": "محامي سمارت",
                 "alternateName": "Mohamy Smart",
                 "url": "https://mohamy-smart.com",
-                "description": "أول منصة قانونية عربية مدعومة بالذكاء الاصطناعي لمساعدة المحامين في إدارة القضايا وتحليل المستندات القانونية وصياغة المذكرات.",
+                "description": "منصة قانونية عربية مدعومة بالذكاء الاصطناعي لمساعدة المحامين في إدارة القضايا وتحليل المستندات القانونية وصياغة المذكرات.",
                 "publisher": { "@id": "https://mohamy-smart.com/#organization" },
                 "inLanguage": ["ar", "en"]
               },
@@ -140,7 +140,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                   "مساعد ذكي بالذكاء الاصطناعي للاستشارات القانونية",
                   "صياغة المستندات القانونية تلقائياً",
                   "تحليل الأحكام واستخراج الدفوع",
-                  "تشفير عالي المستوى لحماية البيانات",
+                  "اتصال مشفر (HTTPS) بين جهازك والمنصة",
                   "واجهة عربية سهلة الاستخدام",
                   "تحديثات مستمرة بأحدث القوانين المصرية"
                 ],
@@ -183,55 +183,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
       </head>
       <body className="font-sans antialiased" suppressHydrationWarning>
-        {/* Google Tag Manager (noscript) */}
-        <noscript>
-          <iframe 
-            src="https://www.googletagmanager.com/ns.html?id=GTM-WBNZD2VV"
-            height="0" 
-            width="0" 
-            style={{ display: "none", visibility: "hidden" }}
-          />
-        </noscript>
-
-        {/* Google Tag Manager */}
-        <Script id="google-tag-manager" strategy="afterInteractive">
-          {`
-            (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-            new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-            j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-            'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-            })(window,document,'script','dataLayer','GTM-WBNZD2VV');
-          `}
-        </Script>
-
-        {/* Google Analytics GA4 */}
-        <Script
-          src="https://www.googletagmanager.com/gtag/js?id=G-9VPDK0NFCP"
-          strategy="afterInteractive"
-        />
-        <Script id="google-analytics" strategy="afterInteractive">
-          {`
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-            gtag('config', 'G-9VPDK0NFCP');
-          `}
-        </Script>
-
-        {/* Microsoft Clarity */}
-        <Script id="microsoft-clarity" strategy="afterInteractive">
-          {`
-            (function(c,l,a,r,i,t,y){
-                c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-                t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-                y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-            })(window, document, "clarity", "script", "wh5i9rud1u");
-          `}
-        </Script>
-
         <Providers>
           {children}
         </Providers>
+        <AnalyticsConsent />
       </body>
     </html>
   );

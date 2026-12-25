@@ -18,11 +18,16 @@ namespace Lawyer.Infrastructure.Persistence
 		public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 		
 
+		public DbSet<UserSession> UserSessions { get; set; } = null!;
 		public DbSet<Otp> Otps { get; set; } = null!;
 		public DbSet<AccessToken> AccessTokens { get; set; } = null!;
-		public DbSet<Subscription> Subscriptions { get; set; } = null!;
+		public DbSet<OfficeDigestPreference> OfficeDigestPreferences { get; set; } = null!;
+        public DbSet<CashCount> CashCounts { get; set; } = null!;
+        public DbSet<OfficePolicy> OfficePolicies { get; set; } = null!;
+        public DbSet<Subscription> Subscriptions { get; set; } = null!;
 		public DbSet<LawyerSubscription> LawyerSubscriptions { get; set; } = null!;
 		public DbSet<CaseType> CaseTypes { get; set; } = null!;
+		public DbSet<CaseSourceDocument> CaseSourceDocuments { get; set; } = null!;
 		public DbSet<Case> Cases { get; set; } = null!;
 		public DbSet<InternalRegulation> InternalRegulations { get; set; } = null!;
 		public DbSet<CaseInternalRegulation> CaseInternalRegulations { get; set; } = null!;
@@ -37,12 +42,18 @@ namespace Lawyer.Infrastructure.Persistence
 		public DbSet<LawSuitCassationRuling> LawSuitCassationRulings { get; set; } = null!;
 		public DbSet<LawSuitRequest> LawSuitRequests { get; set; } = null!;
 		public DbSet<Client> Clients { get; set; } = null!;
+		public DbSet<FeeInstallment> FeeInstallments { get; set; } = null!;
+		public DbSet<OfficeCashEntry> OfficeCashEntries { get; set; } = null!;
+		public DbSet<OriginalDocument> OriginalDocuments { get; set; } = null!;
+		public DbSet<ClientContact> ClientContacts { get; set; } = null!;
+		public DbSet<OfficeActivity> OfficeActivities { get; set; } = null!;
 		public DbSet<LawyerTask> LawyerTasks { get; set; } = null!;
 		public DbSet<Payment> Payments { get; set; } = null!;
 		public DbSet<Notification> Notifications { get; set; } = null!;
 		public DbSet<ContactRequest> ContactRequests { get; set; } = null!;
 		public DbSet<EmailDeliveryFailure> EmailDeliveryFailures { get; set; } = null!;
 		public DbSet<AccountEmailEvent> AccountEmailEvents { get; set; } = null!;
+		public DbSet<WorkflowExecution> WorkflowExecutions { get; set; } = null!;
 		public DbSet<AiJob> AiJobs { get; set; } = null!;
 		public DbSet<AiPointTransaction> AiPointTransactions { get; set; } = null!;
 		public DbSet<AgendaItem> AgendaItems { get; set; } = null!;
@@ -51,6 +62,7 @@ namespace Lawyer.Infrastructure.Persistence
 		public DbSet<ClientTransaction> ClientTransactions { get; set; } = null!;
 		public DbSet<PowerOfAttorney> PowerOfAttorneys { get; set; } = null!;
 		public DbSet<AiStageModelConfig> AiStageModelConfigs { get; set; } = null!;
+		public DbSet<OpenAiSettings> OpenAiSettings { get; set; } = null!;
 		public DbSet<AppealWorkflow> AppealWorkflows { get; set; } = null!;
 		public DbSet<AdminComplaintWorkflow> AdminComplaintWorkflows { get; set; } = null!;
 		public DbSet<RulingAnalysisWorkflow> RulingAnalysisWorkflows { get; set; } = null!;
@@ -64,16 +76,34 @@ namespace Lawyer.Infrastructure.Persistence
         public DbSet<WorkflowSnapshot> WorkflowSnapshots { get; set; } = null!;
         public DbSet<GuidanceDismissal> GuidanceDismissals { get; set; } = null!;
         public DbSet<ManualPhoneVerificationAudit> ManualPhoneVerificationAudits { get; set; } = null!;
+        public DbSet<AdminFollowUpEvent> AdminFollowUpEvents { get; set; } = null!;
         public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
 		{
 			ChangeTracker.DetectChanges();
-			return base.SaveChangesAsync(cancellationToken);
+			// Include the worker's status predicate in the same EF transaction as generated outputs.
+            // A cancellation or timeout that won the race rolls back every stale write.
+            foreach (var job in ChangeTracker.Entries<AiJob>().Where(e => e.State is EntityState.Unchanged or EntityState.Modified &&
+                e.Entity.Status == Lawyer.Core.Enum.AiJobStatus.Processing && e.Entity.StartedAt != null))
+                job.Property(x => x.StartedAt).IsModified = true;
+            return base.SaveChangesAsync(cancellationToken);
 		}
 
 		protected override void OnModelCreating(ModelBuilder builder)
 		{
 
 			base.OnModelCreating(builder);
+            builder.Entity<UserSession>(entity =>
+            {
+                entity.HasIndex(x => x.RefreshTokenHash).IsUnique();
+                entity.HasIndex(x => x.PreviousTokenHash);
+                entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<WorkflowExecution>(entity =>
+            {
+                entity.HasIndex(x => new { x.CaseId, x.Workflow, x.RunId }).IsUnique().HasFilter("[Archived] = 0");
+                entity.HasIndex(x => new { x.State, x.DueAt });
+                entity.HasIndex(x => new { x.UserId, x.UpdatedAt });
+            });
 			builder.HasDbFunction(() => ClientPhoneSearch.Translate(default!, default!, default!))
 				.HasName("TRANSLATE").IsBuiltIn();
 
@@ -153,13 +183,27 @@ namespace Lawyer.Infrastructure.Persistence
 				entity.HasIndex(e => new { e.CaseId, e.WorkflowType, e.WorkflowRunId });
 			});
 
-			builder.Entity<Subscription>(entity =>
+			builder.Entity<ClientTransaction>().Property(t => t.Channel).HasDefaultValue("Cash");
+            builder.Entity<ClientTransaction>().Property(t => t.Category).HasDefaultValue("General");
+            builder.Entity<OfficeCashEntry>().Property(t => t.Channel).HasDefaultValue("Cash");
+            builder.Entity<Subscription>().Property(t => t.Product).HasDefaultValue("AI");
+            builder.Entity<Subscription>(entity =>
 			{
 				entity.Property(e => e.Price).HasPrecision(18, 2);
 				entity.Property(e => e.YearlyPrice).HasPrecision(18, 2);
 			});
 
-			builder.Entity<ClientTransaction>(entity =>
+			builder.Entity<LawyerTask>().HasIndex(t => t.SourceAgendaId).IsUnique()
+                .HasFilter("[SourceAgendaId] IS NOT NULL");
+            builder.Entity<ClientTransaction>().HasOne<FeeInstallment>().WithMany()
+                .HasForeignKey(t => t.FeeInstallmentId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<FeeInstallment>().HasOne(t => t.Client).WithMany()
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<OriginalDocument>().HasOne(t => t.Client).WithMany()
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<ClientContact>().HasOne(t => t.Client).WithMany()
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<ClientTransaction>(entity =>
 			{
 				entity.Property(e => e.Amount).HasPrecision(18, 2);
 			});

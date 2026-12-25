@@ -2,19 +2,19 @@ import { OfficeButton, OfficeHeader, OfficeHomeTrail, OfficeTabs } from '../../c
 import { useDirectorySearchParams } from '../../hooks/useDirectorySearchParams';
 import { CalendarPlus } from 'lucide-react';
 import usePageTitle from '../../hooks/usePageTitle';
-import { Container } from'@mohamy/shared-ui';
+import { Container, LoadingState } from'@mohamy/shared-ui';
 import './Agenda.css';
 import './AgendaForm.css';
 import { Calendar, dateFnsLocalizer, Views, type Components, type DateRange, type Formats, type SlotInfo, type View } from "react-big-calendar";
 import { addDays, addHours, format, parse, startOfDay, startOfWeek, getDay, isSameDay } from "date-fns";
 import { arEG } from "date-fns/locale";
-import { agendaDayFromUrl, agendaDayLabel, agendaDayNumber, agendaTimeLabel, agendaWeekStartsOn } from './agendaDates';
+import { officeClock, agendaDayFromUrl, agendaDayLabel, agendaDayNumber, agendaTimeLabel, agendaWeekStartsOn } from './agendaDates';
 import { captureAgendaDraft, sessionDraftForCase, type AgendaDrafts, type AgendaFormHandle } from './agendaFormValues';
 import "./components/shadcn-big-calendar.css";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Button, useDisclosure, Spinner } from "@heroui/react";
+import { Button, useDisclosure } from "@heroui/react";
 import { OfficeRecordPicker, type OfficeOption } from '../../components/forms/OfficeRecordPicker';
 import FormModal from "../../components/ui/form/FormModal";
 import ConfirmDialog from "../../components/common/ConfirmDialog";
@@ -197,8 +197,8 @@ const AgendaPage = () => {
   // Convert agenda items to React Big Calendar events
   const rbcEvents = useMemo<AgendaCalendarEvent[]>(() => {
     return filteredItems.map((item) => {
-      const start = new Date(item.date);
-      const end = item.endDate ? new Date(item.endDate) : new Date(start.getTime() + 60 * 60 * 1000); // 1 hour duration
+      const start = officeClock(new Date(item.date));
+      const end = item.endDate ? officeClock(new Date(item.endDate)) : new Date(start.getTime() + 60 * 60 * 1000); // 1 hour duration
       return {
         id: item.id,
         title: item.title,
@@ -272,7 +272,7 @@ const AgendaPage = () => {
  };
 
  const handleFormSaved = (startDate: string) => {
- const savedDay = format(new Date(startDate), 'yyyy-MM-dd');
+ const savedDay = format(officeClock(new Date(startDate)), 'yyyy-MM-dd');
  const nextFilter = viewMode === 'calendar' && filterCase && formCase && filterCase.id !== formCase.id ? formCase : null;
  if (nextFilter) setSelectedCalendarCase(nextFilter);
  updateParams(next => {
@@ -307,7 +307,7 @@ const AgendaPage = () => {
  onDetailClose();
  refreshData();
  } catch (error) {
- throw new Error(typeof error === 'string' && error.trim() ? error : 'تعذّر حذف عنصر الأجندة. أعد المحاولة.');
+ throw new Error(typeof error === 'string' && error.trim() ? error : 'تعذّر حذف عنصر الأجندة. أعد المحاولة.', { cause: error });
  }
  };
 
@@ -322,7 +322,7 @@ const AgendaPage = () => {
  <section ref={agendaRef} className="agenda-page office-reference-frame office-reference-tabs" dir="rtl">
  <Container>
  {/* Header */}
- <OfficeHeader title="الأجندة" trail={<OfficeHomeTrail page="المواعيد"/>} action={
+ <OfficeHeader title="الأجندة" trail={<OfficeHomeTrail page="المواعيد بتوقيت القاهرة"/>} action={
  <OfficeButton ref={addAppointmentRef} icon={CalendarPlus} onClick={() => handleAddClick()}>إضافة موعد</OfficeButton>
  }/>
  {viewMode === 'calendar' && (
@@ -343,9 +343,7 @@ const AgendaPage = () => {
  <div role="alert" className="flex items-center justify-center gap-3 py-8">تعذّر تحميل المواعيد.
  <Button onPress={refreshData}>إعادة المحاولة</Button></div>
  ) : viewMode === "calendar" && loading === "pending" ? (
- <div className="flex justify-center py-12">
- <Spinner size="lg" />
- </div>
+ <LoadingState variant="calendar" message="تحميل التقويم" />
  ) : (
  <div className="flex gap-5 items-start">
  <AnimatePresence mode="wait">
@@ -360,7 +358,7 @@ const AgendaPage = () => {
  ref={calendarContainerRef}
  >
  <div style={{ height: "720px", width: "100%" }}>
- <Calendar<AgendaCalendarEvent>
+ <Calendar<AgendaCalendarEvent> getNow={() => officeClock()}
  localizer={localizer}
  events={rbcEvents}
  startAccessor="start"

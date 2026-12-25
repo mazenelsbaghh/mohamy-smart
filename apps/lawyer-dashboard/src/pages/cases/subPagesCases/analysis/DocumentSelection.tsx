@@ -1,3 +1,6 @@
+import { isSameWorkflowType } from '../../../../redux/shared/workflowSnapshotUtils';
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import usePageTitle from '../../../../hooks/usePageTitle';
 import { readRecentWorkflow } from '../../../../hooks/recentWorkflow';
 import { OfficeButton, OfficeHeader } from '../../../../components/office/OfficeUI';
 import { ArrowLeft } from 'lucide-react';
@@ -26,6 +29,7 @@ type DbSnapshot = {
 };
 
 const DocumentSelection = () => {
+  usePageTitle('اختيار المستند');
   const navigate = useNavigate();
   const { id } = useParams();
   const { pathname, state } = useLocation();
@@ -187,7 +191,7 @@ const DocumentSelection = () => {
 
   function chooseNewVersion(option: WorkflowCatalogItem) {
     if (!id || !hasFacts || checkingExistingWork) return;
-    if (hasResumableWork(option.route) || theseDrafts?.failedRoutes.includes(option.route) || jobsLoading === 'failed') {
+    if (theseDrafts?.completedHrefs[option.route] || hasResumableWork(option.route) || theseDrafts?.failedRoutes.includes(option.route) || jobsLoading === 'failed') {
       setNewVersionChoice({ caseId: id, option });
     } else {
       handleStartNew(option.route);
@@ -245,8 +249,8 @@ const DocumentSelection = () => {
                   <OfficeButton onClick={() => handleResumeWorkflow(latestDraft.route)}>استكمال</OfficeButton>
                 </div>
                 {otherDrafts.length > 0 && (
-                  <details className="office-resume-other">
-                    <summary>مسودات تانية في القضية</summary>
+                  <section className="office-resume-other" aria-labelledby="other-case-drafts">
+                    <h3 id="other-case-drafts">مسودات أخرى في القضية</h3>
                     {otherDrafts.map(draft => {
                       const title = WORKFLOW_CATALOG.find(option => option.route === draft.route)?.screenTitle;
                       return (
@@ -258,7 +262,7 @@ const DocumentSelection = () => {
                         </div>
                       );
                     })}
-                  </details>
+                  </section>
                 )}
               </section>
             )}
@@ -279,12 +283,12 @@ const DocumentSelection = () => {
                 فتح الوقائع
               </OfficeButton>
             </section>}
-            {checkingSnapshot && <p role="status">جارٍ تحميل النسخة المحفوظة…</p>}
+            {checkingSnapshot && <OfficePlaceholder variant="line" label="جارٍ تحميل النسخة المحفوظة…" />}
             {snapshotId && !checkingSnapshot && !requestedSnapshot && <p role="status">النسخة المطلوبة غير متاحة في ملف القضية.</p>}
 
             <section className="office-panel">
               <h2>بدء مستند جديد</h2>
-              {hasFacts && checkingExistingWork && <p role="status">جارٍ التحقق من المسودات…</p>}
+              {hasFacts && checkingExistingWork && <OfficePlaceholder variant="line" label="جارٍ التحقق من المسودات…" />}
               {[
                 { title: 'الدعاوى والدفاع والطعن', routes: ['defense-memo','preparing-statement-of-claims','appeal-brief'] },
                 { title: 'الشكاوى والإنذارات والتنفيذ', routes: ['admin-complaint','legal-warning','exec-request'] },
@@ -294,8 +298,8 @@ const DocumentSelection = () => {
               <div className="office-choices" aria-busy={checkingExistingWork}>
                 {WORKFLOW_CATALOG.filter(option => group.routes.includes(option.route)).map(option => {
                   const activeJob = activeJobByWorkflow[option.id];
-                  const snapshot = requestedSnapshot?.workflowType === option.id ? requestedSnapshot : undefined;
-                  const previous = snapshots.filter(snapshot => snapshot.workflowType === option.id);
+                  const snapshot = isSameWorkflowType(requestedSnapshot?.workflowType, option.id) ? requestedSnapshot : undefined;
+                  const previous = snapshots.filter(snapshot => isSameWorkflowType(snapshot.workflowType, option.id));
                   const completedHref = theseDrafts?.completedHrefs[option.route];
                   return (
                     <div className="office-choice-item" key={option.id}>
@@ -330,10 +334,13 @@ const DocumentSelection = () => {
             {chosenVersion && (
               <FormModal isOpen appearance="office" onClose={() => setNewVersionChoice(undefined)} title={chosenVersion.screenTitle}>
                 <div dir="rtl" className="office-save-facts">
-                  <p>{canResumeChosen
+                  <p>{theseDrafts?.completedHrefs[chosenVersion.route]
+                    ? 'سيُحفظ الإصدار المكتمل ضمن النسخ السابقة وستبدأ من مراجعة الوقائع.'
+                    : canResumeChosen
                     ? 'فيه شغل بدأته في المسار ده. بدء إصدار جديد هيرجعك لمراجعة الوقائع.'
                     : 'تعذّر التحقق من المسودة الحالية. بدء إصدار جديد هيرجعك لمراجعة الوقائع.'}</p>
                   <div className="office-save-actions">
+                    {theseDrafts?.completedHrefs[chosenVersion.route] && <Link className="office-link" to={theseDrafts.completedHrefs[chosenVersion.route]!} state={workflowState}>فتح الإصدار المكتمل</Link>}
                     {canResumeChosen && <OfficeButton autoFocus onClick={() => {
                       setNewVersionChoice(undefined);
                       handleResumeWorkflow(chosenVersion.route);

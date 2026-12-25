@@ -11,6 +11,8 @@ namespace Lawyer.Application.Common.Interface
 	{
 		Task<string> UploadClientFileAsync(IFormFile file, string clientId);
 		Task<string> UploadGeneralFileAsync(IFormFile file, string folderName);
+		/// <summary>Full path of a stored upload, or null when it is missing or outside the uploads folder.</summary>
+		string? FindStoredFile(string? storedPath);
 	}
 
 }

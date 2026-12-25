@@ -1,3 +1,4 @@
+import usePageTitle from '../../hooks/usePageTitle';
 import { normalizeDigits } from '@mohamy/shared-utils';
 import { ArrowLeft, Phone } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -35,6 +36,7 @@ const recoverySteps = [
 ] as const;
 
 export default function ForgotPassword() {
+  usePageTitle('استعادة الحساب');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const plan = planSelection(useLocation().search);

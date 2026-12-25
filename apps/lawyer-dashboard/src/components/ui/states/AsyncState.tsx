@@ -1,5 +1,5 @@
 import React, { type ReactNode } from'react';
-import { Spinner } from'@heroui/react';
+import { LoadingState } from '@mohamy/shared-ui';
 
 interface AsyncStateProps {
  isLoading: boolean;
@@ -25,7 +25,7 @@ export const AsyncState: React.FC<AsyncStateProps> = ({
  if (isLoading) {
  return (
  <div className="flex justify-center items-center p-8 w-full min-h-[200px]">
- <Spinner size="lg" color="primary" />
+ <LoadingState />
  </div>
  );
  }

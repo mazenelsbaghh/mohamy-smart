@@ -5,7 +5,7 @@ export default function AppealResultList({ items, emptyText }: { items: AppealRe
   if (!items.length) return emptyText ? <p>{emptyText}</p> : null;
 
   return (
-    <ol className="flex flex-col gap-3">
+    <ol className="office-stage-list">
       {items.map(({ text, details }, index) => (
         <AnalysisStageListItem key={index} index={index + 1}>
           <strong className="text-[var(--office-text)]">{text}</strong>

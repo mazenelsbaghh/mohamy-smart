@@ -19,7 +19,9 @@ compose=(docker compose --env-file .env.docker.prod -f docker-compose.prod.yml)
 "${compose[@]}" config --quiet
 "${compose[@]}" build
 "${compose[@]}" up -d --wait --wait-timeout 360 sqlserver clamav
+"${compose[@]}" run --rm --no-deps backup once
 "${compose[@]}" run --rm --no-deps backend --migrate-only
+bash scripts/preserve-uploads.sh "${compose[@]}"
 "${compose[@]}" up -d --no-build --wait --wait-timeout 360
 "${compose[@]}" exec -T backend curl -fsS --max-time 10 http://localhost:8080/health/ready
 

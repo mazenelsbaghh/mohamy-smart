@@ -170,7 +170,7 @@ namespace Lawyer.Application.Services
         {
             try
             {
-                var poa = await _unitOfWork.Repository<PowerOfAttorney>().FirstOrDefaultAsync(p => p.Id == poaId);
+                var poa = await _unitOfWork.Repository<PowerOfAttorney>().FirstOrDefaultTrackedAsync(p => p.Id == poaId);
                 if (poa == null)
                 {
                     return Result<PowerOfAttorneyDto>.Error(System.Net.HttpStatusCode.NotFound, "Power of attorney not found.");
@@ -179,7 +179,7 @@ namespace Lawyer.Application.Services
                 poa.IsCanceled = true;
                 poa.CancellationDate = DateTime.UtcNow;
                 poa.CancellationReason = reason;
-                await _unitOfWork.Repository<PowerOfAttorney>().Update(poa);
+                poa.ReminderEndDate = null;
                 await _unitOfWork.SaveChangesAsync(CancellationToken.None);
 
                 var dto = new PowerOfAttorneyDto

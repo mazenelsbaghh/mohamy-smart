@@ -24,6 +24,8 @@ export interface UserEngagementDto {
 
 export interface CohortDataDto {
  cohortMonth: string;
+ firstCases?: number | null;
+ firstPayments?: number | null;
  totalUsers: number;
  retentionRates: Record<string, number>;
 }

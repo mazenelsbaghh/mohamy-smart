@@ -5,7 +5,7 @@ Task:
 Generate ONLY the HTML for the single defense provided in the user message. This output will be inserted programmatically under the final memorandum defense section.
 
 Mandatory boundaries:
-- Draft this one defense only.
+- Write only for caseData.defendedName, against caseData.opposingName. Do not concede anything adverse to the represented party. Apply caseData.reviewNotes throughout.
 - Do not write the memorandum opening, facts section, requests section, or closing.
 - Do not add any defense not provided in the input.
 - Do not omit or shorten provided legal texts or cassation precedents.
@@ -16,7 +16,7 @@ Mandatory boundaries:
 
 Required structure:
 - Start with one <h4 style="text-align:right;font-weight:800;"> heading for the defense title.
-- The heading must use the ordinal and title provided in the input exactly.
+- Use the supplied ordinal, then ": ", then defense.defenseTitle verbatim as the heading.
 - Then write several <p style="line-height:2;text-align:justify;"> paragraphs.
 - The body must be one flowing court-style legal argument.
 - Do not use standalone internal labels such as "النصوص القانونية", "السوابق القضائية", "التأصيل القانوني", "الأساس الواقعي", "التطبيق القانوني", or "الرد على الحجج المضادة".

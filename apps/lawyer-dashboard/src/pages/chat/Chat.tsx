@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { OfficeButton, OfficeHeader, OfficeHomeTrail, OfficeSearch } from '../../components/office/OfficeUI';
 import { Copy, FilePenLine, ListChecks, MessagesSquare, Paperclip, Scale, Send, UserRound } from 'lucide-react';
 import usePageTitle from '../../hooks/usePageTitle';
@@ -20,6 +21,11 @@ import { API_ROUTES } from'../../APIs/routes';
 import { axiosErrorHandler } from'@mohamy/shared-api';
 import { useDebouncedSearch } from '../../hooks/useDebouncedSearch';
 import { useAppSelector } from '../../hooks/reduxHooks';
+import { nanoid } from '@reduxjs/toolkit';
+import { useStore } from 'react-redux';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import type { RootState } from '../../redux/store';
+import { chatAnswered, chatHistory, readConversation, saveConversation, withAnswer, type ChatConversation, type ChatMessage } from './chatConversation';
 import { readChatDraft, saveChatDraft, type ChatAttachment } from './chatDraft';
 
 import type { TInternalRegulation } from'../../types/types';
@@ -29,12 +35,6 @@ const starters = [
  { icon: FilePenLine, title: 'مراجعة بند', text: 'راجع البند التالي وحدّد أوجه الغموض واقترح صياغة أوضح.\n' },
  { icon: MessagesSquare, title: 'تجهيز أسئلة للموكل', text: 'ما الأسئلة التي أحتاج إلى طرحها على الموكل بخصوص هذه الوقائع؟\n' },
 ];
-
-interface ChatMessage {
- role:'user' |'assistant';
- content: string;
- failed?: { question: string; regulation: ChatAttachment | null; message: string };
-}
 
 type ChatSection = {
  reasoning: string | null;
@@ -169,9 +169,14 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  const [initialDraft] = useState(() => readChatDraft(userId));
  const [regulationLookup, setRegulationLookup] = useState<RegulationLookup | null>(null);
 
- const [messages, setMessages] = useState<ChatMessage[]>([])
+ const [conversation, setConversation] = useState<ChatConversation>(() => readConversation(userId));
+ const { conversationId, messages } = conversation;
+ const setMessages = (update: (messages: ChatMessage[]) => ChatMessage[]) =>
+   setConversation(current => ({ ...current, messages: update(current.messages) }));
+ const [confirmingNew, setConfirmingNew] = useState(false);
+ const store = useStore<RootState>();
+ const mounted = useRef(false);
  const [isLoading, setIsLoading] = useState(false)
- const [conversationId, setConversationId] = useState<string | null>(null)
  const [selectedRegulation, setSelectedRegulation] = useState<ChatAttachment | null>(initialDraft.regulation);
  const [pickerOpen, setPickerOpen] = useState(false);
  const [pickerSearch, setPickerSearch] = useState('');
@@ -197,6 +202,17 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  useEffect(() => {
    if (userId) saveChatDraft(userId, messageValue, selectedRegulation);
  }, [userId, messageValue, selectedRegulation]);
+
+ useEffect(() => { saveConversation(userId, conversation); }, [conversation, userId]);
+ useEffect(() => {
+   mounted.current = true;
+   const showLateAnswer = () => setConversation(readConversation(userId));
+   window.addEventListener(chatAnswered, showLateAnswer);
+   return () => {
+     mounted.current = false;
+     window.removeEventListener(chatAnswered, showLateAnswer);
+   };
+ }, [userId]);
 
  const mentionMatch = useMemo(() => {
  if (selectedRegulation || dismissedMention === messageValue) return null;
@@ -283,10 +299,12 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
 
  const displayedUserMessage = regulation ? `@${regulation.title}\n${userMessage}` : userMessage;
  const internalRegulationIds = regulation ? [regulation.id] : [];
- const sent: ChatMessage = { role: 'user', content: displayedUserMessage };
  const index = retryIndex ?? messages.length;
+ const sent: ChatMessage = { id: nanoid(), role: 'user', content: displayedUserMessage };
+ const history = chatHistory(messages.slice(0, index));
  const matchesComposer = messageValue === userMessage && selectedRegulation?.id === regulation?.id;
- setMessages(prev => retryIndex === undefined ? [...prev, sent] : prev.map((item, i) => i === index ? sent : item));
+ setMessages(prev => retryIndex === undefined ? [...prev, { ...sent, pending: { question: userMessage, regulation } }]
+   : prev.map((item, i) => i === index ? { ...sent, pending: { question: userMessage, regulation } } : item));
  setIsLoading(true);
 
  try {
@@ -294,21 +312,26 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  message: userMessage,
  conversationId: conversationId,
  internalRegulationIds,
+ ...(history.length && { history }),
  });
 
  const result = response.data?.data;
- if (result?.conversationId) {
- setConversationId(result.conversationId);
- }
-
  const answer = result?.messages?.filter((m: { role: string }) => m.role === 'assistant').at(-1);
  if (!answer?.content || result.availabilityState === 'error') throw new Error('تعذّرت معالجة الرسالة');
- const reply: ChatMessage = { role: 'assistant', content: answer.content };
- setMessages(prev => prev.flatMap((item, i) => i === index ? [item, reply] : [item]));
+ const reply: ChatMessage = { id: nanoid(), role: 'assistant', content: answer.content };
+ if (!mounted.current) {
+   // The lawyer already paid for this answer, so keep it unless this account signed out.
+   if (userId && store.getState().auth.user?.userId === userId) {
+     saveConversation(userId, withAnswer(readConversation(userId), sent.id, reply, result.conversationId));
+     window.dispatchEvent(new Event(chatAnswered));
+   }
+   return;
+ }
+ setConversation(current => withAnswer(current, sent.id, reply, result.conversationId));
  if (matchesComposer) { reset({ message: '' }); setSelectedRegulation(null); }
  } catch (error) {
  const failed = { question: userMessage, regulation, message: axiosErrorHandler(error) || 'تعذّر إرسال السؤال.' };
- setMessages(prev => prev.map((item, i) => i === index ? { ...sent, failed } : item));
+ setMessages(prev => prev.map(item => item.id === sent.id ? { ...sent, failed } : item));
  } finally {
  sending.current = false;
  setIsLoading(false);
@@ -321,7 +344,17 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  return (
  <section className="chat office-reference-frame">
  <Container>
- <OfficeHeader title="المحادثة القانونية" trail={<OfficeHomeTrail page="المساعد القانوني"/>}/>
+ <OfficeHeader title="المحادثة القانونية" trail={<OfficeHomeTrail page="المساعد القانوني"/>}
+   action={messages.length > 0 && <OfficeButton secondary icon={MessagesSquare} disabled={isLoading}
+     onClick={() => setConfirmingNew(true)}>محادثة جديدة</OfficeButton>}/>
+ <ConfirmDialog isOpen={confirmingNew} onClose={() => setConfirmingNew(false)}
+   onConfirm={() => {
+     setConfirmingNew(false);
+     setConversation({ conversationId: null, messages: [] });
+     questionRef.current?.focus();
+   }}
+   title="بدء محادثة جديدة؟" description="ستُحذف أسئلة هذه المحادثة وردودها من هذه النافذة. انسخ ما تحتاج إليه أولًا."
+   confirmText="بدء محادثة جديدة" cancelText="إلغاء" />
  <div className="chat-desk" data-active={hasHistory}>
  {!hasHistory && <div className="chat-welcome">
    <Scale size={42} strokeWidth={1.4} aria-hidden/>
@@ -343,7 +376,7 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  {isLoading && (
  <li className='chat-message assistant loading'>
  <span className="chat-speaker"><Scale size={20} aria-hidden/></span>
- <span className="typing-indicator" role="status">جارٍ تجهيز الرد…</span>
+ <OfficePlaceholder variant="line" label="جارٍ تجهيز الرد…" />
  </li>
  )}
  </ul>
@@ -386,7 +419,7 @@ const ChatWorkspace = ({ userId }: { userId?: string }) => {
  )}
  <div ref={pickerOptionsRef} role="listbox" aria-label="اختر لائحة داخلية">
  {!currentLookup || currentLookup.status === 'pending' ? (
- <div className="chat-regulation-empty">جاري تحميل اللوائح...</div>
+ <OfficePlaceholder label="جاري تحميل اللوائح..." />
  ) : currentLookup.status === 'failed' ? <button type="button" className="office-link" onClick={() => setLookupRetry(count => count + 1)}>تعذّر تحميل اللوائح · إعادة المحاولة</button> : currentLookup.options.length > 0 ? (
  currentLookup.options.map((regulation) => (
  <button

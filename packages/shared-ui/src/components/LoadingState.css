@@ -1,0 +1,158 @@
+:root {
+  --office-light-canvas: #f9f8f5;
+  --office-dark-canvas: #0a0a0a;
+  --account-background: #7e6a52 url('/images/auth-recovery-office.jpg') var(--account-background-position, center) / cover no-repeat;
+}
+body:has(#root > .ms-loading) { margin: 0; }
+.ms-loading, .ms-loading * { box-sizing: border-box; }
+.ms-loading {
+  --ms-fill: #e9e8e2;
+  --ms-line: #e2e1da;
+  --ms-card: #fff;
+  --ms-canvas: var(--office-light-canvas);
+  --ms-accent: #f6d9a3;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  pointer-events: none;
+}
+.dark .ms-loading, .ms-loading[data-theme=dark] {
+  --ms-fill: #343434;
+  --ms-line: #303030;
+  --ms-card: #191919;
+  --ms-canvas: var(--office-dark-canvas);
+  --ms-accent: #765429;
+}
+.ms-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ms-bar { display: block; background: var(--ms-fill); height: 15px; border-radius: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ms-bar, .office-loading-line { animation: ms-breathe 1.55s ease-in-out infinite alternate; }
+}
+@keyframes ms-breathe { to { opacity: .52; } }
+
+.ms-auth {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--account-background);
+  --ms-fill: #e8e7e0;
+  --ms-accent: #f6d9a3;
+}
+.ms-auth-card {
+  width: min(100%, 652px);
+  padding: 28px 40px 22px;
+  background: #fffefb;
+  border: 1px solid #e3ded1;
+  border-radius: 22px;
+  box-shadow: 0 16px 65px #28372d21, 0 2px 7px #45372212;
+}
+.ms-wordmark, .ms-footer, .ms-options {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.ms-wordmark { height: 36px; }
+.ms-wordmark::before, .ms-wordmark::after { content: ""; width: 12%; height: 1px; background: #dfceae; }
+.ms-wordmark .ms-bar { width: 32%; height: 19px; }
+.ms-title { height: 32px; width: 44%; margin: 20px auto 24px; }
+.ms-caption { width: 64%; margin: 0 auto 24px; }
+.ms-auth[data-view=login] .ms-caption { display: none; }
+.ms-fields { display: grid; gap: 15px; margin-bottom: 15px; }
+.ms-fields .ms-bar { height: 46px; margin-top: 32px; border-radius: 9px; background: #f1f0eb; border: 1px solid #e3e2d9; }
+.ms-fields .ms-bar::before {
+  content: "";
+  display: block;
+  width: min(38%, 110px);
+  height: 15px;
+  margin-top: -28px;
+  border-radius: 5px;
+  background: var(--ms-fill);
+}
+.ms-auth:not([data-view=signup]):not([data-view=otp]) .ms-fields .ms-bar:nth-child(n+3),
+.ms-auth[data-view=recovery] .ms-fields .ms-bar:nth-child(2),
+.ms-auth[data-view=admin] :is(.ms-switch, .ms-options) { display: none; }
+.ms-options { height: 24px; justify-content: space-between; margin-bottom: 20px; }
+.ms-options .ms-bar { width: 27%; }
+.ms-submit { height: 52px; background: var(--ms-accent); border-radius: 10px; }
+.ms-switch { width: 52%; margin: 21px auto 24px; }
+.ms-footer { height: 37px; border-top: 1px solid #dddcd4; padding-top: 14px; }
+.ms-footer .ms-bar { height: 13px; width: 15%; }
+.ms-auth[data-view=admin] .ms-footer { margin-top: 25px; }
+.ms-auth[data-view=signup] .ms-fields { grid-template-columns: 1fr 1fr; row-gap: 10px; }
+.ms-auth[data-view=signup] .ms-fields .ms-bar:is(:first-child,:nth-child(4)) { grid-column: 1/-1; }
+.ms-auth[data-view=signup] .ms-options { height: 51px; flex-direction: column; align-items: start; }
+.ms-auth[data-view=signup] .ms-options .ms-bar { width: 70%; }
+.ms-auth[data-view=signup] .ms-switch { margin: 16px auto 14px; }
+.ms-auth[data-view=otp] .ms-fields { grid-template-columns: repeat(6,1fr); gap: 9px; max-width: 350px; margin: 0 auto 24px; }
+.ms-auth[data-view=otp] .ms-fields .ms-bar { height: 58px; margin: 0; }
+.ms-auth[data-view=otp] .ms-fields .ms-bar::before { display: none; }
+.ms-auth:is([data-view=otp],[data-view=recovery]) .ms-options { justify-content: center; margin-bottom: 12px; }
+
+.ms-office {
+  position: relative;
+  min-height: 100dvh;
+  background: var(--ms-canvas);
+  padding: 24px 104px 24px 32px;
+}
+.ms-rail, .ms-toolbar, .ms-panel {
+  background: var(--ms-card);
+  border: 1px solid var(--ms-line);
+  border-radius: 17px;
+  padding: 24px;
+}
+.ms-rail { position: absolute; right: 12px; top: 95px; display: grid; gap: 34px; border-radius: 36px; }
+.ms-rail .ms-bar { width: 21px; height: 21px; }
+.ms-toolbar, .ms-heading { display: flex; justify-content: space-between; align-items: center; }
+.ms-toolbar { height: 68px; }
+.ms-toolbar .ms-bar { width: min(38%, 290px); height: 28px; }
+.ms-page { max-width: 1216px; margin: auto; padding: 32px 24px; }
+.ms-heading { margin-bottom: 28px; }
+.ms-heading .ms-bar { width: min(42%,220px); height: 34px; }
+.ms-heading .ms-bar + .ms-bar { width: min(32%,150px); height: 48px; background: var(--ms-accent); border-radius: 10px; }
+.ms-row { display: grid; gap: 8%; align-items: center; min-height: 54px; padding-inline: 12px; }
+.ms-row + .ms-row { border-top: 1px solid var(--ms-line); }
+.ms-row:nth-child(even) .ms-bar:first-child { width: 77%; }
+.ms-table .ms-row { grid-template-columns: 1.35fr 1fr 1fr .6fr; }
+.ms-table .ms-row:first-child { background: var(--ms-canvas); }
+.ms-list .ms-row { grid-template-columns: 55% 22%; justify-content: space-between; }
+.ms-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 20px; }
+.ms-cards .ms-panel { padding: 24px; }
+.ms-cards .ms-bar:last-child { width: 100%; height: 44px; background: var(--ms-accent); }
+.ms-text { display: grid; gap: 16px; padding-block: 16px; }
+.ms-text .ms-bar:first-child { width: 37%; height: 20px; }
+.ms-text .ms-bar:last-child { width: 69%; }
+.ms-calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; padding-block: 16px; }
+.ms-calendar .ms-bar { height: clamp(42px, 7vw, 95px); }
+
+@media (max-width: 800px) {
+  .ms-office { padding: 12px; }
+  .ms-rail { display: none; }
+  .ms-toolbar { padding: 14px; height: 58px; }
+  .ms-page { padding: 24px 4px; }
+  .ms-panel { padding: 12px; }
+  .ms-table .ms-row { grid-template-columns: 1.5fr 1fr; gap: 10px 16%; padding-block: 16px; }
+}
+@media (max-width: 600px) {
+  :root { --account-background-position: 24% center; }
+  .ms-auth { padding: 16px; }
+  .ms-auth-card { padding: 25px 22px 20px; }
+  .ms-auth[data-view=signup] .ms-fields { grid-template-columns: 1fr; }
+  .ms-auth[data-view=signup] .ms-options { height: 96px; }
+  .ms-title, .ms-switch { width: 68%; }
+  .ms-options .ms-bar { width: 42%; }
+  .ms-footer .ms-bar { width: 24%; }
+  .ms-footer { height: 67px; }
+  .ms-switch { margin-bottom: 50px; }
+  .ms-auth[data-view=otp] .ms-switch { margin-bottom: 42px; }
+  .ms-auth[data-view=signup] .ms-switch { margin-bottom: 38px; }
+}

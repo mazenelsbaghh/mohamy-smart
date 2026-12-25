@@ -1,0 +1,86 @@
+const {chromium}=require('playwright')
+const assert=require('node:assert/strict')
+const {createHash}=require('node:crypto')
+const {pathToFileURL}=require('node:url')
+const {readFileSync}=require('node:fs')
+const {join}=require('node:path')
+
+async function check(browser,folder,width){
+ const stats=JSON.parse(readFileSync(join(folder,'counts.json'),'utf8'))
+ const page=await browser.newPage({viewport:{width,height:880},offline:true})
+ const errors=[]
+ page.on('pageerror',error=>errors.push(error.message))
+ await page.goto(pathToFileURL(join(folder,'index.html')).href,{timeout:100000})
+ const count=()=>page.evaluate(()=>result.length)
+ const reset=async()=>{await page.click('button[type=reset]');await page.waitForFunction(()=>result.length===rows.length)}
+ const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+ assert.deepEqual(errors,[])
+ assert.equal(await count(),stats.readerPublications)
+ assert(await page.evaluate(()=>rows.every(r=>r[5]!=='isolated'&&r[6]!=='page'&&r[6]!=='index')))
+ await fits()
+ await page.click('#next')
+ assert.equal(await page.evaluate(()=>page),1)
+ await page.click('#prev')
+ await page.fill('#term','٣٠٤١١ / ٨٣')
+ assert(await count()>=1)
+ await page.selectOption('#kind','inspected')
+ assert.equal(await count(),1)
+ assert((await page.locator('article a').first().getAttribute('href')).includes('egyls.com'))
+ await page.locator('details[data-doc] summary').first().click()
+ await page.waitForFunction(()=>document.querySelector('article p.read').textContent.length>500)
+ const text=await page.locator('article p.read').first().textContent()
+ assert.equal(createHash('sha256').update(text).digest('hex'),await page.evaluate(()=>result[0][15]))
+ await fits()
+ const fragment=await page.evaluate(raw=>norm(raw.slice(-245,-190)),text)
+ await page.fill('#term',fragment)
+ assert.equal(await count(),0)
+ await page.click('#deep')
+ await page.waitForFunction(()=>!scanning)
+ assert.equal(await count(),1)
+ assert(await page.evaluate(()=>norm(document.querySelector('article p').textContent).includes(phrase)))
+ await reset()
+ for(const id of ['trust','kind','origin','branch','topic','added']){
+    const options=await page.locator('#'+id).evaluate(el=>[...el.options].map(x=>x.value).filter(Boolean))
+    assert(options.length)
+    for(const value of options){
+      await page.selectOption('#'+id,value)
+      assert(await count()>0, id+value)
+      const ok=await page.evaluate(([id,value])=>result.every(r=>({trust:r[5],kind:r[6],origin:publications[r[7]][2],branch:r[4],topic:r[10].includes(value)?value:'',added:String(r[14])})[id]===value),[id,value])
+      assert(ok)
+    }
+    await fits()
+    await reset()
+ }
+ await page.selectOption('#trust','supported')
+ await page.locator('article details:not([data-doc]) summary').first().click()
+ assert((await page.locator('article').first().locator('a').count())===2)
+ await fits()
+ await page.selectOption('#added','1')
+ assert(await count()>0)
+ await page.fill('#term','999999999')
+ assert.equal(await count(),0)
+ await reset()
+ await page.fill('#term','التفتيش')
+ assert(await count()>0)
+ await fits()
+ await page.click('#deep')
+ if(width===1200){
+   await page.waitForFunction(()=>!scanning,null,{timeout:120000})
+   assert(await count()>0)
+   assert(!(await page.locator('#scan').textContent()).includes('تعذّر'))
+   await fits()
+ }else{
+   await page.click('#deep')
+   assert.equal(await page.evaluate(()=>scanning),false)
+ }
+ await reset()
+ assert.deepEqual(errors,[])
+ console.log('offline reader passed',width,stats.readerPublications)
+ await page.close()
+}
+
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{for(const width of [375,1200])await check(browser,process.argv[2],width)}
+ finally{await browser.close()}
+})()

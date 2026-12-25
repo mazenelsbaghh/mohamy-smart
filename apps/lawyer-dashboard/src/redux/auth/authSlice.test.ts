@@ -19,6 +19,7 @@ vi.mock('./thunk/thunkAuthMe', () => ({
 }));
 
 vi.mock('./thunk/thunkLogout', () => ({
+ logoutKey: 'office.logoutPending',
  default: Object.assign(vi.fn(), {
  pending: { type:'auth/logout/pending' },
  fulfilled: { type:'auth/logout/fulfilled' },

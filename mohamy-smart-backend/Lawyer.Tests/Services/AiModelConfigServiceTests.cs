@@ -1,7 +1,7 @@
 using Lawyer.Application.Common.Interface;
 using Lawyer.Application.Services;
 using Lawyer.Core.Enum;
-using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Lawyer.Tests.Services;
@@ -13,7 +13,8 @@ public class AiModelConfigServiceTests
     {
         var sut = new AiModelConfigService(
             Mock.Of<IApplicationDbContext>(),
-            new MemoryCache(new MemoryCacheOptions()),
+            null!,
+            new ConfigurationBuilder().Build(),
             Mock.Of<ILogger<AiModelConfigService>>());
 
         var result = sut.GetAvailableModels();

@@ -26,6 +26,19 @@ public class DocumentsController(
         return CreateResponse(await documentService.GetDocumentsAsync(lawyer.Data, caseId, state, pageNumber, pageSize, ct));
     }
 
+    public sealed record DocumentSearch(string Term, int Page = 1);
+
+    // Keep search text out of request URLs.
+    [HttpPost("case/{caseId:guid}/search")]
+    public async Task<IActionResult> Search(Guid caseId, [FromBody] DocumentSearch input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.Term) || input.Term.Length > 160)
+            return BadRequest("اكتب عبارة بحث حتى ١٦٠ حرفًا.");
+        var lawyer = await lawyerResolver.ResolveAsync(userContextProvider.GetCurrentContext(), null, ct);
+        if (!lawyer.Succeeded) return CreateResponse(lawyer);
+        return CreateResponse(await documentService.GetDocumentsAsync(lawyer.Data, caseId, "", input.Page, 20, ct, input.Term));
+    }
+
     [HttpPost("case/{caseId:guid}")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(DocumentWorkspaceService.MaxUploadBytes + 16_384)]

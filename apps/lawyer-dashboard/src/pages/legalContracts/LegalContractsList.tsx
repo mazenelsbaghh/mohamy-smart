@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import './OfficeContracts.css';
 import { OfficePin } from '../../components/office/OfficePin';
 import { OfficeHeader, OfficeButton, OfficeSearch, OfficeTabs, OfficeContext } from '../../components/office/OfficeUI';
@@ -223,7 +224,7 @@ const LegalContractsList: React.FC = () => {
    <Pagination aria-label="صفحات العقود" className="mt-4" showControls page={page} total={pages} onChange={changePage}/>}
  </div>
  </div>
- <aside className="contract-resources">
+ <section className="contract-resources" aria-label="أدوات العقود">
  <section className="office-contract-templates">
    <h2><Files size={22} aria-hidden/>صيغ المكتب</h2>
    {templateLibrary.templates.length > 0 && <>
@@ -234,7 +235,7 @@ const LegalContractsList: React.FC = () => {
      {favoritesOnly && !visibleTemplates.length && <p role="status">اضغط على النجمة بجانب الصيغة لحفظها هنا.</p>}
    </>}
    {!templateLibrary.loading && !templateLibrary.failed && !templateLibrary.templates.length && <p>لا توجد صيغ محفوظة بعد.</p>}
-   {templateLibrary.loading && <p role="status">جارٍ تحميل الصيغ…</p>}
+   {templateLibrary.loading && <OfficePlaceholder label="جارٍ تحميل الصيغ…" />}
    {templateLibrary.failed && <button className="office-link" onClick={templateLibrary.retry}>تعذّر تحميل الصيغ. إعادة المحاولة</button>}
    {visibleTemplates.map(template => (
      <div className="office-list-line" key={template.id}>
@@ -251,7 +252,7 @@ const LegalContractsList: React.FC = () => {
      ['العقد', <Link className="hover:underline" to={'/legal-contracts/' + opened.contractId} state={directoryState}>{opened.contractTypeName}</Link>],
      ['تاريخ التحرير', formatContractDate(opened.createdAtUtc)],
    ]}/>}
- </aside></div></motion.div>
+ </section></div></motion.div>
  );
 };
 

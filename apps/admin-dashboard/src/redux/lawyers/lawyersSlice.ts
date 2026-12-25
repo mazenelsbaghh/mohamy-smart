@@ -8,6 +8,9 @@ import type { TLawyerDetail, TUser } from"./thunk/fetchLawyers";
 
 type TLawyersState = {
  list: TUser[];
+ detailRequest?: string;
+ detailError?: string;
+ actionError?: string;
  selectedLawyer: TLawyerDetail | null;
  isLoading: boolean;
  isLoadingDetail: boolean;
@@ -39,6 +42,9 @@ const lawyersSlice = createSlice({
  extraReducers: (builder) => {
  builder
  .addCase(fetchLawyers.pending, (state, action) => {
+ state.list = [];
+ state.totalCount = 0;
+ state.totalPages = 1;
  state.isLoading = true;
  state.currentFetchRequestId = action.meta?.requestId ?? null;
  state.error = null;
@@ -64,7 +70,7 @@ const lawyersSlice = createSlice({
  })
  .addCase(updateLawyerStatus.pending, (state) => {
  state.isUpdatingStatus = true;
- state.error = null;
+ state.actionError = undefined;
  })
  .addCase(updateLawyerStatus.fulfilled, (state, action) => {
  state.isUpdatingStatus = false;
@@ -80,28 +86,32 @@ const lawyersSlice = createSlice({
  .addCase(updateLawyerStatus.rejected, (state, action) => {
  state.isUpdatingStatus = false;
  if (typeof action.payload ==="string") {
- state.error = action.payload;
+ state.actionError = action.payload;
  showErrorToast(action.payload);
  }
  })
- .addCase(fetchLawyerById.pending, (state) => {
+ .addCase(fetchLawyerById.pending, (state, action) => {
+ state.detailRequest = action.meta.requestId;
+ state.selectedLawyer = null;
  state.isLoadingDetail = true;
- state.error = null;
+ state.detailError = undefined;
  })
  .addCase(fetchLawyerById.fulfilled, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isLoadingDetail = false;
  state.selectedLawyer = action.payload;
  })
  .addCase(fetchLawyerById.rejected, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isLoadingDetail = false;
  if (typeof action.payload ==="string") {
- state.error = action.payload;
+ state.detailError = action.payload;
  showErrorToast(action.payload);
  }
  })
  .addCase(verifyLawyerPhoneManually.pending, (state) => {
  state.isVerifyingPhone = true;
- state.error = null;
+ state.actionError = undefined;
  })
  .addCase(verifyLawyerPhoneManually.fulfilled, (state, action) => {
  state.isVerifyingPhone = false;
@@ -115,7 +125,7 @@ const lawyersSlice = createSlice({
  .addCase(verifyLawyerPhoneManually.rejected, (state, action) => {
  state.isVerifyingPhone = false;
  if (typeof action.payload ==="string") {
- state.error = action.payload;
+ state.actionError = action.payload;
  showErrorToast(action.payload);
  }
  });

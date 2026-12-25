@@ -19,7 +19,7 @@ public class DocumentWorkspaceService(IUnitOfWork unitOfWork) : IDocumentWorkspa
         unitOfWork.Repository<CaseSourceDocument>().AsQueryable().Where(doc => doc.Case.LawyerId == lawyerId);
 
     public async Task<Result<PagedResponse<DocumentRecordDto>>> GetDocumentsAsync(
-        Guid lawyerId, Guid? caseId, string state, int pageNumber, int pageSize, CancellationToken cancellationToken)
+        Guid lawyerId, Guid? caseId, string state, int pageNumber, int pageSize, CancellationToken cancellationToken, string? search = null)
     {
         pageNumber = Math.Clamp(pageNumber, 1, 1_000_000);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -27,6 +27,12 @@ public class DocumentWorkspaceService(IUnitOfWork unitOfWork) : IDocumentWorkspa
         if (caseId.HasValue) query = query.Where(doc => doc.CaseId == caseId.Value);
         if (!string.IsNullOrWhiteSpace(state) && !state.Equals("available", StringComparison.OrdinalIgnoreCase))
             query = query.Where(_ => false);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(doc => doc.Title.Contains(term) ||
+                (doc.ReviewedText != null && doc.ReviewedText.Contains(term)));
+        }
         var count = await query.CountAsync(cancellationToken);
         var items = await query.OrderByDescending(doc => doc.CreatedAtUtc).ThenBy(doc => doc.PageNumber).ThenBy(doc => doc.Id)
             .Skip((pageNumber - 1) * pageSize).Take(pageSize)

@@ -9,6 +9,7 @@ using System.Text.Json;
 using Lawyer.Core.IRepositories;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Text.Json.Nodes;
 using static Lawyer.Application.Common.AnalysisHelpers;
@@ -24,6 +25,7 @@ namespace Lawyer.Application.Services
         private readonly ICaseAccessValidator _caseAccessValidator;
         private readonly IAiUsageTrackingService _trackingService;
         private readonly PromptTemplateCache _promptCache;
+        private readonly IAiPointAccountingService? _points;
 
         private static readonly JsonSerializerOptions SnakeCaseOptions = Common.JsonOptions.Deserialize;
 
@@ -36,7 +38,8 @@ namespace Lawyer.Application.Services
             IConfiguration config,
             ICaseAccessValidator caseAccessValidator,
             IAiUsageTrackingService trackingService,
-            PromptTemplateCache promptCache)
+            PromptTemplateCache promptCache,
+            IAiPointAccountingService? points = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
@@ -46,6 +49,7 @@ namespace Lawyer.Application.Services
             _caseAccessValidator = caseAccessValidator;
             _trackingService = trackingService;
             _promptCache = promptCache;
+            _points = points;
         }
 
         private async Task<string> ResolveCaseTypeNameAsync(int caseTypeId, CancellationToken cancellationToken)
@@ -70,18 +74,7 @@ namespace Lawyer.Application.Services
                 ? string.Join("\n\n", factsOverride)
                 : facts?.Trim();
 
-            var context = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
-            if (!string.IsNullOrWhiteSpace(approvedFacts))
-            {
-                var selectedFactsLine = $"وقائع القضية المعتمدة لهذه المرحلة (مرسلة من المحامي): {approvedFacts}";
-                var originalFactsLine = !string.IsNullOrWhiteSpace(caseEntity.Facts)
-                    ? $"وقائع القضية: {caseEntity.Facts}"
-                    : null;
-
-                context = originalFactsLine != null && context.Contains(originalFactsLine, StringComparison.Ordinal)
-                    ? context.Replace(originalFactsLine, selectedFactsLine, StringComparison.Ordinal)
-                    : $"{context}\n{selectedFactsLine}";
-            }
+            var context = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName, approvedFacts);
 
             return $"{context}\n\nتعليمات إلزامية لحفظ التواريخ:\n- أي تاريخ وارد في الوقائع المعتمدة يجب نسخه كما هو حرفياً دون تبديل اليوم أو الشهر أو السنة.\n- لا تستنتج تاريخاً بديلاً، ولا تحوّل صيغة التاريخ، ولا تعيد حساب مدة أو ميعاد إلا إذا طلبت المخرجات ذلك صراحة.\n- عند وجود أكثر من تاريخ، اربط كل تاريخ بالواقعة الوارد معها فقط ولا تنقله إلى واقعة أخرى.";
         }
@@ -158,17 +151,14 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Classifying LawSuit Case Type for Case ID: {CaseId}", request.CaseId);
 
                 // Call AI Provider
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var caseTypeModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitCaseType);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step1-case-type.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = caseTypeModel, StepType = AiStepType.LawsuitCaseType },
                     cancellationToken);
 
@@ -277,7 +267,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Case Type JSON");
+                _logger.LogError("Failed to parse LawSuit Case Type JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -313,16 +303,13 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Extracting LawSuit Parties for Case ID: {CaseId}", request.CaseId);
 
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var partiesModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitParties);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step2-parties.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = partiesModel, StepType = AiStepType.LawsuitParties },
                     cancellationToken);
 
@@ -441,7 +428,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Parties JSON");
+                _logger.LogError("Failed to parse LawSuit Parties JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -479,16 +466,13 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Generating LawSuit Subjects for Case ID: {CaseId}", request.CaseId);
 
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var subjectsModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitSubjects);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step3-facts.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = subjectsModel, StepType = AiStepType.LawsuitSubjects },
                     cancellationToken);
 
@@ -607,7 +591,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Subjects JSON");
+                _logger.LogError("Failed to parse LawSuit Subjects JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -645,16 +629,13 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Generating LawSuit Facts for Case ID: {CaseId}", request.CaseId);
 
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var factsModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitFacts);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step3-facts.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = factsModel, StepType = AiStepType.LawsuitFacts },
                     cancellationToken);
 
@@ -751,7 +732,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Facts JSON");
+                _logger.LogError("Failed to parse LawSuit Facts JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -789,17 +770,16 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Generating LawSuit Legal Basis for Case ID: {CaseId}", request.CaseId);
 
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var legalBasisModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitLegalBasis);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step5-legal-basis.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
-                    AIRequestOptions.ForAnalysis with { Model = legalBasisModel, StepType = AiStepType.LawsuitLegalBasis },
+                    promptTemplate,
+                    fullCaseContext,
+                    AIRequestOptions.ForAnalysis with { Model = legalBasisModel, StepType = AiStepType.LawsuitLegalBasis,
+                        KnowledgeQuery = caseTypeName + "\n" + (request.SelectedFacts is { Count: > 0 } ?
+                            string.Join("\n", request.SelectedFacts) : request.Facts ?? caseEntity.Facts) },
                     cancellationToken);
 
                 if (!aiResult.Succeeded || aiResult.Data == null || string.IsNullOrWhiteSpace(aiResult.Data.Content))
@@ -952,7 +932,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Legal Basis JSON");
+                _logger.LogError("Failed to parse LawSuit Legal Basis JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -990,16 +970,13 @@ namespace Lawyer.Application.Services
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
                 var fullCaseContext = BuildCaseContextForPrompt(caseEntity, caseTypeName, request.Facts, request.SelectedFacts);
 
-                var finalPrompt = $"{promptTemplate}\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 _logger.LogInformation("Generating LawSuit Requests for Case ID: {CaseId}", request.CaseId);
 
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var requestsModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LawsuitRequests);
-                var systemPromptContent = await _promptCache.GetAsync(Path.Combine("المرحلة الثانية إعداد صحيفة الدعوى", "lawsuit-step6-requests.txt"), cancellationToken);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    systemPromptContent,
-                    finalPrompt,
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = requestsModel, StepType = AiStepType.LawsuitRequests },
                     cancellationToken);
 
@@ -1168,7 +1145,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse LawSuit Requests JSON");
+                _logger.LogError("Failed to parse LawSuit Requests JSON ({ErrorType})", ex.GetType().Name);
                 return null;
             }
         }
@@ -1189,6 +1166,11 @@ namespace Lawyer.Application.Services
                 var accessResult = await _caseAccessValidator.ValidateAsync(caseId, lawyerId, false, ct);
                 if (!accessResult.Succeeded)
                     return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(accessResult.StatusCode, accessResult.Message);
+
+                await using var tx = await _unitOfWork.BeginTransactionAsync();
+
+                if (!await Workflows.WorkflowPlan.ArchiveAsync(_unitOfWork, caseId, Workflows.WorkflowPlan.Statement, ct))
+                    return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.Conflict, "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل فتح نسخة جديدة.");
 
                 await CreateStatementSnapshotIfNeededAsync(caseId, lawyerId, ct);
 
@@ -1222,10 +1204,13 @@ namespace Lawyer.Application.Services
                     Core.Enum.AiStepType.LawsuitRequests,
                     Core.Enum.AiStepType.StatementOfClaimsDraft
                 };
-                var aiJobs = await _unitOfWork.Repository<Core.Models.AiJob>().WhereAsync(x => x.CaseId == caseId && aiStepTypes.Contains(x.StepType), ct);
-                foreach (var job in aiJobs) _unitOfWork.Repository<Core.Models.AiJob>().Delete(job);
+                var jobs = await Workflows.WorkflowJobs.ReleaseAndDeleteAsync(_unitOfWork, _points, caseId, aiStepTypes, ct);
+                if (jobs == null)
+                    return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
 
                 await _unitOfWork.SaveChangesAsync(ct);
+                await tx.CommitAsync(CancellationToken.None);
+                Workflows.WorkflowJobs.Stop(jobs);
 
                 var now = DateTime.UtcNow;
                 var dto = new Dtos.Workflows.WorkflowStartNewResponseDto(
@@ -1248,6 +1233,11 @@ namespace Lawyer.Application.Services
                 _logger.LogInformation("StartNewClean completed for Case {CaseId}", caseId);
 
                 return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Success(dto, "تم تنظيف بيانات صحيفة الدعوى بنجاح");
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The worker finished or changed a job first. The rollback kept its result and points.
+                return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
             }
             catch (Exception ex)
             {
@@ -1369,6 +1359,13 @@ namespace Lawyer.Application.Services
                 highestStep = 6;
             }
 
+            var draftJob = await _unitOfWork.Repository<Core.Models.AiJob>()
+                .FirstOrDefaultAsync(x => x.CaseId == caseId && x.StepType == Core.Enum.AiStepType.StatementOfClaimsDraft && x.ResultJson != null, ct);
+            if (!string.IsNullOrWhiteSpace(draftJob?.ResultJson))
+            {
+                outputs["7"] = JsonSerializer.Deserialize<JsonElement>(draftJob.ResultJson);
+                highestStep = 7;
+            }
             if (outputs.Count == 0) return;
 
             var snapshot = new Core.Models.WorkflowSnapshot
@@ -1396,6 +1393,13 @@ namespace Lawyer.Application.Services
                 var accessResult = await _caseAccessValidator.ValidateAsync(caseId, lawyerId, false, ct);
                 if (!accessResult.Succeeded)
                     return Result<bool>.Error(accessResult.StatusCode, accessResult.Message);
+
+                await using var tx = await _unitOfWork.BeginTransactionAsync();
+
+                if (!await Workflows.WorkflowPlan.ArchiveAsync(_unitOfWork, caseId, Workflows.WorkflowPlan.Statement, ct))
+                    return Result<bool>.Error(HttpStatusCode.Conflict, "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل فتح نسخة جديدة.");
+
+                await CreateStatementSnapshotIfNeededAsync(caseId, lawyerId, ct);
 
                 var caseTypes = await _unitOfWork.Repository<Core.Models.LawSuitCaseType>().WhereAsync(x => x.CaseId == caseId, ct);
                 foreach (var caseType in caseTypes) _unitOfWork.Repository<Core.Models.LawSuitCaseType>().Delete(caseType);
@@ -1427,12 +1431,20 @@ namespace Lawyer.Application.Services
                     Core.Enum.AiStepType.LawsuitRequests,
                     Core.Enum.AiStepType.StatementOfClaimsDraft
                 };
-                var aiJobs = await _unitOfWork.Repository<Core.Models.AiJob>().WhereAsync(x => x.CaseId == caseId && aiStepTypes.Contains(x.StepType), ct);
-                foreach (var job in aiJobs) _unitOfWork.Repository<Core.Models.AiJob>().Delete(job);
+                var jobs = await Workflows.WorkflowJobs.ReleaseAndDeleteAsync(_unitOfWork, _points, caseId, aiStepTypes, ct);
+                if (jobs == null)
+                    return Result<bool>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
 
                 await _unitOfWork.SaveChangesAsync(ct);
+                await tx.CommitAsync(CancellationToken.None);
+                Workflows.WorkflowJobs.Stop(jobs);
 
                 return Result<bool>.Success(true, "تم إلغاء إجراءات التحضير بنجاح");
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The worker finished or changed a job first. The rollback kept its result and points.
+                return Result<bool>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
             }
             catch (Exception ex)
             {
@@ -1480,6 +1492,15 @@ namespace Lawyer.Application.Services
                 else
                 {
                     draftHtml = request.Payload is string s ? s : JsonSerializer.Serialize(request.Payload);
+                }
+
+                var review = await _unitOfWork.Repository<Core.Models.WorkflowExecution>().FirstOrDefaultAsync(
+                    x => x.CaseId == caseId && x.Workflow == Workflows.WorkflowPlan.Statement && !x.Archived &&
+                         x.State == Core.Models.ExecutionState.Review && x.Step == 7, ct);
+                if (review != null && !string.IsNullOrWhiteSpace(draftHtml))
+                {
+                    review.Transition(Core.Models.ExecutionState.Completed);
+                    await _unitOfWork.Repository<Core.Models.WorkflowExecution>().Update(review);
                 }
 
                 var payloadJson = JsonSerializer.Serialize(new { draftHtml }, new JsonSerializerOptions
@@ -1723,7 +1744,7 @@ namespace Lawyer.Application.Services
                 if (draftJob != null && !string.IsNullOrWhiteSpace(draftJob.ResultJson))
                 {
                     summary.Step7Output = draftJob.ResultJson;
-                    summary.UpdatedAt = draftJob.CompletedAt ?? draftJob.CreatedAt;
+                    summary.UpdatedAt = DateTime.SpecifyKind(draftJob.CompletedAt ?? draftJob.CreatedAt, DateTimeKind.Utc);
                     highestStep = 7;
                 }
 

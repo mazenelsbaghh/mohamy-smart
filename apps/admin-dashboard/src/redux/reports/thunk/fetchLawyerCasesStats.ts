@@ -3,6 +3,7 @@ import { axiosErrorHandler } from "@mohamy/shared-api";
 import api from "../../../APIs/api";
 
 export type TLawyerCasesStats = {
+  userId: string;
   lawyerId: string;
   fullName: string;
   phoneNumber: string | null;
@@ -31,7 +32,8 @@ const fetchLawyerCasesStats = createAsyncThunk(
     const { rejectWithValue } = thunkAPI;
     try {
       const res = await api.get<{ data: TPagedLawyerCasesStats }>('/admin/reports/lawyers-cases-stats', {
-        params
+        params,
+ signal: thunkAPI.signal,
       });
       return res.data.data;
     } catch (error) {

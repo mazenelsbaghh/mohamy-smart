@@ -45,7 +45,7 @@ const ComplaintStep2FactsDraft = ({ nextStep, selectedFacts }: TComplaintStep2Pr
     : null;
 
   const isReadOnly = useAppSelector(s => s.adminComplaint.isReadOnly);
-  const { text, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
+  const { text, recovery, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
     workflowId, factsDraft?.factsSummary, async value => {
       if (!workflowId || !factsDraft) return;
       await dispatch(adminComplaintThunks.saveDraftStep({
@@ -106,7 +106,7 @@ const ComplaintStep2FactsDraft = ({ nextStep, selectedFacts }: TComplaintStep2Pr
             label={isSaving ? 'جارٍ الحفظ…' : 'وقائع مستخرجة'}
             value={keyFacts.length}
             valueClassName="text-5xl"
-            description={lastSaved ? `آخر حفظ ${lastSaved}` : "تمت صياغة الوقائع. الخطوة التالية هي ربط هذه الوقائع بالمخالفات والأضرار الواقعة."}
+            description={lastSaved ? `آخر حفظ ${lastSaved}` : "طابق التواريخ مع المستندات ورتّب الوقائع حسب حدوثها."}
           />
           <AnalysisStageActionButton
             label="تحليل المخالفات الإدارية"
@@ -117,11 +117,11 @@ const ComplaintStep2FactsDraft = ({ nextStep, selectedFacts }: TComplaintStep2Pr
         </>
       }
     >
-      <AnalysisStageTextEditor label="سرد وقائع الشكوى" value={text} readOnly={isReadOnly || !workflowId}
+      <AnalysisStageTextEditor recovery={recovery} label="سرد وقائع الشكوى" value={text} readOnly={isReadOnly || !workflowId}
         saveFailed={saveFailed} onChange={changeText} retrySave={retrySave} />
 
       {keyFacts.length > 0 && (
-        <AnalysisStageSectionCard label="النقاط الزمنية والمحورية في الوقائع">
+        <AnalysisStageSectionCard label="الوقائع الرئيسية">
           <AnalysisStageNumberedList items={keyFacts} />
         </AnalysisStageSectionCard>
       )}

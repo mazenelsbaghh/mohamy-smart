@@ -5,6 +5,7 @@ import type { TSubscription } from"./fetchPlans";
 import { showSuccessToast } from"../../../utils/toastHelpers";
 
 type TCreatePlanParams = {
+  product?: string;
   name: string;
   features: string;
   price: number;

@@ -82,3 +82,8 @@ pentest/
 
 # Local review materials and generated exports
 /output/
+
+# Backend local runtime data: signing keys and uploaded client files
+mohamy-smart-backend/Lawyer/.local/
+mohamy-smart-backend/Lawyer/App_Data/
+mohamy-smart-backend/Lawyer/wwwroot/uploads/

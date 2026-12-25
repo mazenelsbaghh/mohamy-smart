@@ -30,8 +30,7 @@ const caseTypeSlice = createSlice({
  })
  .addCase(thunkGetAllCaseType.fulfilled, (state, action) => {
  state.loading ='succeeded';
- const payloadData = action.payload?.data;
- state.caseType = Array.isArray(payloadData) ? payloadData : (Array.isArray(payloadData?.data) ? payloadData.data : []);
+ state.caseType = action.payload;
  })
  .addCase(thunkGetAllCaseType.rejected, (state, action) => {
  state.loading ='failed';

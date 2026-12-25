@@ -1,3 +1,4 @@
+import { OfficeTabs } from '@mohamy/shared-ui/office';
 import { CustomButton, CustomInput, Container } from'@mohamy/shared-ui';
 import'./Settings.css';
 import { useEffect, useState } from'react';
@@ -19,6 +20,9 @@ import { changeAdminPassword } from'../../redux/settings/thunk/changeAdminPasswo
 import { clearSettingsError } from'../../redux/settings/settingsSlice';
 import { showSuccessToast, showErrorToast } from'../../utils/toastHelpers';
 import AiModelSettings from'./AiModelSettings';
+import TwoFactorSettings from './TwoFactorSettings';
+
+const settingsTabs = ['profile', 'password', 'aiModels'] as const;
 
 const Settings = () => {
  const dispatch = useAppDispatch();
@@ -90,29 +94,11 @@ const Settings = () => {
  <Container>
  <HeadTitle title="الإعدادات" />
 
- <div className="flex gap-4 mb-6">
- <button
- className={`px-6 py-2 rounded-md transition-colors ${activeTab ==='profile' ?'bg-primary-500 text-white' :'app-surface-muted app-text-muted'}`}
- onClick={() => setActiveTab('profile')}
- >
- الملف الشخصي
- </button>
- <button
- className={`px-6 py-2 rounded-md transition-colors ${activeTab ==='password' ?'bg-primary-500 text-white' :'app-surface-muted app-text-muted'}`}
- onClick={() => setActiveTab('password')}
- >
- تغيير كلمة المرور
- </button>
- <button
- className={`px-6 py-2 rounded-md transition-colors ${activeTab ==='aiModels' ?'bg-primary-500 text-white' :'app-surface-muted app-text-muted'}`}
- onClick={() => setActiveTab('aiModels')}
- >
- نماذج الذكاء الاصطناعي
- </button>
- </div>
+ <OfficeTabs labels={['الملف الشخصي', 'كلمة المرور والحماية', 'نماذج الذكاء الاصطناعي']}
+   active={settingsTabs.indexOf(activeTab)} onChange={index => setActiveTab(settingsTabs[index])} />
 
  {activeTab ==='profile' && (
- <div className="flex flex-wrap py-10">
+ <div className="office-panel flex flex-wrap">
  <div className="w-full md:w-2/12 mb-5 flex justify-center items-start">
  <Avatar
  className="w-30 h-30 text-large"
@@ -126,6 +112,7 @@ const Settings = () => {
  <form className="flex flex-wrap" onSubmit={profileForm.handleSubmit(onProfileSubmit)}>
  <div className="w-full md:w-6/12 p-4">
  <CustomInput
+ labelPlacement="outside-top"
  type='text'
  label='الاسم الكامل'
  isInvalid={!!profileForm.formState.errors.fullName}
@@ -135,7 +122,8 @@ const Settings = () => {
  </div>
  <div className="w-full md:w-6/12 p-4">
  <CustomInput
- type='tel'
+ labelPlacement="outside-top"
+ type='tel' dir='ltr'
  label='رقم الهاتف'
  isInvalid={!!profileForm.formState.errors.phoneNumber}
  errorMessage={profileForm.formState.errors.phoneNumber?.message}
@@ -144,7 +132,8 @@ const Settings = () => {
  </div>
  <div className="w-full md:w-6/12 p-4">
  <CustomInput
- type='email'
+ labelPlacement="outside-top"
+ type='email' dir='ltr'
  label='البريد الإلكتروني'
  isInvalid={!!profileForm.formState.errors.email}
  errorMessage={profileForm.formState.errors.email?.message}
@@ -153,6 +142,7 @@ const Settings = () => {
  </div>
  <div className="w-full md:w-6/12 p-4">
  <CustomInput
+ labelPlacement="outside-top"
  type='text'
  label='اسم المكتب'
  isInvalid={!!profileForm.formState.errors.officeName}
@@ -162,6 +152,7 @@ const Settings = () => {
  </div>
  <div className="w-full md:w-6/12 p-4">
  <CustomInput
+ labelPlacement="outside-top"
  type='text'
  label='العنوان'
  isInvalid={!!profileForm.formState.errors.address}
@@ -170,10 +161,10 @@ const Settings = () => {
  />
  </div>
 
- <div className="w-full flex justify-end mt-28">
+ <div className="w-full flex justify-end mt-4 p-4">
  <CustomButton
  type='submit'
- text='حفظ المتغيرات'
+ text='حفظ التغييرات'
  radius='md'
  size='lg'
  color="primary"
@@ -186,10 +177,11 @@ const Settings = () => {
   )}
 
   {activeTab ==='password' && (
-  <div className="py-10">
+  <div className="office-panel">
   <form className="flex flex-wrap max-w-2xl" onSubmit={passwordForm.handleSubmit(onPasswordSubmit)}>
   <div className="w-full p-4">
   <InputPassword
+  labelPlacement="outside-top"
   label='كلمة المرور الحالية'
   placeholder='أدخل كلمة المرور الحالية'
   isInvalid={!!passwordForm.formState.errors.currentPassword}
@@ -199,6 +191,7 @@ const Settings = () => {
   </div>
   <div className="w-full p-4">
   <InputPassword
+  labelPlacement="outside-top"
   label='كلمة المرور الجديدة'
   placeholder='أدخل كلمة المرور الجديدة'
   isInvalid={!!passwordForm.formState.errors.newPassword}
@@ -208,6 +201,7 @@ const Settings = () => {
   </div>
   <div className="w-full p-4">
   <InputPassword
+  labelPlacement="outside-top"
   label='تأكيد كلمة المرور الجديدة'
   placeholder='أعد إدخال كلمة المرور الجديدة'
   isInvalid={!!passwordForm.formState.errors.confirmPassword}
@@ -215,7 +209,7 @@ const Settings = () => {
   {...passwordForm.register('confirmPassword')}
   />
   </div>
-  <div className="w-full flex justify-end mt-8 p-4">
+  <div className="w-full flex justify-end mt-4 p-4">
   <CustomButton
   type='submit'
   text='تغيير كلمة المرور'
@@ -228,6 +222,8 @@ const Settings = () => {
  </form>
  </div>
  )}
+
+ {activeTab ==='password' && <TwoFactorSettings />}
 
  {activeTab ==='aiModels' && (
  <AiModelSettings />

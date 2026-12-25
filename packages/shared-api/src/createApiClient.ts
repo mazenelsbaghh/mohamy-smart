@@ -178,8 +178,13 @@ export function createApiClient(options: CreateApiClientOptions) {
 
   // --- Refresh with retry (exponential backoff) ---
   // Transient network blips or a momentarily slow backend must not cause
-  // an instant logout. We retry the refresh call twice before giving up.
+  // a logout. We retry the refresh call twice before giving up, and only a
+  // definitive rejection by the refresh endpoint ends the session.
   const REFRESH_MAX_RETRIES = 2;
+  const isSessionRejected = (err: unknown) => {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    return status === 400 || status === 401 || status === 403;
+  };
   const refreshWithRetry = async (): Promise<void> => {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= REFRESH_MAX_RETRIES; attempt++) {
@@ -290,10 +295,12 @@ export function createApiClient(options: CreateApiClientOptions) {
         return Promise.reject(error);
       }
 
-      // If the refresh call itself failed → session expired → logout
+      // The refresh call itself failed: only a definitive rejection ends the session.
       if (isRefreshEndpoint(requestUrl)) {
-        processQueue(error);
-        handleLogout();
+        if (isSessionRejected(error)) {
+          processQueue(error);
+          handleLogout();
+        }
         return Promise.reject(error);
       }
 
@@ -317,8 +324,10 @@ export function createApiClient(options: CreateApiClientOptions) {
           return new Promise((resolve, reject) => {
             failedQueue.push({ resolve: () => resolve(undefined), reject });
           })
-            .then(() => api(originalRequest))
-            .catch((err) => Promise.reject(err));
+            .then(
+              () => api(originalRequest),
+              (err) => Promise.reject(isSessionRejected(err) ? error : err),
+            );
         }
 
         originalRequest._retry = true;
@@ -326,15 +335,19 @@ export function createApiClient(options: CreateApiClientOptions) {
 
         try {
           await refreshWithRetry();
-          processQueue(null);
-          return api(originalRequest);
         } catch (err) {
           processQueue(err);
+          // Transient failure: keep the session and report the connection problem,
+          // so callers never mistake it for a 401.
+          if (!isSessionRejected(err)) return Promise.reject(err);
           handleLogout();
-          return Promise.reject(err);
+          return Promise.reject(error);
         } finally {
           isRefreshing = false;
         }
+
+        processQueue(null);
+        return api(originalRequest);
       }
 
       // 403 → retry only when the payload is explicitly a CSRF/antiforgery failure.

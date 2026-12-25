@@ -79,6 +79,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 if (draftJob?.Status is Core.Enum.AiJobStatus.Queued or Core.Enum.AiJobStatus.Processing)
                     return Result<object>.Error(HttpStatusCode.Conflict, "انتظر اكتمال تجهيز المذكرة ثم أعد الحفظ.");
 
+                string? appliedReview = isApproved && payloadEl is JsonElement approval &&
+                    approval.TryGetProperty("appliedReview", out var marker) && marker.ValueKind == JsonValueKind.String
+                    && marker.GetString()?.Length <= 128 ? marker.GetString() : null;
                 var requestedApproval = isApproved;
                 DateTime? approvedAt = null;
                 if (!string.IsNullOrEmpty(draftJob?.ResultJson))
@@ -87,6 +90,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     {
                         using var doc = JsonDocument.Parse(draftJob.ResultJson);
                         var value = doc.RootElement;
+                        if (!requestedApproval && value.ValueKind == JsonValueKind.Object &&
+                            value.TryGetProperty("appliedReview", out var prior) && prior.ValueKind == JsonValueKind.String)
+                            appliedReview = prior.GetString();
                         if (value.ValueKind == JsonValueKind.Object &&
                             value.TryGetProperty("isApproved", out var approved) && approved.ValueKind == JsonValueKind.True &&
                             value.TryGetProperty("memoHtml", out var content) && content.ValueKind == JsonValueKind.String &&
@@ -116,7 +122,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     approvedAt = now;
                 }
                 isApproved = approvedAt.HasValue;
-                var payloadJson = JsonSerializer.Serialize(new { memoHtml, isApproved, approvedAt }, CamelCaseOptions);
+                var payloadJson = JsonSerializer.Serialize(new { memoHtml, isApproved, approvedAt, appliedReview }, CamelCaseOptions);
 
                 if (draftJob == null)
                 {

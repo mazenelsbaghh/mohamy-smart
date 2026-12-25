@@ -14,12 +14,12 @@ type OfficeRecordsResult<T> = {
   loading: TLoading;
 };
 
-export function useOfficeRecords<T>(resource: 'Case' | 'Client' | 'LegalContracts', query = '', page = 1, pageSize = 10, enabled = true) {
+export function useOfficeRecords<T>(resource: 'Case' | 'Client' | 'LegalContracts', query = '', page = 1, pageSize = 10, enabled = true, isActive?: boolean) {
   const normalize = resource === 'Case' ? normalizeCaseSearchQueryForApi : resource === 'Client' ? normalizeClientSearch : (text: string) => text.trim();
   const search = normalize(useDebouncedSearch(query));
   const searchPending = normalize(query.trim()) !== search;
   const [revision, retry] = useReducer(value => value + 1, 0);
-  const filterKey = JSON.stringify([resource, search, pageSize]);
+  const filterKey = JSON.stringify([resource, search, pageSize, isActive]);
   const requestKey = JSON.stringify([filterKey, page, revision]);
   const [result, setResult] = useState<OfficeRecordsResult<T>>();
 
@@ -31,7 +31,7 @@ export function useOfficeRecords<T>(resource: 'Case' | 'Client' | 'LegalContract
       pages: current?.filterKey === filterKey ? current.pages : 0,
     }));
     api.get(resource === 'LegalContracts' ? API_ROUTES.GET_LEGAL_CONTRACTS : '/' + resource, { signal: controller.signal, params: {
-      pageNumber: page, pageSize, searchQuery: search,
+      pageNumber: page, isActive, pageSize, searchQuery: search,
     } }).then(({ data }) => {
       if (controller.signal.aborted) return;
       const body = data.data;
@@ -44,7 +44,7 @@ export function useOfficeRecords<T>(resource: 'Case' | 'Client' | 'LegalContract
       }
     });
     return () => controller.abort();
-  }, [resource, page, pageSize, search, requestKey, filterKey, searchPending, enabled]);
+  }, [resource, page, pageSize, search, requestKey, filterKey, searchPending, enabled, isActive]);
 
   const matchingFilter = enabled && !searchPending && result?.filterKey === filterKey;
   const current = matchingFilter && result.requestKey === requestKey ? result : undefined;

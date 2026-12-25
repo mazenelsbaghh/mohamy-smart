@@ -1,3 +1,11 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import { AccessNotice } from '../office/OfficeAccessProvider';
+import { useOfficeAccess } from '../office/useOfficeAccess';
+import { numberLabel, dateLabel, type Task } from '../office/officeQueue';
+import TaskActions from '../office/TaskActions';
+import { useOfficeData } from '../../hooks/useOfficeData';
+import { cairoDay } from '../office/officeQueue';
+import { officeZone } from '../agenda/agendaDates';
 import { OfficeShortcuts } from './OfficeShortcuts';
 import OfficeFinder from '../../components/office/OfficeFinder';
 import { OfficeHeader } from '../../components/office/OfficeUI';
@@ -23,7 +31,7 @@ import { LuCircleCheck, LuCircleX } from 'react-icons/lu';
 import type { AgendaItem } from '../../types/agenda';
 import AgendaItemDetailModal from '../agenda/components/AgendaItemDetailModal';
 import { Calendar } from '@heroui/react';
-import { today, getLocalTimeZone } from "@internationalized/date";
+import { today } from "@internationalized/date";
 import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
 import { useEffect, useState } from 'react';
@@ -38,6 +46,17 @@ import { FiRefreshCw } from 'react-icons/fi';
 import PaymentReturn from '../subscription/PaymentReturn';
 
 const Home = () => {
+    const {membership} = useOfficeAccess();
+    const officeOnly = !!membership?.officeUntil && !membership.included;
+    const [revision, refresh] = useState(0);
+    const priorities = useOfficeData<{today:number; late:number; items:Task[]}>('priorities', revision);
+    const work = priorities?.data;
+    const reload = () => refresh(n=>n+1);
+    useEffect(() => {
+      window.addEventListener('focus', reload);
+      const timer = window.setInterval(reload, 120000);
+      return () => { window.removeEventListener('focus', reload); window.clearInterval(timer); };
+    }, []);
 
 
     const dispatch = useAppDispatch();
@@ -45,26 +64,35 @@ const Home = () => {
     const { user } = useAppSelector((state) => state.auth);
     const userId = user?.userId;
     const [officeToolsOpened, setOfficeToolsOpened] = useState(false);
-    const { items: cases, loading: caseLoading, retry: retryCases } = useOfficeRecords<TCase>('Case');
+    const { items: cases, loading: caseLoading, retry: retryCases } = useOfficeRecords<TCase>('Case', '', 1, 10, true, true);
     const { items: clients, loading: clientsLoading, retry: retryClients } = useOfficeRecords<TClient>('Client', '', 1, 10, officeToolsOpened);
     const { reports, loading: reportsLoading } = useAppSelector((state) => state.reports);
     const { items: agendaItems, loading: agendaLoading } = useAppSelector((state) => state.agenda);
 
     const [appointment, setAppointment] = useState<AgendaItem | null>(null);
-    const [selectedDate, setSelectedDate] = useState(today(getLocalTimeZone()));
+    const [selectedDate, setSelectedDate] = useState(today(officeZone));
     
     useEffect(() => {
         if (userId && officeToolsOpened) dispatch(thunkGetReports());
     }, [dispatch, officeToolsOpened, userId]);
 
     useEffect(() => {
-        if (user && agendaLoading === 'idle') {
+        if (user?.profileId) {
             dispatch(thunkGetAgendaByLawyerId({ lawyerId: user.profileId }));
         }
-    }, [dispatch, user, agendaLoading]);
+    }, [dispatch, user?.profileId]);
 
-    const upcoming = agendaItems.filter(item => item.status === 'Scheduled' && Date.parse(item.date) >= Date.now())
-        .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))[0];
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 30000);
+        return () => window.clearInterval(timer);
+    }, []);
+    const day = cairoDay(new Date(now));
+    const scheduled = agendaItems.filter(item => item.status === 'Scheduled' && Number.isFinite(Date.parse(item.date)))
+        .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    const upcoming = scheduled.find(item => Date.parse(item.date) >= now);
+    const todayAppointments = scheduled.filter(item => cairoDay(new Date(item.date)) === day)
+        .sort((a,b) => Number(Date.parse(a.date) < now) - Number(Date.parse(b.date) < now));
     const rememberedDraft = readRecentWorkflow(userId);
     const rememberedCase = cases.find(item => String(item.id) === rememberedDraft?.caseId);
     const recent = rememberedCase?.isActive === false ? null : rememberedDraft;
@@ -73,49 +101,73 @@ const Home = () => {
     const recentCaseName = rememberedCase?.title || recent?.caseName;
     const recentCaseCaption = recent && (recentCaseNumber ? `${recentCaseName}\u3000·\u3000` : recentCaseName);
     const activeCases = cases.filter(item => item.isActive !== false);
-    const selectedLocalDay = selectedDate.toDate(getLocalTimeZone()).toDateString();
-    const dailyAppointments = agendaItems?.filter(item => item.date && new Date(item.date).toDateString() === selectedLocalDay) || [];
+    const dailyAppointments = scheduled.filter(item => cairoDay(new Date(item.date)) === selectedDate.toString());
 
-    const todayAppointments = agendaItems.filter(item=>new Date(item.date).toDateString()===new Date().toDateString()).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
-
+    const onboarding = membership?.canWrite && (officeOnly || !recent) && caseLoading === 'succeeded'
+        && agendaLoading === 'succeeded' && !cases.length && !scheduled.length && work?.items?.length === 0;
     return (
         <section className="home office-reference-frame">
             <Container>
                 <div className="office-home-main">
-                    <OfficeHeader title="يومك في المكتب" trail={new Date().toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+                    <OfficeHeader title="يومك في المكتب" trail={new Date().toLocaleDateString('ar-EG',{timeZone:officeZone,weekday:'long',day:'numeric',month:'long',year:'numeric'})}
                         action={<OfficeFinder />}/>
                     <PaymentReturn/>
-                    <OfficeShortcuts cases={cases}/>
-                    <div className="office-home-grid">
-                      <section className="office-folio">
-                        <span className="office-folio-label"><History size={17} strokeWidth={1.65} aria-hidden/>{recent ? 'آخر مسودة' : 'مستندات القضية'}</span>
-                        <h2>{recentWorkflow?.selectionTitle ?? 'ابدأ من مستند القضية'}</h2>
-                        <p>
-                          {recentCaseCaption ?? 'ارفع مستندك وراجع الوقائع قبل الصياغة.'}
-                          {recent && recentCaseNumber && <span className="office-home-case-number">{`ملف ${recentCaseNumber}`}</span>}
-                        </p>
+                    <AccessNotice/>
+                    {recent && !officeOnly && <section className="home-resume">
+                      <div><span>آخر مسودة · {recentWorkflow?.selectionTitle}</span>
+                        <h2>{recentCaseCaption}{recentCaseNumber && 'ملف ' + recentCaseNumber}</h2>
+                        <p>آخر خطوة · {recentWorkflow?.stepLabels[recent.step] ?? recent.stepName}</p></div>
+                      <Link className="office-primary" to={resumePath(recent)}>{recent.route === 'defense-memo' ? 'استكمل المذكرة' : 'استكمل المسودة'} <ArrowLeft size={17}/></Link>
+                    </section>}
+                    <div className="office-home-grid home-priorities">
+                      {onboarding ? (
+                      <section className="office-folio home-first">
+                        <span className="office-folio-label"><History size={17} aria-hidden/>أول خطوة في المكتب</span>
+                        <h2>{officeOnly ? 'ابدأ بأول موكل' : 'افتح أول قضية'}</h2>
+                        <p>{officeOnly ? 'سجّل اسم الموكل ورقمه، ثم اربط القضية وحدّد أول موعد.' : 'اختر المستند، راجع النص، ثم احفظ بيانات القضية.'}</p>
+                        {!officeOnly && <p className="home-first-cost">قراءة Word مجانية، والصور أو PDF بنقطة للدفعة. تجهيز البيانات تلقائيًا بنقطة إضافية.</p>}
                         <div className="office-folio-actions">
-                          <Link className="office-primary" to={recent ? resumePath(recent) : '/documents#choose-files'}>
-                            <ArrowLeft size={18} strokeWidth={1.65} aria-hidden/>
-                            {recent?.route === 'defense-memo' ? 'استكمل المذكرة' : recent ? 'استكمل المسودة' : 'اختر مستند القضية'}
+                          <Link className="office-primary" to={officeOnly ? '/clients?add=1' : '/documents#choose-files'}>
+                            {officeOnly ? 'إضافة موكل' : 'اختر مستند القضية'} <ArrowLeft size={18} aria-hidden/>
                           </Link>
-                          {recent && <span>آخر خطوة: {recentWorkflow?.stepLabels[recent.step] ?? recent.stepName}</span>}
+                          <Link className="office-secondary" to={officeOnly ? '/office?import=1' : '/documents#manual'}>
+                            {officeOnly ? 'استيراد من Excel' : 'إدخال يدوي مجانًا'}
+                          </Link>
                         </div>
                       </section>
+                      ) : <section className="office-panel home-work">
+                        <div className="office-panel-head"><h2>مهام المكتب</h2>
+                          <Link to="/office" className="office-link">متابعة المكتب <ArrowLeft size={16}/></Link></div>
+                        {!priorities ? <OfficePlaceholder label="مهام المكتب"/> : !Array.isArray(work?.items)
+                          ? <button className="office-link" onClick={reload}>تعذّر تحميل المهام · إعادة المحاولة</button>
+                          : <>
+                            <div className="home-counts"><Link to="/office?day=today&tasks=1">اليوم · {numberLabel(work.today)}</Link>
+                              <Link to="/office?day=late&tasks=1" data-late={work.late > 0}>متأخر · {numberLabel(work.late)}</Link></div>
+                            {!work.items.length && <p className="my-4">لا توجد مهام مستحقة حتى اليوم.</p>}
+                            {work.items.map(t => <article className="ops-row" key={t.id}>
+                              <div><small className="ops-meta">{t.isDeadline && 'ميعاد قانوني · '}{dateLabel(t.date.slice(0,10))} {t.time?.slice(0,5)}</small>
+                              <h3>{t.title}</h3>
+                              {t.caseId && <Link to={'/cases/'+t.caseId} className="office-link">{t.caseTitle || 'فتح القضية'} ←</Link>}</div>
+                              <TaskActions task={t} refresh={reload}/>
+                            </article>)}
+                            {work.today + work.late > work.items.length && <Link className="office-link" to="/office?tasks=1">باقي المهام ←</Link>}
+                          </>}
+                      </section>}
                       <section className="office-panel office-today" data-upcoming={todayAppointments.some(item => item.id === upcoming?.id)}><div className="office-panel-head"><h2>مواعيد اليوم</h2><CalendarDays size={20} strokeWidth={1.65} aria-hidden/></div>
                         {agendaLoading === 'failed' ? <button className="office-link" onClick={()=>user && dispatch(thunkGetAgendaByLawyerId({lawyerId:user.profileId}))}>تعذّر تحميل المواعيد · إعادة المحاولة</button> :
-                        agendaLoading !== 'succeeded' ? <p>جارٍ تحميل المواعيد…</p> :
-                        todayAppointments.length ? todayAppointments.sort((a,b) => Number(b.id === upcoming?.id) - Number(a.id === upcoming?.id)).slice(0,3).map(item=><button className="office-event" key={item.id} onClick={()=>setAppointment(item)}><time>{new Date(item.date).toLocaleTimeString('ar-EG',{hour:'numeric',minute:'2-digit'})}</time><span><b>{item.id === upcoming?.id && 'القادم · '}{item.title}</b><small>{[item.caseTitle || cases.find(c => String(c.id) === String(item.caseId))?.title,item.type === 'Session' ? item.courtName : undefined].filter(Boolean).join(' · ')}</small></span></button>) :
+                        agendaLoading !== 'succeeded' ? <OfficePlaceholder label="جارٍ تحميل المواعيد…" /> :
+                        todayAppointments.length ? todayAppointments.slice(0,3).map(item=><button className="office-event" key={item.id} onClick={()=>setAppointment(item)}><time>{new Date(item.date).toLocaleTimeString('ar-EG',{timeZone:officeZone,hourCycle:'h23',hour:'2-digit',minute:'2-digit'})}</time><span><b>{item.id === upcoming?.id && 'القادم · '}{item.title}</b><small>{[item.caseTitle || cases.find(c => String(c.id) === String(item.caseId))?.title,item.type === 'Session' ? item.courtName : undefined].filter(Boolean).join(' · ')}</small></span></button>) :
                         <p className="my-5">لا توجد مواعيد اليوم.</p>}
-                        {upcoming && !todayAppointments.length && <button className="office-link" onClick={()=>setAppointment(upcoming)}>أقرب موعد · {upcoming.title}</button>}
-                        <div className="office-today-link"><Link className="office-link" to="/agenda">فتح الأجندة <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></Link></div>
+                        {upcoming && !todayAppointments.includes(upcoming) && <button className="office-link" onClick={()=>setAppointment(upcoming)}>أقرب موعد · {upcoming.title} · {dateLabel(cairoDay(new Date(upcoming.date)))}</button>}
+                        <div className="office-today-link"><small>بتوقيت القاهرة</small><Link className="office-link" to={'/agenda?date=' + day}>{todayAppointments.length > 3 ? 'باقي المواعيد (' + (todayAppointments.length - 3) + ')' : 'فتح الأجندة'} <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></Link></div>
                       </section>
                     </div>
-                    <section className="office-panel office-recent-cases"><div className="office-panel-head"><h2>آخر القضايا</h2></div>
+                    <OfficeShortcuts cases={cases} officeOnly={officeOnly}/>
+                    {!onboarding && <section className="office-panel office-recent-cases"><div className="office-panel-head"><h2>آخر القضايا</h2></div>
                     {caseLoading==='succeeded' ? (activeCases.length
                       ? <OfficeCaseTable cases={activeCases.slice(0,5)} label="آخر القضايا"/>
                       : <p>لا توجد قضايا في القائمة.</p>) :
-                    caseLoading==='failed' ? <button className="office-link" onClick={retryCases}>تعذّر تحميل القضايا · إعادة المحاولة</button> : <p>جارٍ تحميل القضايا…</p>}</section>
+                    caseLoading==='failed' ? <button className="office-link" onClick={retryCases}>تعذّر تحميل القضايا · إعادة المحاولة</button> : <OfficePlaceholder label="جارٍ تحميل القضايا…" />}</section>}
                 </div>
                     <details className="mt-5" onToggle={event => {
                         if (event.currentTarget.open) setOfficeToolsOpened(true);
@@ -283,7 +335,7 @@ const Home = () => {
 
                                 <div className="today-appointments mt-8">
                                     <div className="flex justify-between items-center mb-4">
-                                        <h3>{selectedDate.compare(today(getLocalTimeZone())) === 0 ? 'مواعيد اليوم' : `مواعيد ${selectedDate.toDate(getLocalTimeZone()).toLocaleDateString('ar-EG')}`}</h3>
+                                        <h3>{selectedDate.compare(today(officeZone)) === 0 ? 'مواعيد اليوم' : `مواعيد ${selectedDate.toDate(officeZone).toLocaleDateString('ar-EG',{timeZone:officeZone})}`}</h3>
                                         <Link to='/agenda'>عرض الكل</Link>
                                     </div>
 
@@ -328,7 +380,7 @@ const Home = () => {
                                                                     {new Date(app.date).toLocaleTimeString('ar-EG', {
                                                                         hour: '2-digit',
                                                                         minute: '2-digit',
-                                                                        hour12: true
+                                                                        hourCycle: 'h23', timeZone: officeZone
                                                                     })}
                                                                 </strong>
                                                                 {app.title}

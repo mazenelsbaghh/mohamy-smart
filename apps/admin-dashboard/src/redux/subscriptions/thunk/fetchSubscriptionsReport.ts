@@ -3,6 +3,7 @@ import { axiosErrorHandler } from"@mohamy/shared-api";
 import api from"../../../APIs/api";
 
 export type TLawyerSubscription = {
+ lawyerSubscriptionId: string;
  lawyerId: string;
  lawyerName: string;
  planName: string;
@@ -18,7 +19,7 @@ export type TLawyerSubscription = {
 
 const fetchSubscriptionsReport = createAsyncThunk<
  TLawyerSubscription[],
- { isActive?: boolean; isPaid?: boolean } | undefined,
+ { isActive?: boolean; isPaid?: boolean; recentOnly?: boolean } | undefined,
  { rejectValue: string }
 >("subscriptions/fetchLawyerSubscriptions",
  async (params = {}, thunkAPI) => {
@@ -26,6 +27,7 @@ const fetchSubscriptionsReport = createAsyncThunk<
  try {
  const res = await api.get<{ data: TLawyerSubscription[] }>("/Subscription/lawyers", {
  params: {
+ ...(params?.recentOnly ? {recentOnly: true} : {}),
  ...(params?.isActive !== undefined ? { isActive: params.isActive } : {}),
  ...(params?.isPaid !== undefined ? { isPaid: params.isPaid } : {}),
  },

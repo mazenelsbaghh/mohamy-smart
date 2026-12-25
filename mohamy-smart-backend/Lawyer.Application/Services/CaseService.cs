@@ -625,7 +625,7 @@ namespace Lawyer.Application.Services
 			return BuildInternalRegulationsContext(regulations);
 		}
 
-		private static string? BuildInternalRegulationsContext(IReadOnlyCollection<InternalRegulation> regulations)
+		internal static string? BuildInternalRegulationsContext(IReadOnlyCollection<InternalRegulation> regulations)
 		{
 			if (regulations.Count == 0)
 				return null;

@@ -26,6 +26,7 @@ services:
       - "127.0.0.1:1433:1433"
     volumes:
       - mohamy-sqlserver-data:/var/opt/mssql
+      - mohamy-backups:/backups
     deploy:
       resources:
         limits:
@@ -58,6 +59,8 @@ services:
     volumes:
       - mohamy-backend-logs:/app/Logs
       - mohamy-dp-keys:/app/DataProtectionKeys
+      # Client files. Without this volume every release would delete them.
+      - mohamy-uploads:/app/App_Data/uploads
     dns:
       - 8.8.8.8
       - 8.8.4.4
@@ -67,6 +70,32 @@ services:
       sqlserver:
         condition: service_healthy
       clamav:
+        condition: service_healthy
+
+  # Daily copy of the database, client files and signing keys. See scripts/backup.sh.
+  backup:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    user: "0:0"
+    env_file:
+      - .env.docker.prod
+    entrypoint: ["/bin/bash", "/backup.sh"]
+    volumes:
+      - ./scripts/backup.sh:/backup.sh:ro
+      - mohamy-backups:/backups
+      - mohamy-uploads:/data/uploads:ro
+      - mohamy-dp-keys:/data/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "find /backups -maxdepth 1 -name '*.db.bak.gz' -mmin -1560 | grep -q ."]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 15m
+      start_interval: 10s
+    restart: unless-stopped
+    networks:
+      - mohamy-prod
+    depends_on:
+      sqlserver:
         condition: service_healthy
 
   clamav:
@@ -133,6 +162,8 @@ volumes:
   mohamy-sqlserver-data:
   mohamy-backend-logs:
   mohamy-dp-keys:
+  mohamy-uploads:
+  mohamy-backups:
   mohamy-clamav-db:
 
 networks:

@@ -1,8 +1,15 @@
+import { memoSource, reviewedHtml } from '../../../../../../components/analysisWorkflow/memoReview';
+import { draftWarnings } from '../../../../../../components/analysisWorkflow/draftChecks';
+import DraftTools from '../../../../../../components/office/DraftTools';
+import DraftComparison from '../../../../../../components/office/DraftComparison';
+import { clearSaved, draftKey, renderDocument, storeDraft } from '../../../../../../components/office/draftMemory';
+import { PencilLine } from 'lucide-react';
 import './FinalNote.css';
 import OfficeReader from '../../../../../../components/office/OfficeReader';
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from'react';
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from'react';
 import { sileo } from 'sileo';
 import { sanitizeHtml } from"@mohamy/shared-utils";
+import { useReviewedText } from '../../../../../../components/analysisWorkflow/useReviewedText';
 import { buildDefenseMemoDocument } from '../../../../../../components/analysisWorkflow/workflowDraftDocuments';
 import { IoCloudDownloadOutline, IoCheckmarkCircleOutline, IoSparklesOutline, IoRefreshOutline } from'react-icons/io5';
 import SmartAnalysisLoader from'../../../../../../components/skeleton/SmartAnalysisLoader';
@@ -23,11 +30,7 @@ type DefenseMemoSnapshot = {
  memoHtml: string;
 };
 
-const stripHtmlTags = (html: string): string => {
- const tmp = document.createElement('div');
- tmp.innerHTML = html;
- return tmp.textContent || tmp.innerText ||'';
-};
+const stripHtmlTags = (html: string) => memoSource(html).text;
 
 const normalizeMemoCourtName = (value: string | undefined | null) => {
  const trimmed = (value ||'').trim();
@@ -63,7 +66,13 @@ const writeSnapshots = (caseId: string | undefined, snapshots: DefenseMemoSnapsh
  }
 };
 
-const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, excludedRequestIds, onEditDefenses, onEditRequests, showReview, setShowReview }: {
+function confirmed(facts: string, label: string, fallback: string) {
+ const value = facts.split('\n').find(line => line.startsWith(label + ': '))?.slice(label.length + 2);
+ return value === 'غير معلوم' ? '........' : value || fallback;
+}
+
+const FinalNote = ({ factsText = '', caseId, aiJob, onMemoSubmitted, excludedDefenseIds, excludedRequestIds, onEditDefenses, onEditRequests, showReview, setShowReview }: {
+ factsText?: string;
  caseId?: string;
  aiJob?: AiJob;
  onMemoSubmitted: (jobId: string) => void;
@@ -85,12 +94,20 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
  const explanationsCache = useMemo(() => smartOutputs[3] || {}, [smartOutputs]);
  const finalRequirements = smartOutputs[4];
  const memoHtml = typeof smartOutputs[5] === 'string' ? smartOutputs[5] : '';
- const hasMemoText = useMemo(() => Boolean(stripHtmlTags(sanitizeHtml(memoHtml)).trim()), [memoHtml]);
+ const snapshotState = useAppSelector(state => state.smartAnalysis);
+ const reviewed = useReviewedText(stripHtmlTags(memoHtml), !!smartOutputs.approvedAt || snapshotState.isReadOnly, smartOutputs.appliedReview);
+ const corrected = reviewedHtml(memoHtml, reviewed.passes, reviewed.text);
+ const warnings = draftWarnings(corrected);
+ if (!smartOutputs.approvedAt && !snapshotState.isReadOnly && /\.{4,}/.test(reviewed.text)) warnings.push('راجع الفراغات المنقطة قبل الاعتماد.');
+ const hasMemoText = Boolean(stripHtmlTags(memoHtml).trim());
  const { isReady: isDocxReady, error: docxError, download: downloadDocx, retry: retryDocx } = usePreparedDocx(
-   hasMemoText ? memoHtml : '', buildDefenseMemoDocument,
+   hasMemoText && !reviewed.locked ? corrected : '', buildDefenseMemoDocument,
  );
 
- const snapshotState = useAppSelector(state => state.smartAnalysis);
+
+ const owner = useAppSelector(s => s.auth?.user?.userId);
+ const memory = draftKey(owner,caseId,snapshotState.runId ?? caseId,'memo');
+ const historyScope = owner && caseId ? JSON.stringify([owner, caseId]) : undefined;
  const [approving, setApproving] = useState(false);
  const [approvalError, setApprovalError] = useState<string | null>(null);
  const approvalLock = useRef(false);
@@ -109,7 +126,7 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
  const [snapshots, setSnapshots] = useState<DefenseMemoSnapshot[]>([]);
  const [previewSnapshot, setPreviewSnapshot] = useState<DefenseMemoSnapshot | null>(null);
  const historyHeadingRef = useRef<HTMLHeadingElement>(null);
- const toolsSummaryRef = useRef<HTMLElement>(null);
+ const toolsSummaryRef = useRef<HTMLHeadingElement>(null);
  const [isRegenConfirmOpen, setIsRegenConfirmOpen] = useState(false);
  const [repeatIntent, setRepeatIntent] = useState<AiRepeatIntent>('RegenerateAfterSuccess');
  const submissionLock = useRef(false);
@@ -135,9 +152,9 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
  const isSaving = loadingState.isAutoSaving || loadingState.isSavingStep;
 
  useEffect(() => {
- setSnapshots(readSnapshots(caseId));
+ setSnapshots(historyScope ? readSnapshots(historyScope) : []);
  setPreviewSnapshot(null);
- }, [caseId]);
+ }, [historyScope]);
 
  const buildAiInputJson = () => {
  const approvedDefenses = selectedDefenses.map(d => {
@@ -170,11 +187,11 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
 
  const input = {
  caseId,
- caseNumber: factAnalysis?.caseNumber || singleCase?.number ||'',
+ caseNumber: confirmed(factsText, 'رقم القضية المعتمد', factAnalysis?.caseNumber || singleCase?.number ||''),
  caseType: factAnalysis?.caseType ||'',
  courtName: normalizeMemoCourtName(factAnalysis?.courtName || singleCase?.court),
- clientName: singleCase?.clientName ||'',
- apponentName: singleCase?.apponentName ||'',
+ clientName: confirmed(factsText, 'اسم الموكل المعتمد', singleCase?.clientName ||''),
+ apponentName: confirmed(factsText, 'اسم الخصم المعتمد', singleCase?.apponentName ||''),
  defendingParty: (singleCase as unknown as { defendingParty?: string })?.defendingParty ||'client',
  legalFactsSummary: factAnalysis?.legalFactsSummary || [],
  defendantsPositions: (factAnalysis?.defendantsPositions || []).map(p => ({
@@ -194,6 +211,16 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
 
  const submitMemo = async (repeat?: AiRepeatIntent) => {
    if (!caseId || !canGenerate || isGenerating || isSaving || isSubmitting || submissionLock.current) return;
+   if (hasContent && historyScope) {
+     const previous = [{id: 'manual-' + Date.now(),createdAt:new Date().toISOString(),memoHtml},
+       ...readSnapshots(historyScope).filter(item => item.memoHtml !== memoHtml)].slice(0,MAX_LOCAL_MEMO_SNAPSHOTS);
+     writeSnapshots(historyScope,previous);
+     setSnapshots(previous);
+     if (readSnapshots(historyScope)[0]?.memoHtml !== memoHtml && !storeDraft(memory + ':previous',memoHtml)) {
+       sileo.error({title:'تعذّر الاحتفاظ بنسخة. نزّل المسودة قبل إعادة المحاولة.'});
+       return;
+     }
+   }
    submissionLock.current = true;
    setIsRegenConfirmOpen(false);
    try {
@@ -217,23 +244,26 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
    setIsRegenConfirmOpen(true);
  };
 
- useEffect(() => {
+ useLayoutEffect(() => {
    const editor = editorRef.current;
    if (!editor) return;
-   const content = sanitizeHtml(previewSnapshot?.memoHtml ?? memoHtml);
+   const value = previewSnapshot?.memoHtml ?? memoHtml;
+   const content = document.activeElement === editor && !previewSnapshot ? sanitizeHtml(value) : renderDocument(value);
    if (editor.innerHTML !== content) editor.innerHTML = content;
  }, [memoHtml, previewSnapshot, showReview, isGenerating]);
 
  useEffect(() => {
    if (!caseId || caseId !== snapshotState.caseId || readOnly || !savedMemo) return;
    if (!stripHtmlTags(savedMemo.memoHtml).trim()) return;
-   const current = readSnapshots(caseId);
+   if (!historyScope) return;
+ clearSaved(memory,savedMemo.memoHtml);
+ const current = readSnapshots(historyScope);
    if (current[0]?.memoHtml === savedMemo.memoHtml) return;
    const previous = current.filter(snapshot => snapshot.memoHtml !== savedMemo.memoHtml);
    const next = [savedMemo, ...previous].slice(0, MAX_LOCAL_MEMO_SNAPSHOTS);
-   writeSnapshots(caseId, next);
+   writeSnapshots(historyScope, next);
    setSnapshots(next);
- }, [caseId, readOnly, savedMemo, snapshotState.caseId]);
+ }, [caseId, historyScope, memory, readOnly, savedMemo, snapshotState.caseId]);
 
  useEffect(() => {
    if (previewSnapshot) historyHeadingRef.current?.focus();
@@ -285,17 +315,17 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
  };
 
  const approveMemo = async () => {
-   if (approvalDate || readOnly) return;
+   if (approvalDate || readOnly || reviewed.locked) return;
    if (!caseId || !hasMemoText || approvalLock.current || isSaving || isGenerating) return;
    approvalLock.current = true;
    setApproving(true);
    setApprovalError(null);
    try {
      const receipt = await dispatch(smartAnalysisThunks.saveDraftStep({
-       routeId: caseId, stepNumber: 5, payload: { memoHtml, isApproved: true, outputs: smartOutputs },
+       routeId: caseId, stepNumber: 5, payload: { memoHtml: corrected, appliedReview: reviewed.reviewId, isApproved: true, outputs: { ...smartOutputs, 5: corrected, appliedReview: reviewed.reviewId } },
      })).unwrap();
      if (!receipt?.lastSavedAt) throw new Error('Missing approval receipt');
-     dispatch(hydrateStep({ stepNumber: 5, result: { memoHtml, isApproved: true, approvedAt: receipt.lastSavedAt } }));
+     dispatch(hydrateStep({ stepNumber: 5, result: { memoHtml: corrected, appliedReview: reviewed.reviewId, isApproved: true, approvedAt: receipt.lastSavedAt } }));
      sileo.success({ title: 'تم اعتماد المذكرة وحفظ نسخة في سجل القضية.' });
    } catch {
      setApprovalError('تعذّر تأكيد اعتماد المذكرة. أعد المحاولة.');
@@ -326,7 +356,8 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
  if (isReviewingContent) {
    const submitLabel = generationFailed ? 'إعادة المحاولة' : hasContent ? 'أعد إنشاء المسودة' : 'أنشئ المسودة';
    return (
-     <section className="office-panel office-memo-stage">
+     <div className="office-analysis-stage-columns">
+       <section className="office-panel office-memo-stage office-analysis-stage-content">
        <div className="office-panel-head">
          <h2 ref={viewHeadingRef} tabIndex={-1} className="office-memo-view-heading">راجع محتوى المذكرة</h2>
          {hasContent && <button className="office-link" type="button" onClick={() => changeMemoView(false)}>العودة للمذكرة المحفوظة</button>}
@@ -351,9 +382,16 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
          </section>
        </div>
        {generationError && <p role="alert" className="office-memo-error">{generationError}</p>}
+       </section>
        {!readOnly && (
-         <div className="office-memo-stage-footer">
-           <p className="office-memo-muted">تكلفة الإنشاء حتى نقطة واحدة حسب حساب المسار.</p>
+         <section className="office-analysis-stage-summary" aria-label="ملخص المذكرة">
+           <div className="review-summary">
+             <h3>محتوى المذكرة</h3>
+             <p>عدد الدفوع · {selectedDefenses.length.toLocaleString('ar-EG')}</p>
+             <p>عدد الطلبات · {selectedRequests.length.toLocaleString('ar-EG')}</p>
+           </div>
+           {hasContent && <p>عند النجاح هتظهر المسودة الجديدة، وهتلاقي النص الحالي ضمن النسخ السابقة على المتصفح ده.</p>}
+           <p>إنشاء المذكرة أو إعادة توليدها بنقطة عند النجاح.</p>
            <AnalysisStageActionButton label={isSubmitting ? 'جارٍ بدء الإنشاء…' : submitLabel}
              icon={IoSparklesOutline} disabled={!canGenerate || isSubmitting || isSaving} isBusy={isSubmitting}
              onClick={() => {
@@ -361,18 +399,18 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
                else if (hasContent) confirmRepeat('RegenerateAfterSuccess');
                else void submitMemo();
              }} />
-         </div>
+         </section>
        )}
        {confirmPoints}
-     </section>
+     </div>
    );
  }
 
  const downloadAction = hasMemoText && (
    <AnalysisStageActionButton
-     label={docxError ? 'إعادة تجهيز ملف Word' : isDocxReady ? 'تنزيل ' + versionLabel + ' Word' : 'جارٍ تجهيز ملف Word…'}
+     label={reviewed.locked ? 'راجع الملاحظات قبل التنزيل' : docxError ? 'إعادة تجهيز ملف Word' : isDocxReady ? 'تنزيل ' + versionLabel + ' Word' : 'جارٍ تجهيز ملف Word…'}
      icon={IoCloudDownloadOutline} onClick={docxError ? retryDocx : () => downloadDocx(fileName(versionLabel))}
-     disabled={approving || (!docxError && !isDocxReady)}
+     disabled={reviewed.locked || approving || (!docxError && !isDocxReady)}
      variant={approvalDate || readOnly ? 'primary' : 'secondary'} />
  );
  const localHistory = snapshots.filter(item => item.memoHtml !== memoHtml);
@@ -394,6 +432,8 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
 
  return (
    <section className="office-memo-work" aria-label="المذكرة الختامية">
+     {!previewSnapshot && reviewed.preview}
+     {!isGenerating && warnings.map(warning => <p key={warning} role="alert" className="stage-warning">{warning}</p>)}
      {!isGenerating && generationError && (
        <div className="office-memo-regeneration">
          <p role="alert" className="office-memo-error">{generationError}</p>
@@ -415,10 +455,6 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
            <button type="button" className="office-link min-h-11 self-center" onClick={closePreview}>العودة للمذكرة الحالية</button>
          </>
        ) : <div className="office-memo-primary">
-         {hasMemoText && !readOnly && !approvalDate && (
-           <AnalysisStageActionButton label={approving ? 'جارٍ اعتماد المذكرة…' : 'اعتماد المذكرة'}
-             icon={IoCheckmarkCircleOutline} onClick={approveMemo} disabled={cannotSave} isBusy={approving} />
-         )}
          {(approvalDate || readOnly) && downloadAction}
        </div>}
        {approvalDate && hasMemoText && !readOnly && !previewSnapshot && (
@@ -428,10 +464,10 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
            {isEditingApprovedMemo ? 'رجوع للعرض' : 'تعديل كمسودة'}
          </button>
        )}
-       {!readOnly && (
-         <details className="office-memo-tools" hidden={!!previewSnapshot}>
-           <summary ref={toolsSummaryRef}>أدوات المذكرة</summary>
-           {!approvalDate && downloadAction}
+       {!readOnly && !approvalDate && !previewSnapshot && downloadAction}
+       {!readOnly && (canGenerate || localHistory.length > 0) && (
+         <section className="office-memo-tools" hidden={!!previewSnapshot}>
+           <h2 ref={toolsSummaryRef} tabIndex={-1}>أدوات المذكرة</h2>
            {canGenerate && (
              <AnalysisStageActionButton label="إعادة إنشاء المذكرة" icon={IoRefreshOutline}
                onClick={() => changeMemoView(true)}
@@ -446,7 +482,7 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
                {`مسودة سابقة ${(index + 1).toLocaleString('ar-EG')} · ${new Date(snapshot.createdAt).toLocaleString('ar-EG')}`}
              </button>
            ))}
-         </details>
+         </section>
        )}
      </div>}
      {approvalError && <p role="alert" className="office-memo-error">{approvalError}</p>}
@@ -466,8 +502,14 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
              {approvalDate && <span>اعتمدت في {new Date(approvalDate).toLocaleString('ar-EG')}</span>}
            </>
          )}
-         <OfficeReader title="مذكرة الدفاع" read={() => editorRef.current?.innerText || ''}/>
+         {!isEditorReadOnly && <button type="button" className="office-link office-draft-edit" aria-controls={editorId}
+           onClick={() => editorRef.current?.focus()}>
+           <PencilLine size={17} aria-hidden /> تعديل النص
+         </button>}
+         <OfficeReader title="مذكرة الدفاع" read={() => previewSnapshot ? stripHtmlTags(previewSnapshot.memoHtml) : reviewed.text}/>
        </div>
+       <DraftTools key={memory} memory={memory} editor={editorRef} editable={!isEditorReadOnly} rich printLocked={!previewSnapshot && reviewed.locked} printHtml={previewSnapshot?.memoHtml ?? corrected} />
+       {previewSnapshot && <DraftComparison before={previewSnapshot.memoHtml} after={memoHtml}/>}
        {isEditingApprovedMemo && !isEditorReadOnly && (
          <p id={approvedEditHintId} className="office-memo-muted office-memo-edit-hint">
            تعديلاتك هتتحفظ كمسودة. النسخة المعتمدة موجودة في سجل القضية.
@@ -482,6 +524,10 @@ const FinalNote = ({ caseId, aiJob, onMemoSubmitted, excludedDefenseIds, exclude
          aria-describedby={isEditorReadOnly ? undefined : isEditingApprovedMemo ? approvedEditHintId :
            isVisibleMemoEmpty ? emptyHintId : undefined}
          suppressContentEditableWarning dir="rtl" spellCheck={false} onInput={handleInput} onPaste={pasteIntoMemo} />
+       <div className="office-memo-approve">{hasMemoText && !readOnly && !approvalDate && !previewSnapshot && !isGenerating && (
+           <AnalysisStageActionButton label={approving ? 'جارٍ اعتماد المذكرة…' : 'اعتماد المذكرة'}
+             icon={IoCheckmarkCircleOutline} onClick={approveMemo} disabled={reviewed.locked || cannotSave || warnings.some(w => w.includes("غير مكتملة"))} isBusy={approving} />
+         )}</div>
      </section>
      {confirmPoints}
    </section>

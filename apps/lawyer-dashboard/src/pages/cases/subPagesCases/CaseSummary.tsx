@@ -1,14 +1,16 @@
-import { ArrowLeft, CalendarDays, ChevronDown, FileText } from 'lucide-react';
-import { useState } from'react';
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import { ArrowLeft, CalendarDays, FileText } from 'lucide-react';
+import { listMemoDefenses } from './analysis/defenseMemoPage/memoDefenses';
+import WorkflowSnapshotContent from './analysis/WorkflowSnapshotContent';
+import './analysis/WorkflowSnapshotPreview.css';
 import { Link } from'react-router-dom';
 import { useAppSelector } from'../../../hooks/reduxHooks';
 import type { DraftWorkflowState } from'../../../redux/shared/workflowTypes';
 import { isWorkflowCompleted as sharedIsWorkflowCompleted } from'../../../redux/shared/workflowUtils';
 import type { CaseWorkflowState } from '../caseFileNavigation';
 
-import { OfficeButton } from '../../../components/office/OfficeUI';
 import { WORKFLOW_CATALOG } from'./analysis/workflowCatalog';
-import { WORKFLOW_STAGES, extractSnippet } from'./analysis/workflowSummaryHelpers';
+import { WORKFLOW_STAGES } from'./analysis/workflowSummaryHelpers';
 
 type TCaseSummary = {
  caseId: string;
@@ -30,9 +32,6 @@ function buildVersionLabels(versions: Array<{ id?: number | string; createdAt?: 
 }
 
 const CaseSummary = ({ caseId, workflowState, loading }: TCaseSummary) => {
- const [expandedWorkflowStages, setExpandedWorkflowStages] = useState<Record<string, boolean>>({});
- const [expandedStep, setExpandedStep] = useState<Record<string, number | null>>({});
-
  const smartAnalysis = useAppSelector((s) => s.smartAnalysis);
  const statementOfClaims = useAppSelector((s) => s.preparingStatementOfClaimsSlice);
  const appealBrief = useAppSelector((s) => s.appealBrief);
@@ -52,7 +51,7 @@ const CaseSummary = ({ caseId, workflowState, loading }: TCaseSummary) => {
  ].filter(d => d.isSaved && d.state.caseId === caseId);
 
  if (loading && drafts.length === 0) {
-   return <div className="office-panel" role="status">جارٍ تحميل ملخص القضية…</div>;
+   return <OfficePlaceholder variant="text" label="جارٍ تحميل ملخص القضية…" />;
  }
 
  if (drafts.length === 0) {
@@ -72,8 +71,10 @@ const CaseSummary = ({ caseId, workflowState, loading }: TCaseSummary) => {
        if (!catalogItem) return null;
 
        const workflowOutputs = draft.state.outputs as Record<number, unknown>;
+       const defenseAnalyses = draft.key === 'defense-memo'
+         ? listMemoDefenses(smartAnalysis.outputs[2]).filter(defense => smartAnalysis.outputs[3]?.[defense.id])
+         : [];
        const completed = isWorkflowCompleted(draft.key, draft.state);
-       const stagesOpen = expandedWorkflowStages[draft.key] ?? false;
        const workflowStages = WORKFLOW_STAGES[draft.key] ?? [];
        const completedCount = workflowStages.filter(stage => Boolean(workflowOutputs[stage.outputKey])).length;
        const savedAt = draft.state.lastSavedAt;
@@ -85,7 +86,6 @@ const CaseSummary = ({ caseId, workflowState, loading }: TCaseSummary) => {
        const workflowPath = `/cases/${caseId}/document-selection/${catalogItem.route}`;
        const currentPath = draft.key === 'defense-memo' || !latestVersionId
          ? workflowPath : `${workflowPath}?workflowId=${latestVersionId}`;
-       const stagesId = `${draft.key}-summary-stages`;
 
        return (
          <article key={draft.key} className="office-panel office-case-workflow-card">
@@ -122,29 +122,29 @@ const CaseSummary = ({ caseId, workflowState, loading }: TCaseSummary) => {
            </div>}
 
            {workflowStages.length > 0 && <div className="office-case-workflow-stages">
-             <OfficeButton secondary aria-expanded={stagesOpen} aria-controls={stagesId}
-               onClick={() => setExpandedWorkflowStages(previous => ({ ...previous, [draft.key]: !stagesOpen }))}>
-               المراحل ({completedCount.toLocaleString('ar-EG')} من {workflowStages.length.toLocaleString('ar-EG')})
-               <ChevronDown size={16} aria-hidden />
-             </OfficeButton>
-             <ul id={stagesId} hidden={!stagesOpen}>
+             <h4>المراحل المكتملة · {completedCount.toLocaleString('ar-EG')} من {workflowStages.length.toLocaleString('ar-EG')}</h4>
+             <ol>
                {workflowStages.map(stage => {
                  const output = workflowOutputs[stage.outputKey];
-                 const open = expandedStep[draft.key] === stage.outputKey;
-                 const snippet = output && open ? extractSnippet(draft.key, stage.outputKey, output) : '';
                  return (
                    <li key={stage.outputKey} className="office-case-workflow-stage">
-                     {output ? <button type="button" className="office-link" aria-expanded={open}
-                       onClick={() => setExpandedStep(previous => ({ ...previous, [draft.key]: open ? null : stage.outputKey }))}>
-                       {stage.label}<ChevronDown size={16} aria-hidden />
-                     </button> : <div className="office-case-workflow-meta">
-                       <span>{stage.label}</span><span>لم تكتمل</span>
+                     <div className="office-case-workflow-meta">
+                       <h5>{stage.label}</h5>
+                       {!output && <span>لم تكتمل</span>}
+                     </div>
+                     {Boolean(output) && <div className="office-snapshot-document">
+                       <WorkflowSnapshotContent value={output} heading={stage.label} richText />
+                       {stage.outputKey === 2 && defenseAnalyses.map(defense => (
+                         <section className="office-summary-defense" key={defense.id}>
+                           <h6>تحليل الدفع · {defense.defenseTitle}</h6>
+                           <WorkflowSnapshotContent value={smartAnalysis.outputs[3]?.[defense.id]} />
+                         </section>
+                       ))}
                      </div>}
-                     {snippet && <p className="office-case-workflow-snippet">{snippet}</p>}
                    </li>
                  );
                })}
-             </ul>
+             </ol>
            </div>}
          </article>
        );

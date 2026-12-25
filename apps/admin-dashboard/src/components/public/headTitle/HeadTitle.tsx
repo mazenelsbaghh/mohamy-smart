@@ -1,15 +1,5 @@
-import'./HeadTitle.css';
+import { OfficeHeading } from '@mohamy/shared-ui/office';
 
-type THeadTitle = {
- title: string;
+export default function HeadTitle({ title }: { title: string }) {
+  return <OfficeHeading title={title} />;
 }
-
-const HeadTitle = ({ title }: THeadTitle) => {
- return (
- <div className='head-title flex justify-start mb-5'>
- <h2>{title}</h2>
- </div>
- )
-}
-
-export default HeadTitle

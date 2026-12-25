@@ -177,19 +177,24 @@ export const normalizeUsersResponse = (
  totalCount: payload?.totalCount ?? payload?.totalRecords ?? 0,
 });
 
-const fetchLawyers = createAsyncThunk<
- TUsersResponse,
- { pageNumber?: number; pageSize?: number; search?: string; isActive?: boolean; subscriptionIsActive?: boolean } | undefined,
- { rejectValue: string }
->("lawyers/fetchLawyers",
- async (params = {}, thunkAPI) => {
- const { rejectWithValue } = thunkAPI;
- try {
+type LawyerQuery = {
+ pageNumber?: number;
+ pageSize?: number;
+ search?: string;
+ isActive?: boolean;
+ subscriptionIsActive?: boolean;
+};
+
+export async function queryLawyers(
+ params: LawyerQuery,
+ signal: AbortSignal,
+) {
  const pageNumber = params.pageNumber || 1;
  const pageSize = params.pageSize || 10;
  const search = params.search?.trim();
 
  const res = await api.get<{ data: TUsersApiPayload }>("/Account/users", {
+ signal,
  params: {
  userType: 2,
  pageNumber,
@@ -201,6 +206,17 @@ const fetchLawyers = createAsyncThunk<
  });
 
  return normalizeUsersResponse(res.data.data, pageNumber, pageSize);
+}
+
+const fetchLawyers = createAsyncThunk<
+ TUsersResponse,
+ LawyerQuery | undefined,
+ { rejectValue: string }
+>("lawyers/fetchLawyers",
+ async (params = {}, thunkAPI) => {
+ const { rejectWithValue } = thunkAPI;
+ try {
+ return await queryLawyers(params, thunkAPI.signal);
  } catch (error) {
  return rejectWithValue(axiosErrorHandler(error));
  }

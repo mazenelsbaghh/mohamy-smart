@@ -85,7 +85,8 @@ export default function AccountCodeField({ name, value, onChange, onInvalidPaste
   return (
     <div className="office-code-field" dir="ltr" onPasteCapture={pasteCode}>
       <InputOtp
-        aria-label="رمز التحقق"
+        role="group"
+        aria-label=""
         ref={attachInput}
         name={name}
         autoComplete="one-time-code"

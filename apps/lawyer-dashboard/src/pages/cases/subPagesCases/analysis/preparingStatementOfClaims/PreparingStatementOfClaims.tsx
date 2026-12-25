@@ -14,10 +14,11 @@ import FinalStatementOfClaims from './steps/FinalStatementOfClaims';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { KnowledgeReview } from '../../../../../components/analysisWorkflow/KnowledgeReview';
 import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
 import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
-import { STATEMENT_OF_CLAIMS_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
+import { STATEMENT_OF_CLAIMS_STEP_DEFS, STATEMENT_VISIBLE_STEP_DEFS } from '../../../../../components/analysisWorkflow/workflowConstants';
 import type { RootState } from '../../../../../redux/store';
 import type { TCaseDetails, TStatementOfClaimsOutputs } from '../../../../../redux/shared/workflowTypes';
 
@@ -64,12 +65,6 @@ const STATEMENT_COMPUTE_MAX_STEP = (
   return 0;
 };
 
-const STATEMENT_VISIBLE_STEP_INDEXES = [0, 1, 2, 3, 5, 6, 7] as const;
-const STATEMENT_VISIBLE_STEP_DEFS = STATEMENT_VISIBLE_STEP_INDEXES.map((stepIndex) => {
-  const step = STATEMENT_OF_CLAIMS_STEP_DEFS[stepIndex];
-  return stepIndex === 3 ? { ...step, label: 'موضوع الدعوى ووقائعها' } : step;
-});
-
 const mapStatementStepToVisibleIndex = (step: number) => {
   if (step <= 3) return step;
   if (step === 4) return 3;
@@ -109,11 +104,7 @@ const PreparingStatementOfClaims = () => {
     handleAdvanceStage,
     isAutoRunning,
     startAutoRun,
-    stopAutoRun,
-    autoRunCompletedSteps,
-    autoRunJustCompleted,
-    autoRunFailedStep,
-    dismissAutoRunOverlay,
+    server,
   } = useWorkflowOrchestrator({
     sliceSelector: (s: RootState) => s.preparingStatementOfClaimsSlice,
     thunks: statementOfClaimsThunks,
@@ -128,9 +119,6 @@ const PreparingStatementOfClaims = () => {
     computeMaxStepAllowed: STATEMENT_COMPUTE_MAX_STEP,
     jobStepMap: STATEMENT_JOB_STEP_MAP,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
-    autoRunSkipSteps: [4], // Step 4 (LawsuitFacts) is hidden — auto-advance skips it
-    onAutoRunComplete: () => { sileo.success({ title: 'اكتملت جميع مراحل إعداد الصحيفة بنجاح' }); },
-    onAutoRunError: (step, error) => { sileo.error({ title: error ?? `فشل التشغيل التلقائي في المرحلة ${step}` }); },
     onError: (error) => { sileo.error({ title: typeof error === 'string' ? error : 'تعذر إتمام العملية' }); },
   });
 
@@ -163,9 +151,9 @@ const PreparingStatementOfClaims = () => {
       startLabel="إعداد نوع الدعوى"
       continueLabel={workflowState.outputs[1] ? 'الانتقال إلى نوع الدعوى' : 'إعداد نوع الدعوى'}
       onStart={nextStep}
-      onRunAll={() => startAutoRun(0)}
+      onRunAll={server.enabled && server.run?.state !== 'Completed' ? startAutoRun : undefined}
       isAutoRunning={isAutoRunning}
-      estimatedSteps={6}
+      outputs={workflowState.outputs} reviewed={server.run?.state === 'Completed'}
     />,
     <LawsuitCaseType key="lawsuit-case-type" caseId={safeCaseId} nextStep={advanceToNextStep}
       prevStep={() => openStageFromContent(0)} selectedFacts={selectedFacts} />,
@@ -178,12 +166,11 @@ const PreparingStatementOfClaims = () => {
       prevStep={() => openStageFromContent(3)} caseType={caseType} selectedFacts={selectedFacts} />,
     <LawsuitRequests key="lawsuit-requests" caseId={safeCaseId} nextStep={advanceToNextStep}
       prevStep={() => openStageFromContent(5)} caseType={caseType} selectedFacts={selectedFacts} />,
-    <FinalStatementOfClaims key="final-statement-of-claims" caseId={safeCaseId}
+    <FinalStatementOfClaims selectedFacts={selectedFacts} key="final-statement-of-claims" caseId={safeCaseId}
       prevStep={() => openStageFromContent(6)} />,
   ];
 
-  const maxSteps = 7;
-  const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
+  const showAutoRunOverlay = isAutoRunning;
 
   if (isLoading || openingFailure) {
     return (
@@ -198,7 +185,7 @@ const PreparingStatementOfClaims = () => {
   return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
-        <div className="flex flex-col gap-6">
+        <div className="office-workflow-frame">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
@@ -211,7 +198,7 @@ const PreparingStatementOfClaims = () => {
             />
           )}
 
-          <WorkflowStepBar
+          {!showAutoRunOverlay && <WorkflowStepBar
             steps={STATEMENT_VISIBLE_STEP_DEFS}
             active={visibleActive}
             workflowTitle="إعداد الصحيفة"
@@ -222,26 +209,19 @@ const PreparingStatementOfClaims = () => {
             isSavingStep={isSavingStep}
             currentAccessibleStep={visibleCurrentAccessibleStep}
             lastCompletedStep={visibleLastCompletedStep}
-            isAutoRunning={isAutoRunning}
-          />
+
+          />}
 
           <div className="w-full">
+            <KnowledgeReview run={server.run} />
             {showAutoRunOverlay && (
-              <AutoRunProgressOverlay
-                steps={STATEMENT_VISIBLE_STEP_DEFS}
-                activeStep={mapStatementStepToVisibleIndex(active)}
-                completedSteps={autoRunCompletedSteps.map(mapStatementStepToVisibleIndex)}
-                failedStep={autoRunFailedStep != null ? mapStatementStepToVisibleIndex(autoRunFailedStep) : null}
-                onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
-                isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
-              />
+              <AutoRunProgressOverlay steps={STATEMENT_VISIBLE_STEP_DEFS} server={server} />
             )}
             <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
-              <WorkflowStagePicker steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
+              <WorkflowStagePicker flow={workflowState} steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
                 canSelect={isClickableTab} onSelect={handleTabChange} />
-              <WorkflowStageTabs label="مراحل إعداد صحيفة الدعوى" steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
-                content={renderedSteps} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs server={server} flow={workflowState} label="مراحل إعداد صحيفة الدعوى" steps={STATEMENT_VISIBLE_STEP_DEFS} active={selectedVisibleStep}
+                content={showAutoRunOverlay ? [] : renderedSteps} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>

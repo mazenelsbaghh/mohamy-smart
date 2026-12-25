@@ -34,9 +34,10 @@ namespace Lawyer.Controllers
             [FromQuery] int pageSize = 20,
             [FromQuery] DateTime? from = null,
             [FromQuery] DateTime? to = null,
+            [FromQuery] string? search = null,
             CancellationToken ct = default)
         {
-            var result = await _aiUsageReportService.GetLawyerUsageAsync(pageNumber, pageSize, from, to, ct);
+            var result = await _aiUsageReportService.GetLawyerUsageAsync(pageNumber, pageSize, from, to, ct, search);
             return CreateResponse(result);
         }
 

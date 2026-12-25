@@ -1,0 +1,677 @@
+"""One article-level index of every held statute, best source first.
+
+ميزان codes, then the consolidated texts of a law firm's public library, the dated archive, public pages, Drive copies.
+A law is kept once per kind. An unsplit copy gives way to a later source that has the same law split into articles.
+"""
+
+import csv
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+from collections import Counter
+from pathlib import Path
+
+from bs4 import BeautifulSoup
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cassation"))
+from rag_words import normalize
+
+from articles import DIGITS, FORMER, QUOTED, REPEALED, amended_names, amending, marks, quality, report_at, split, tidy, versions
+from build_rulings import embed
+from drive_laws import KEY
+from drive_ocr import BOOK
+from drive_text import garbled
+from full_articles import page_path
+from manshurat import SITE, listed, name_of
+from manshurat_text import text_of
+from retrieve_all import NAMES
+from web_pages import page as saved
+
+SCHEMA = """
+create table edition(id text primary key,title text,kind text,number text,year text,origin text,status text,note text,starts text,ends text,url text,sha text,method text,coverage real,parent text);
+create table article(id integer primary key,edition text references edition(id),item text,body text,link text,digest text,whole int);
+create index by_item on article(edition,item);
+create index by_number on edition(number,year);
+create index by_parent on edition(parent);
+create virtual table words using fts5(title,body,content='');
+create table vector(id integer primary key,encoded blob);
+"""
+RULES = json.loads((Path(__file__).with_name("law_status.json")).read_text())
+LIMITS = (6000, 7000, 9000)  # the publisher itself stops very long articles at these lengths
+ORDINAL = "الأولى الثانية الثالثة الرابعة الخامسة السادسة السابعة الثامنة التاسعة العاشرة".split()
+
+
+def sha(data):
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def first_key(text):
+    m = KEY.search(text.translate(DIGITS).replace("ـ", ""))
+    return (m[1].lstrip("0"), m[2]) if m else None
+
+
+def heading(text, number, year):
+    """Official long title: the lines before the enacting formula."""
+    lines = []
+    for line in tidy(text).split("\n")[:14]:
+        line = line.strip(" -_*")
+        if re.search(r"باسم الشعب|باسم الأمة|رئيس الجمهورية|رئيس مجلس|^\(?(?:ال)?ماد[ةه]|بعد الاطلاع|^نحن ", line):
+            break
+        if re.search("[ء-ي]", line):
+            lines.append(line)
+    title = " ".join(" ".join(lines).split())
+    if number not in title.translate(DIGITS) or len(title) > 330 or len(title) < 18:
+        return ""
+    return title
+
+
+def parent_law(title, number, year):
+    """The law a regulation carries out, as named in its own title."""
+    if re.search("بتعديل|باستبدال", title):
+        return ""
+    keys = [(m[1].lstrip("0"), m[2]) for m in KEY.finditer(title.translate(DIGITS).replace("ـ", ""))]
+    return next(("/".join(k) for k in keys if k != (number, year)), f"{number}/{year}" if keys else "")
+
+
+# The publishers' own signatures and links, which run into the last article of a page.
+FOOTER = re.compile(r"\s*مكتب محام[ىي] مصر للمحاماة والاستشارات.*|https?://(?:alberonsy|kenanaonline)\.com\S*|\nنصوص و ?مواد قانون [^\n]*$", re.S)
+
+
+class Builder:
+    def __init__(self, path):
+        path.unlink(missing_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.executescript(SCHEMA)
+        self.items = {}
+        self.cut = []
+
+    def add(self, key, title, kind, number, year, origin, status, url, digest, method, rows, coverage, note=""):
+        parent = parent_law(title, number, year) if kind == "لائحة" else ""
+        self.items[key] = dict(title=title, kind=kind, number=number, year=year, origin=origin, status=status, note=note, url=url, digest=digest, method=method, rows=rows, coverage=coverage, parent=parent)
+
+    def held(self, number, year, kind, title=""):
+        """Ids already kept for this law, or for the regulation of the same law."""
+        parent = parent_law(title, number, year) if kind == "لائحة" else ""
+        return [k for k, e in self.items.items() if number and e["kind"] == kind and ((e["number"], e["year"]) == (number, year) or (parent and e["parent"] == parent))]
+
+    def replaces(self, number, year, kind, title, rows):
+        """True when nothing is held, or only an unsplit copy that these split rows improve on. The old copy is then dropped."""
+        old = self.held(number, year, kind, title)
+        if old and not (rows[0][3] and all(not r[3] for k in old for r in self.items[k]["rows"])):
+            return False, ""
+        status = next((self.items[k]["status"] for k in old), "")
+        for k in old:
+            del self.items[k]
+        return True, status
+
+    def write(self):
+        report = []
+        for key, e in self.items.items():
+            rule = RULES.get(key) or (RULES.get(f"{e['number']}/{e['year']}") if e["kind"] == "قانون" else None) or {}
+            title, status = rule.get("title", e["title"]), rule.get("status", e["status"])
+            note = rule.get("note", e["note"])
+            e["rows"] = dated(e["rows"])
+            own = [r for r in e["rows"] if r[3] not in (0, ANNEXED, FORMER)]
+            if "status" not in rule and status != "ملغي" and own and all(r[3] == REPEALED for r in own):
+                status = "ملغي"
+                by = Counter(m[1] for r in own if (m := re.match(r"مادة ملغاة \(بـ(?:المادة [^()]{1,30}? من )?([^()]+)\)", r[1])))
+                note = "، ".join(filter(None, [note, "مواده كلها ملغاة بحسب المصدر" + (f"، بـ{by.most_common(1)[0][0]}" if by else "")]))
+            self.db.execute(
+                "insert into edition values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (key, title, e["kind"], e["number"], e["year"], e["origin"], status, note, rule.get("from", ""), rule.get("until", ""), e["url"], e["digest"], e["method"], e["coverage"], e["parent"]),
+            )
+            for item, body, link, whole in e["rows"]:
+                body = FOOTER.sub("", body).strip()
+                idx = self.db.execute("insert into article(edition,item,body,link,digest,whole) values(?,?,?,?,?,?)", (key, item, body, link, sha(body), whole)).lastrowid
+                self.db.execute("insert into words(rowid,title,body) values(?,?,?)", (idx, normalize(title), normalize(body)))
+            report.append([key, title, e["kind"], e["number"], e["year"], e["origin"], status, e["method"], len(e["rows"]), e["coverage"], e["url"]])
+        return report
+
+
+def dated(rows):
+    """Rows with the text in force under the article's own name, and any former text under a name that says so."""
+    out = []
+    for item, body, link, whole in rows:
+        text, state, former, by = versions(body) if whole == 1 else (body, whole, "", "")
+        if state == REPEALED:
+            out.append((item, "مادة ملغاة" + (f" (بـ{by})" if by else "") + "." + (f" وكان نصها قبل الإلغاء:\n{former}" if former else ""), link, REPEALED))
+            continue
+        out.append((item, text, link, state))
+        if former and flat(former) != flat(text):
+            out.append((f"{item} (نص سابق)", "نص سابق للمادة قبل تعديلها" + (f" (بـ{by})" if by else "") + f":\n{former}", link, FORMER))
+    return out
+
+
+def pieces(text, url, changes=False):
+    """Article rows, or labelled fragments when the headings cannot be recovered. A memorandum printed after the law is never part of its last article."""
+    text = tidy(text)
+    end = report_at(text)
+    rows, coverage = law_pieces(text[:end], url, changes)
+    if rows and rows[0][3] and end < len(text):
+        rows += [(f"المذكرة الإيضاحية، {i}", *r) for i, *r in chunks(text[end:], url)]
+    return rows, coverage
+
+
+def chunks(clean, url):
+    parts, start = [], 0
+    while start < len(clean):
+        end = min(len(clean), start + 1300)
+        if end < len(clean):
+            cut = max(clean.rfind("\n", start + 600, end), clean.rfind(". ", start + 600, end))
+            end = cut + 1 if cut > 0 else end
+        parts.append((f"مقطع {len(parts) + 1}", clean[start:end].strip(), url, 0))
+        start = end
+    return [p for p in parts if len(p[1]) > 40]
+
+
+def law_pieces(text, url, changes):
+    rows, _ = split(text, changes)
+    clean = tidy(text)
+    taken = sum(len(b) for _, b in rows)
+    captured = taken / max(1, len(clean))
+    first = clean.translate(DIGITS).find(rows[0][1][:40]) if rows else -1
+    if first > 0 and rows[0][0] in ("1", "1 إصدار") and quality(rows) >= 0.8:
+        captured = max(captured, taken / (len(clean) - first))  # a long preamble does not count against a short law
+    longest = max((len(b) for _, b in rows), default=0)
+    if rows and captured > 0.55 and not (longest > 9000 and longest > len(clean) * 0.45):
+        kept, seen = [], set()
+        for k, b in rows:
+            if b not in seen:
+                seen.add(b)
+                kept.append((re.sub(r"(إصدار)(?: إصدار)+", r"\1", k), b, url, 1))
+        return kept, quality(rows)
+    return chunks(clean, url), 0
+
+
+def whole_text(root, link, start):
+    """The article's own page. It must begin with the text the index page showed, otherwise the short text stays and is reported."""
+    path = page_path(root, link)
+    if not path.exists():
+        return ""
+    sheet = BeautifulSoup(path.read_bytes(), "lxml", from_encoding="utf8").select_one("main .sheet")
+    text = sheet.get_text("\n", strip=True) if sheet else ""
+    flat = lambda t: re.sub(r"\s+", "", t)
+    return text if flat(text).startswith(flat(start.rstrip().rstrip("…"))) and not text.endswith("…") else ""
+
+
+def codes(b, old, root):
+    db = sqlite3.connect((old / "laws.db").resolve().as_uri() + "?mode=ro", uri=True)
+    for key, title, _, url, digest, number, year in db.execute("select * from edition where id not like 'mks-%'").fetchall():
+        rows = []
+        for i, t, link in db.execute("select item,body,link from part where edition=? order by rowid", (key,)).fetchall():
+            if t.rstrip().endswith("…"):
+                full = whole_text(root, link, t)
+                whole = bool(full) and len(full) not in LIMITS
+                if not whole:
+                    b.cut.append((key, i, number, year))
+                rows.append((i, full or t, link, 1 if whole else 2))
+            else:
+                rows.append((i, t, link, 1))
+        kind = "لائحة" if title.startswith("اللائحة") else "قانون"
+        b.add(key, title, kind, number, year, "ميزان", "ساري", url, digest, "نص", rows, 1)
+    db.close()
+
+
+def archive(b, old):
+    for path in sorted((old / "archive").glob("[0-9]*.html")):
+        raw = path.read_bytes()
+        page = BeautifulSoup(raw, "lxml", from_encoding="utf8")
+        text = page.select_one(".document-content").get_text("\n", strip=True)
+        name = page.h1.get_text(" ", strip=True)
+        number, year = first_key(name) or first_key(text[:300]) or ("", "")
+        m = re.search(r"حالة (?:القانون|الوثيقة)?\s*:?\s*\n?\s*(ساري ومعدل|ساري|ملغي)", page.get_text("\n", strip=True))
+        url = "https://www.mksegypt.org/ar/laws/" + path.stem
+        title = heading(text, number, year) or name
+        rows, coverage = pieces(text, url, amending(title))
+        status = m[1] if m else "غير محدد"
+        newer = [k for k in b.held(number, year, "قانون") if k.startswith("firm-")]
+        if newer and len(b.items[newer[0]]["rows"]) >= 0.8 * sum(r[3] for r in rows):
+            b.items[newer[0]]["status"] = status  # the archive records whether the law is in force
+            continue
+        for k in newer:
+            del b.items[k]
+        b.add("mks-" + path.stem, title, "قانون", number, year, "الذاكرة والمعرفة", status, url, sha(raw), "نص", rows, coverage)
+
+
+FOREIGN = re.compile(
+    "الإمارات|الامارات|الكويت|قطر|السعود|البحرين|سلطنة عمان|الأردن|الاردن|اليمن|السور[يى]|سوريا|لبنان|العراق|ليبيا|الليبي|المغرب|دبي|أبوظبي"
+    "|مرسوم ملكي|فلسطين|الاتحاد[يى]|المرسوم التشريع[يى]|رقم [0-9٠-٩]+ لعام (?:19|20|١٩|٢٠)"
+)
+# The issuer named in the text itself, when the title does not say the law is foreign.
+ISSUED_ABROAD = re.compile("قصر السيف|قصر بيان|أمير الكويت|رئيس دولة الإمارات|رئيس دولة الامارات|المجلس الوطني الاتحادي")
+# Laws of the union with Syria (1958-1961) that say they apply in the Syrian region alone, and pardons of its courts' sentences.
+SYRIAN = re.compile(r"(?:يعمل به|يعمل بهذا القانون|يسر[يى]) ف[يى] ال[إا]قليم (?:السور[يى]|الشمال[يى])(?! والمصر| والجنوب)")
+SYRIAN_COURTS = {"1297/1960", "2263/1960", "2265/1960", "98/1961"}
+# Pages of the first library that are not legislation: school admission marks and promotion committee rules.
+NOT_LAWS = {"2026/2027", "2025/2028"}
+STOPS = re.compile(r"^(?:_{6,}|-{6,}|صدر (?:هذا القانون )?(?:برئاسة|برياسة|بقصر|في|فى)|ملاحظة من مؤسسة|\(\*\)|تنويه|.{0,60}في نهاي[هة] (?:ال)?PDF)")
+REPORT = re.compile(r"^(?:(?:ال)?مذكرة (?:ال)?[إا]يضاحية|تقرير اللجنة|تقرير لجنة.{0,80}(?:عن|بشأن|مشروع))")
+
+
+ANNEX = re.compile(r"^\W*(?:(?:ال)?جدول(?![ء-ي])|(?:ال)?جداول(?![ء-ي])|(?:ال)?ملحق(?![ء-ي])|المرفق(?![ء-ي])|سلع وخدمات الجدول)")
+ANNEXED = 3  # article.whole for a schedule attached to a law
+
+
+def annex_head(line):
+    return len(line) < 110 and ANNEX.search(line) and not re.search(r"pdf|في نهاي[هة]", line, re.I)
+
+
+def annexes(blocks, url):
+    """The schedules printed after the last article, in parts of readable size and named by their own headings."""
+    last = max((i for i, (tag, _) in enumerate(blocks) if tag == "h3"), default=None)
+    parts, current = [], None
+    for _, line in blocks[last + 1 :] if last is not None else []:
+        if REPORT.search(line):
+            break
+        if annex_head(line):
+            if current and not current[1]:
+                current[0] += " " + line
+            else:
+                current = [line, []]
+                parts.append(current)
+        elif re.match(r"^_{6,}|^-{6,}", line):
+            current = None  # footnotes
+        elif current and line:
+            current[1].append(line)
+    rows, used = [], Counter()
+    for head, lines in parts:
+        chunk, chunks = "", []
+        for line in lines:
+            if chunk and len(chunk) + len(line) > 3500:
+                chunks.append(chunk)
+                chunk = ""
+            chunk += line + "\n"
+        for body in filter(None, [*chunks, chunk.strip()]):
+            name = " ".join(head.split())[:120]
+            used[name] += 1
+            rows.append((name if used[name] == 1 else f"{name} (تابع {used[name]})", body.strip(), url, ANNEXED))
+    return rows
+
+
+def firm(b, root):
+    """Consolidated texts with one heading per article. The closing footnotes and memoranda are not part of the last article."""
+    skipped = []
+    for r in json.loads((root / "alhasswa-list.json").read_text()):
+        path = saved(root, "alhasswa", r["url"])
+        if not path.exists():
+            skipped.append([r["url"], "الصفحة لم تُحفظ"])
+            continue
+        raw = path.read_bytes()
+        state = json.loads(BeautifulSoup(raw, "lxml", from_encoding="utf8").select_one("script#ng-state").string)
+        d = next((v["b"]["data"] for v in state.values() if isinstance(v, dict) and isinstance(v.get("b"), dict) and isinstance(v["b"].get("data"), dict) and "contentAr" in v["b"]["data"]), None)
+        if not d:
+            skipped.append([r["url"], "الصفحة بلا نص"])
+            continue
+        blocks = [(e.name, " ".join(tidy(e.get_text(" ", strip=True)).split())) for e in BeautifulSoup(d["contentAr"], "lxml").select("h2,h3,p")]
+        parts, current = [], None
+        last = max((i for i, (tag, _) in enumerate(blocks) if tag == "h3"), default=0)
+        for at, (tag, line) in enumerate(blocks):
+            if tag == "p" and parts and REPORT.search(line):
+                break  # the bill's memorandum or committee report, not the law
+            if tag == "h3":
+                current = [line, []]
+                parts.append(current)
+            elif tag == "h2" or (current and (STOPS.search(line) or chapter(blocks, at) or (at > last and annex_head(line)))):
+                current = None
+            elif current and line:
+                current[1].append(re.sub(r"(?<=[.،؛:])\s*(?:\([\d٠-٩]{1,2}\)\s*)+[.،]?$", "", line))
+        exact = named_rows(parts, amending(" ".join(d["titleAr"].split())))
+        number, year = str(d["lawNumber"]), str(d["lawYear"])
+        kind = "قانون" if d["lawType"] == "قانون" else "لائحة" if "لائح" in d["titleAr"] and "بتعديل" not in d["titleAr"] else "قرار"
+        title = " ".join(d["titleAr"].split())
+        if not re.match("قانون|القانون|قرار|مرسوم|المرسوم", title):
+            title = f"{'القانون' if kind == 'قانون' else 'القرار'} رقم {number} لسنة {year} {title}"
+        rows = [(i, t, r["url"], 1) for i, t in exact]
+        tables = annexes(blocks, r["url"])
+        if not rows:
+            skipped.append([r["url"], "لا يوجد نص مواد"])
+            continue
+        if b.held(number, year, kind):
+            if kind == "قانون":
+                fill_cut(b, number, year, exact, r["url"], tables)
+                quoted_articles(b, number, year, title, rows, r["url"])
+            continue
+        until = (d.get("lastAmendedAt") or "")[:10]
+        rows += tables
+        note = f"نسخة مجمعة غير رسمية حتى تعديل {until}، راجع ما صدر بعدها" if until else ""
+        b.add("firm-" + d["slug"], title, kind, number, year, "مكتبة مؤسسة الحصوة", "غير محدد", r["url"], sha(raw), "نص", rows, quality(exact), note)
+    return skipped
+
+
+def chapter(blocks, at):
+    """A chapter heading: it opens with الباب or الفصل and only short title lines stand between it and the next article."""
+    if not re.match(r"^\(?\s*(?:الباب|الفصل|القسم|الكتاب|الفرع|المبحث|الجزء)\s", blocks[at][1]):
+        return False
+    lines = []
+    for tag, line in blocks[at:]:
+        if tag == "h3":
+            return len(lines) <= 5 and all(len(x) < 170 for x in lines)
+        lines.append(line)
+    return False
+
+
+def next_title(before, line):
+    """A short unpunctuated line after a finished sentence is the title of the article that follows."""
+    return len(line.split()) <= 8 and re.search(r"\.\s*$", before) and not re.search(r"[.،؛:\d]|^\s*\(?[أ-ي]\s*[-–)]|^[-•*–]", line)
+
+
+def named_rows(parts, changes=False):
+    """Number each headed part. Ordinal headings before the first numeral are the enacting articles."""
+    found, heads, section, last, word_before = [], [], 0, 0, None
+    for head, lines in parts:
+        lines = [x for x in lines if x]
+        while len(lines) > 1 and next_title(*lines[-2:]):
+            lines.pop()
+        body = "\n".join(lines).strip()
+        m = next(iter(marks("\n" + head.translate(DIGITS) + "\n")), None)
+        if not m or len(re.findall("[ء-ي]", body)) < 4:
+            continue
+        n, hit, word = m
+        if last and n <= last and not hit["bis"] and (n == 1 or word != word_before):
+            section += 1
+        found.append((section, f"{n}" + (" " + " ".join(re.sub(r"[()\[\]]", " ", hit["bis"]).split()) if hit["bis"] else ""), body))
+        heads.append((n, " " + " ".join(re.sub(r"[()\[\]]", " ", hit["bis"]).split()) if hit["bis"] else "", body, word))
+        last, word_before = n, word
+    if changes:
+        return list(zip(amended_names(heads), (h[2] for h in heads)))
+    size = Counter(s for s, *_ in found)
+    main = max(size, key=size.get) if size else 0
+    result = {}
+    for s, item, body in found:
+        name = item if s == main else f"{item} إصدار" if s < main else f"{item} ملحق {s - main}"
+        if name not in result or len(result[name]) < len(body):
+            result[name] = body
+    return list(result.items())
+
+
+def quoted_articles(b, number, year, title, rows, url):
+    """An amending law whose copy numbers the quoted articles as its own gives way to the copy that tells them apart."""
+    for key, e in b.items.items():
+        if (e["number"], e["year"], e["kind"]) == (number, year, "قانون") and amending(title) and len(e["rows"]) > 1 and not any(QUOTED in r[0] for r in e["rows"]):
+            e.update(rows=rows, url=url)
+            b.cut[:] = [c for c in b.cut if c[0] != key]
+
+
+def flat(text):
+    return re.sub(r"[^ء-ي0-9]", "", normalize(text.translate(DIGITS)))
+
+
+def fill_cut(b, number, year, exact, url, tables=()):
+    """Complete an article the first publisher cut, only from a text that begins with exactly the same words."""
+    texts = dict(exact)
+    for entry in [c for c in b.cut if c[2:] == (number, year)]:
+        key, item = entry[:2]
+        rows = b.items[key]["rows"]
+        for i, (name, body, link, whole) in enumerate(rows):
+            other = texts.get(name, "")
+            start = flat(body.rstrip().rstrip("…"))
+            if name == item and whole == 2 and flat(other).startswith(start) and len(flat(other)) > len(start):
+                rows[i] = (name, other, url, 1)
+                b.cut.remove(entry)
+            elif name == item and whole == 2 and len(flat(other)) > 40 and start.startswith(flat(other)[:-1]):
+                # The first publisher ran the footnotes and schedules into its last article.
+                rows[i] = (name, other, url, 1)
+                rows += tables
+                b.cut.remove(entry)
+
+
+def whole_law(b, number, year, rows, url):
+    """An amending law held as one cut block gives way to the same law split into its articles."""
+    whole = flat("".join(r[1] for r in rows))
+    for entry in [c for c in b.cut if c[1:] == ("—", number, year)]:
+        # The copies differ in headings and letters, so the test is that this one goes at least as far as the cut one.
+        if len(whole) >= 0.9 * len(flat("".join(r[1] for r in b.items[entry[0]]["rows"]))) and quality([r[:2] for r in rows]) > 0.9:
+            b.items[entry[0]].update(rows=rows, url=url, coverage=quality([r[:2] for r in rows]))
+            b.cut.remove(entry)
+
+
+def kind_of(name):
+    if "لائح" in name[:45]:
+        return "لائحة"
+    return "قانون" if re.search("قانون", name[:60]) and not re.match(r"\s*(?:ال)?قرار(?!.*بقانون)(?!.*بالقانون)", name) else "قرار"
+
+
+def web_pages(root):
+    """(origin, id, url, file, name, text, the number and year its address promised)"""
+    urls = json.loads((root / "web-list.json").read_text())
+    for path in sorted((root / "web").glob("*.html")):
+        number, year, n = path.stem.split("-")
+        page = BeautifulSoup(path.read_bytes(), "lxml", from_encoding="utf8")
+        body, head = page.select_one(".post-body"), page.select_one(".post-title")
+        yield "الدهشان للقوانين", "web-" + path.stem, urls[number + "/" + year][int(n)], path, head, body, (number, year)
+    for r in json.loads((root / "lawyeregypt-list.json").read_text()):
+        path = saved(root, "lawyeregypt", r["url"])
+        if path.exists():
+            page = BeautifulSoup(path.read_bytes(), "lxml", from_encoding="utf8")
+            yield "محامي مصر", "lw-" + path.stem, r["url"], path, page.h1, page.select_one(".elementor-widget-theme-post-content"), None
+    for r in json.loads((root / "extra-list.json").read_text()):
+        path = saved(root, "extra", r["url"])
+        page = BeautifulSoup(path.read_bytes(), "lxml", from_encoding="utf8")
+        yield r["site"], "extra-" + path.stem, r["url"], path, r["name"], page.select_one(r["select"]), tuple(r["title"].split("/"))
+
+
+def full_title(name, text, number, year):
+    title = re.sub(r"^((?:ال)?قانون رقم \d+ لسنة \d+)\s+\1$", r"\1", name)
+    if len(title) >= 32:
+        return title
+    m = re.search(r"(?:بشأن|في شأن|فى شأن|بإصدار|بتعديل|بإنشاء|بتنظيم|بربط|باعتماد|بالترخيص|بفتح)[^\n]{8,200}", tidy(text)[:900])
+    return heading(text, number, year) or (title + " " + m[0].strip() if m else title)
+
+
+def web(b, root):
+    """Public pages of laws absent from the libraries above. The page must carry the number and year it is filed under."""
+    best = {}
+    skipped = []
+    for origin, ident, url, path, head, body, promised in web_pages(root):
+        text = body.get_text("\n", strip=True) if body else ""
+        name = " ".join((head if isinstance(head, str) else head.get_text(" ", strip=True) if head else "").replace("ـ", "").split())
+        if len(text) < 200:
+            skipped.append([url, "صفحة قصيرة"])
+            continue
+        if (FOREIGN.search(name) or (not promised and FOREIGN.search(text[:350]))) and "مصر" not in name:
+            skipped.append([url, "قانون غير مصري"])
+            continue
+        plain = (name + "\n" + text[:700]).translate(DIGITS).replace("ـ", "")
+        if promised and promised not in {(m[1].lstrip("0"), m[2]) for m in KEY.finditer(plain)}:
+            skipped.append([url, "رقم الصفحة لا يطابق العنوان"])
+            continue
+        if ISSUED_ABROAD.search(text):
+            skipped.append([url, "قانون غير مصري"])
+            continue
+        if SYRIAN.search(" ".join(text.split())) or (promised and "/".join(promised) in SYRIAN_COURTS):
+            skipped.append([url, "يسري في الإقليم السوري وحده"])
+            continue
+        if promised and "/".join(promised) in NOT_LAWS:
+            skipped.append([url, "ليس تشريعًا"])
+            continue
+        # Pages of the second library also hold rulings, forms and articles. Only titles that open as a law count.
+        key = promised or (first_key(name) if re.match(r"\W*(?:نص\s+)?(?:ال)?(?:قانون|لائحة|الائحة|مرسوم|قرار)", name) else None)
+        if not key:
+            skipped.append([url, "العنوان ليس تشريعًا مرقمًا"])
+            continue
+        number, year = key
+        kind = kind_of(name)
+        title = full_title(name, text, number, year)
+        rows, coverage = pieces(text, url, amending(title))
+        if not rows:
+            skipped.append([url, "لا يوجد نص مواد"])
+            continue
+        rank = (rows[0][3], round(coverage, 1), sum(len(x[1]) for x in rows))
+        if (number, year, kind) not in best or rank > best[(number, year, kind)][0]:
+            best[(number, year, kind)] = (rank, ident, origin, title, url, sha(path.read_bytes()), rows, coverage)
+    for (number, year, kind), (_, ident, origin, title, url, digest, rows, coverage) in sorted(best.items()):
+        if kind == "قانون" and rows[0][3] and any(c[2:] == (number, year) for c in b.cut):
+            fill_cut(b, number, year, [(i, t) for i, t, *_ in rows], url)
+            whole_law(b, number, year, rows, url)
+            continue
+        wanted, status = b.replaces(number, year, kind, title, rows)
+        if wanted:
+            b.add(ident, title, kind, number, year, origin, status or "غير محدد", url, digest, "نص", rows, coverage)
+    return skipped
+
+
+# Reviewed by hand: commentary, foreign statutes, or a file whose detected number belongs to a law it only mentions.
+WRONG = set("""1/1976 1/1981 10/1987 104/1958 12/1967 15/1963 15/1979 155/2002 2/1952 2/1981 3/1951 3/1967 3/1978 3/1985
+4/1980 4/1987 4/2001 6/1984 77/1949 40/2002 51/1962 47/1946 13/1986 38/2019 14/2002 121/1892 1086/2000 2165/2017 840/2017
+12/2003 181/2005 150/2020 82/2017 692/2019 951/2003 162/1958 40/1991 47/1977 11/1914""".split())
+
+
+def drive(b, root):
+    best = {}
+    skipped = []
+    for r in json.loads((root / "drive.json").read_text()):
+        f = root / "text" / (r["id"] + ".json")
+        if not f.exists() or BOOK.search(r["name"]):
+            continue
+        d = json.loads(f.read_text())
+        text, method = d["text"], "نص"
+        if not text:
+            pages = [root / "ocr" / f"{r['id']}-{n}.txt" for n in range(1, d["pages"] + 1)]
+            if not pages or not all(p.exists() for p in pages):
+                if d["method"] == "ocr-skipped":
+                    skipped.append([r["name"], "نسخة مصورة لقانون موجود نصه أو ملف مكرر"])
+                continue
+            text, method = "\n".join(p.read_text() for p in pages), "قراءة آلية"
+        if len(text) < 350 or garbled(text):
+            skipped.append([r["name"], "نص غير مقروء أو قصير"])
+            continue
+        name = re.sub(r"\.(pdf|docx?|rtf)$", "", r["name"], flags=re.I).replace("_", " ").replace("+", " ").strip()
+        key = first_key(name) or first_key(tidy(text)[:260])
+        if not key:
+            skipped.append([r["name"], "لم يتحدد رقم القانون وسنته"])
+            continue
+        kind = "لائحة" if re.search("لائح|لاتنفيذية|الائحة", name) else "قرار" if re.match(r"\s*(?:ال)?قرار(?!.*بالقانون)", name) else "قانون"
+        if "/".join(key) in WRONG:
+            skipped.append([r["name"], "شرح أو قانون غير مصري أو رقم غير مطابق للمحتوى"])
+            continue
+        if b.held(*key, kind, name):
+            skipped.append([r["name"], "القانون موجود من مصدر أحدث أو أوضح"])
+            continue
+        rows, coverage = pieces(text, r["url"], amending(heading(text, *key) or name))
+        rank = (method == "نص", rows and rows[0][3], round(coverage, 1), sum(len(x[1]) for x in rows))
+        if (*key, kind) not in best or rank > best[(*key, kind)][0]:
+            best[(*key, kind)] = (rank, r, name, d["sha"], method, rows, coverage, text)
+    for (number, year, kind), (_, r, name, digest, method, rows, coverage, text) in sorted(best.items()):
+        title = (heading(text, number, year) if method == "نص" else "") or name
+        b.add("drive-" + r["id"], " ".join(title.split()), kind, number, year, "ملفات الدرايف", "غير محدد", r["url"], digest, method, rows, coverage)
+    return skipped
+
+
+def archive_scans(b, root):
+    """Laws only the Manshurat archive holds. The text must carry the number and year of its record."""
+    home = root / "manshurat"
+    best = {}
+    skipped = []
+    records = [("قانون", *r) for r in listed(home)] + [("لائحة", *r) for r in listed(home, "regulations")]
+    for kind, address, name, number, year in records:
+        file = next((f for f in (home / "files").glob(name_of(address) + ".*") if f.suffix != ".html"), None)
+        if not file or not number or not year or b.held(number, year, kind, name):
+            continue
+        link = SITE + "/" + address
+        text, method = text_of(home, file.stem)
+        if method != "نقل من الصورة":  # machine reading gets the numbers of these scans wrong
+            skipped.append([link, "نسخة مصورة لم تُنقل وتُراجع بعد"])
+            continue
+        if len(text) < 200 or garbled(text):
+            skipped.append([link, "نص غير مقروء أو قصير"])
+            continue
+        issue, text = text.split("\n", 1)  # the first line names the gazette issue
+        head = " ".join(text[:900].translate(DIGITS).split())
+        if (number, year) not in {(m[1].lstrip("0"), m[2]) for m in KEY.finditer(head)}:
+            skipped.append([link, "رقم الصفحة لا يطابق العنوان"])
+            continue
+        if ISSUED_ABROAD.search(text) or SYRIAN.search(" ".join(text.split())):
+            skipped.append([link, "قانون غير مصري"])
+            continue
+        if kind == "قانون" and re.match(r"\W*قرار (?:رئيس|وزير|مجلس)", head) and not re.search(r"بالقانون|بقانون", head[:160]):
+            kind = "قرار"  # the archive lists some decisions among the laws
+            if b.held(number, year, kind, name):
+                continue
+        title = heading(text, number, year) or f"{kind} رقم {number} لسنة {year}: {name}"
+        rows, coverage = pieces(text, link, amending(title + " " + name))
+        if not rows:
+            skipped.append([link, "لا يوجد نص مواد"])
+            continue
+        rank = (rows[0][3], round(coverage, 1), sum(len(x[1]) for x in rows))
+        if (number, year, kind) not in best or rank > best[(number, year, kind)][0]:
+            best[(number, year, kind)] = (rank, file, title, link, method, rows, coverage, issue.strip())
+    for (number, year, kind), (_, file, title, link, method, rows, coverage, issue) in sorted(best.items()):
+        b.add("msh-" + file.stem, " ".join(title.split()), kind, number, year, "منشورات قانونية", "غير محدد", link, sha(file.read_bytes()), method, rows, coverage, issue)
+    return skipped
+
+
+def amendments(db):
+    """Warn on laws changed since 2024: a consolidated copy may predate the change."""
+    rows = db.execute("select id,title,number,year,kind,note from edition").fetchall()
+    changes = {}
+    for _, title, number, year, kind, _ in rows:
+        plain = title.translate(DIGITS)
+        if kind != "قانون" or year < "2024" or not re.search("تعديل|استبدال", plain):
+            continue
+        targets = {(m[1].lstrip("0"), m[2]) for m in KEY.finditer(plain)}
+        targets.discard((number, year))
+        clean = re.sub(r"[^ء-ي0-9]+", " ", normalize(plain))
+        for name, key in () if targets else NAMES.items():
+            if name.startswith("قانون ") and name + " " in clean + " ":
+                targets |= {(n, y) for i, _, n, y, _, _ in rows if i == key}
+        for t in targets - {(number, year)}:
+            changes.setdefault(t, set()).add((year, number))
+    for key, _, number, year, kind, note in rows:
+        found = sorted(c for c in changes.get((number, year), ()) if c > (year, "")) if kind == "قانون" else []
+        if found:
+            text = "صدر له تعديل بالقانون " + " و".join(f"{n} لسنة {y}" for y, n in found) + "، راجع هل يشمل هذه المادة"
+            db.execute("update edition set note=? where id=?", ("، ".join(filter(None, [note, text])), key))
+    return len(changes)
+
+
+def amended_status(db):
+    """An amending law of undetermined status says what is known of the law it amends. Its own status is not inferred from that."""
+    rows = db.execute("select id,title,number,year,kind,status,note from edition").fetchall()
+    known = {(n, y): s for _, _, n, y, kind, s, _ in rows if kind == "قانون"}
+    count = 0
+    for key, title, number, year, kind, status, note in rows:
+        if kind != "قانون" or status != "غير محدد" or not amending(title):
+            continue
+        targets = {(m[1].lstrip("0"), m[2]) for m in KEY.finditer(title.translate(DIGITS))} - {(number, year)}
+        said = [f"{n} لسنة {y} ({known[(n, y)]})" for n, y in sorted(targets, key=lambda t: t[::-1]) if known.get((n, y), "غير محدد") != "غير محدد"]
+        if said:
+            text = "قانون معدِّل، وحالة ما يعدله عندنا: " + " و".join(said)
+            db.execute("update edition set note=? where id=?", ("، ".join(filter(None, [note, text])), key))
+            count += 1
+    return count
+
+
+def build(old, root, model):
+    tmp = root / "statutes.tmp"
+    b = Builder(tmp)
+    codes(b, old, root)
+    skipped = firm(b, root)
+    archive(b, old)
+    skipped += web(b, root) + drive(b, root) + archive_scans(b, root)
+    print("articles still cut", len(b.cut), b.cut)
+    report = b.write()
+    print("amended laws", amendments(b.db), "amending laws noted", amended_status(b.db))
+    b.db.commit()
+    with (root / "statutes.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["المعرف", "القانون", "النوع", "الرقم", "السنة", "المصدر", "الحالة", "طريقة القراءة", "المواد", "اكتمال التسلسل", "الرابط"])
+        w.writerows(report)
+    with (root / "drive-skipped.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows([["الملف", "السبب"], *skipped])
+    q = b.db.execute
+    print("editions", q("select origin,method,count(*) from edition group by 1,2").fetchall())
+    print("articles", q("select origin,method,whole,count(*) from article join edition on edition=edition.id group by 1,2,3").fetchall())
+    print("status", q("select status,count(*) from edition group by 1").fetchall(), "skipped", Counter(s for _, s in skipped))
+    if model:
+        text = "select {},title||' '||body{} from article join edition on edition=edition.id{} where title not like '%حساب ختام%'"
+        embed(b.db, model, text.format("article.id", "", "") + " order by length(body)", root / "statutes.db", text.format("", ",encoded", " join vector on vector.id=article.id").replace("select ,", "select "))
+    assert q("pragma integrity_check").fetchone()[0] == "ok"
+    b.db.close()
+    if model:
+        tmp.replace(root / "statutes.db")
+
+
+if __name__ == "__main__":
+    build(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { useEffect, useState, type FormEvent } from 'react';
 import { format, parseISO } from 'date-fns';
 import { ar } from 'date-fns/locale/ar';
@@ -82,7 +83,7 @@ export default function DocumentHandoffTab({ clientId }: { clientId: string }) {
         </form>
       )}
       {loadedClientId !== clientId || loading === 'pending' ? (
-        <p className="client-handoff-status" role="status">جارٍ تحميل التسليمات…</p>
+        <OfficePlaceholder label="جارٍ تحميل التسليمات…" />
       ) : loading === 'failed' ? (
         <p className="client-handoff-status" role="alert">
           تعذّر تحميل التسليمات. <button type="button" className="office-link"

@@ -6,36 +6,6 @@
   <link rel="icon" type="image/x-icon" href="/images/1-eb26d7be.ico" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>محامي سمارت | مكتب المحامي</title>
-  <style>
-    :root {
-      --office-light-canvas: #f9f8f5;
-      --office-dark-canvas: #191c19;
-      --account-background: #7e6a52 url('/images/auth-recovery-office.jpg') var(--account-background-position, center) / cover no-repeat;
-    }
-    @media (max-width: 600px) {
-      :root { --account-background-position: 24% center; }
-    }
-    :root[data-office-starting="light"] { background-color: var(--office-light-canvas); }
-    :root[data-office-starting="dark"] { background-color: var(--office-dark-canvas); }
-    :root[data-account-starting] { min-block-size: 100dvh; background: var(--account-background); }
-    :root:is([data-office-starting], [data-account-starting]) > body { background-color: transparent; }
-  </style>
-  <script>
-    (() => {
-      const path = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-      if (/^\/auth(?:\/(?:login|sign-up|verify-phone|forgot-password))?$/.test(path)) {
-        document.documentElement.dataset.accountStarting = '';
-        return;
-      }
-      if (/^\/(?:privacy-policy|terms-conditions|dev\/skeletons)$/.test(path)) return;
-
-      let theme = 'light';
-      try {
-        if (localStorage.getItem('theme') === 'dark') theme = 'dark';
-      } catch { /* Use the default if storage is unavailable. */ }
-      document.documentElement.dataset.officeStarting = theme;
-    })();
-  </script>
 </head>
 
 <body>

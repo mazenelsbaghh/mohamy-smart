@@ -11,5 +11,5 @@ export { default as FilterSelect } from './components/FilterSelect';
 export { default as InputSelect } from './components/InputSelect';
 export { default as EmptyState } from './components/EmptyState';
 export { default as ErrorState } from './components/ErrorState';
-export { default as LoadingState } from './components/LoadingState';
+export { default as LoadingState, accountViews } from './components/LoadingState';
 export { ErrorBoundary } from './components/ErrorBoundary';

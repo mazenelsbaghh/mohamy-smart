@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from'vitest';
-import { render, screen } from'@testing-library/react';
+import { fireEvent, render, screen } from'@testing-library/react';
 import { MemoryRouter, Routes, Route } from'react-router-dom';
 import { Provider } from'react-redux';
 import { configureStore } from'@reduxjs/toolkit';
@@ -54,6 +54,16 @@ describe('ProtectedRoute', () => {
  const store = makeStore({ user: null, status:'unauthenticated' });
  renderWithRouter(store);
  expect(screen.getByTestId('login-page')).toBeInTheDocument();
+ });
+
+ it('offers a retry instead of the login form when the session cannot be checked', () => {
+ const store = makeStore({ user: { userId:'1' }, status:'unreachable' });
+ const dispatch = vi.spyOn(store, 'dispatch');
+ renderWithRouter(store);
+ expect(screen.queryByTestId('login-page')).not.toBeInTheDocument();
+ expect(dispatch).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }));
+ expect(dispatch).toHaveBeenCalledTimes(1);
  });
 
  it('renders protected content when authenticated', () => {

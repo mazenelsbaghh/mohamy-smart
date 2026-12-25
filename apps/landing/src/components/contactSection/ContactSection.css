@@ -100,3 +100,7 @@
         width: 100%;
     }
 }
+@media (max-width: 480px) {
+    .contact-frame ul { flex-wrap: wrap; gap: 16px; }
+    .contact-frame li { min-width: 0; overflow-wrap: anywhere; }
+}

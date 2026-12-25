@@ -2,6 +2,7 @@ using Lawyer.Application.Common.Interface;
 using Lawyer.Application.IServices;
 using Lawyer.Core.Exceptions;
 using Lawyer.Core.Models.Agenda;
+using Lawyer.Core.Models;
 using Microsoft.EntityFrameworkCore;
 using System;
 using Lawyer.Application.DTOs.Session;
@@ -26,6 +27,8 @@ namespace Lawyer.Application.Services
             {
                 item.Created = DateTime.UtcNow;
                 _context.AgendaItems.Add(item);
+                if (item is SessionAgendaItem && item.Status is AgendaStatus.Completed or AgendaStatus.Postponed)
+                    await SyncSessionTask(item);
                 await _context.SaveChangesAsync();
                 
                 return Result<AgendaItem>.Success(item);
@@ -46,6 +49,7 @@ namespace Lawyer.Application.Services
                 if (existing.CaseId != item.CaseId)
                     return Result<AgendaItem>.Error(System.Net.HttpStatusCode.BadRequest, "عنصر الأجندة لا يتبع القضية المحددة.");
 
+                var previousStatus = existing.Status;
                 existing.Title = item.Title;
                 existing.Date = item.Date;
                 existing.EndDate = item.EndDate;
@@ -71,6 +75,8 @@ namespace Lawyer.Application.Services
                     return Result<AgendaItem>.Error(System.Net.HttpStatusCode.BadRequest, "لا يمكن تغيير نوع عنصر الأجندة بعد إنشائه.");
                 }
 
+                if (previousStatus != existing.Status && existing is SessionAgendaItem)
+                    await SyncSessionTask(existing);
                 await _context.SaveChangesAsync();
                 return Result<AgendaItem>.Success(existing);
             }
@@ -78,6 +84,29 @@ namespace Lawyer.Application.Services
             {
                 return Result<AgendaItem>.Error(System.Net.HttpStatusCode.InternalServerError, "An error occurred while updating the agenda item.");
             }
+        }
+
+        private async Task SyncSessionTask(AgendaItem item)
+        {
+            var owner = await _context.Cases.Where(c => c.Id == item.CaseId && c.IsActive)
+                .Select(c => (Guid?)c.LawyerId).SingleOrDefaultAsync();
+            if (owner == null) return;
+            var task = await _context.LawyerTasks.SingleOrDefaultAsync(t => t.SourceAgendaId == item.Id && t.LawyerId == owner);
+            if (task?.CompletedAt != null) return;
+            if (item.Status is not (AgendaStatus.Completed or AgendaStatus.Postponed))
+            {
+                if (task != null) task.IsActive = false;
+                return;
+            }
+            if (task == null)
+            {
+                task = new LawyerTask { SourceAgendaId = item.Id, CaseId = item.CaseId, LawyerId = owner.Value };
+                _context.LawyerTasks.Add(task);
+            }
+            task.IsActive = true;
+            task.Date = OfficeDates.Today.ToDateTime(TimeOnly.MinValue);
+            task.Title = (item.Status == AgendaStatus.Postponed ? "تأكيد موعد التأجيل · " : "متابعة قرار الجلسة · ") +
+                (item.Title.Length > 300 ? item.Title[..300] : item.Title);
         }
 
         public async Task<Result<bool>> DeleteAgendaItemAsync(Guid id, Guid caseId)
@@ -90,6 +119,11 @@ namespace Lawyer.Application.Services
                 if (existing.CaseId != caseId)
                     return Result<bool>.Error(System.Net.HttpStatusCode.BadRequest, "عنصر الأجندة لا يتبع القضية المحددة.");
 
+                if (existing is SessionAgendaItem)
+                {
+                    existing.Status = AgendaStatus.Cancelled;
+                    await SyncSessionTask(existing);
+                }
                 _context.AgendaItems.Remove(existing);
                 await _context.SaveChangesAsync();
                 return Result<bool>.Success(data: true);
@@ -123,7 +157,7 @@ namespace Lawyer.Application.Services
             {
                 var entries = await _context.AgendaItems
                     .AsNoTracking()
-                    .Where(a => a.Case.LawyerId == lawyerId)
+                    .Where(a => a.IsActive && a.Case.IsActive && a.Case.LawyerId == lawyerId)
                     .OrderBy(a => a.Date)
                     .Select(a => new { Item = a, a.Case.Title, a.Case.Number })
                     .ToListAsync();
@@ -151,11 +185,14 @@ namespace Lawyer.Application.Services
                     .Include(a => a.Case)
                     .ThenInclude(c => c.Lawyer)
                     .Include(a => a.AssignedLawyer)
-                    .AsQueryable();
+                    .Where(a => a.IsActive && a.Case.IsActive && a.Status == AgendaStatus.Scheduled);
 
                 if (date.HasValue)
                 {
-                    query = query.Where(a => a.Date.Date == date.Value.Date);
+                    var day = DateOnly.FromDateTime(date.Value);
+                    var start = new DateTimeOffset(OfficeDates.UtcStart(day));
+                    var end = new DateTimeOffset(OfficeDates.UtcStart(day.AddDays(1)));
+                    query = query.Where(a => a.Date >= start && a.Date < end);
                 }
 
                 if (lawyerId.HasValue)
@@ -163,7 +200,7 @@ namespace Lawyer.Application.Services
                     query = query.Where(a => a.AssignedLawyerId == lawyerId.Value || a.Case.LawyerId == lawyerId.Value);
                 }
 
-                var sessions = await query.Select(a => new SessionRollDto
+                var sessions = await query.OrderBy(a => a.Date).ThenBy(a => a.Id).Select(a => new SessionRollDto
                 {
                     Id = a.Id,
                     SessionDate = a.Date,

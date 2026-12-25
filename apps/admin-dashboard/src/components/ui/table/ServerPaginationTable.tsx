@@ -1,4 +1,5 @@
-import { Pagination, Table, TableBody, TableCell, TableColumn, TableHeader, TableRow, Spinner } from'@heroui/react';
+import { LoadingState } from '@mohamy/shared-ui';
+import { Pagination, Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from'@heroui/react';
 import { useNavigate, useLocation } from'react-router-dom';
 import type { ReactNode } from'react';
 import { tableClassNames } from'@mohamy/shared-ui';
@@ -29,10 +30,12 @@ const ServerPaginationTable = <T extends { key: string }>({
  const { pathname } = useLocation();
  const navigate = useNavigate();
 
+ if (isLoading) return <LoadingState variant="table" message="تحميل النتائج" />;
+
  return (
  <>
  <Table
- aria-label="Server paginated table"
+ aria-label="النتائج"
  color="primary"
  selectionMode="single"
  onRowAction={(key) => navigate(`${pathname}/${key}`)}
@@ -45,8 +48,7 @@ const ServerPaginationTable = <T extends { key: string }>({
  </TableHeader>
  <TableBody
  items={data}
- isLoading={isLoading}
- loadingContent={<Spinner label="جاري التحميل..." />}
+ emptyContent="لا توجد نتائج مطابقة"
  >
  {(item) => (
  <TableRow key={item.key}>

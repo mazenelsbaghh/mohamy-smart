@@ -20,5 +20,7 @@ namespace Lawyer.Application.Dtos.Contracts
         public AiStepType AiStepType { get; set; }
         public string? ModelIdentifier { get; set; }
         public DateTime CreatedAtUtc { get; set; }
+        /// <summary>Required sections that are missing or empty in the generated text. Empty when the contract is complete.</summary>
+        public string[] IncompleteSections { get; set; } = [];
     }
 }

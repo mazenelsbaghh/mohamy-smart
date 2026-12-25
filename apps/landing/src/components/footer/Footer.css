@@ -67,3 +67,13 @@ footer .footer-frame .copyright{
         flex-direction: column;
     }
 }
+footer .footer-frame a {display:inline-flex;align-items:center;min-height:44px}
+footer .footer-frame a:focus-visible {outline:2px solid var(--main-color);outline-offset:4px}
+footer .footer-frame .social-media a {justify-content:center;min-width:44px}
+@media (max-width:991px) {
+    footer .footer-frame ul {gap:4px}
+    footer .footer-frame .social-media {flex-wrap:wrap;gap:12px}
+}
+@media (prefers-reduced-motion:reduce) {
+    footer .footer-frame ul li {transition:none}
+}

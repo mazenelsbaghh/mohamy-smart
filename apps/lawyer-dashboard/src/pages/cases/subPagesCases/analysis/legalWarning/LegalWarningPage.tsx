@@ -11,6 +11,7 @@ import WarningStep3FinalAssembly from './steps/WarningStep3FinalAssembly';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { KnowledgeReview } from '../../../../../components/analysisWorkflow/KnowledgeReview';
 import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
 import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
@@ -32,7 +33,6 @@ const AUTO_RUN_STEP_MAP = {
 const LegalWarningPage = () => {
   const {
     active,
-    openStageFromContent,
     draftExit,
     stageFocus,
     nextStep,
@@ -58,11 +58,7 @@ const LegalWarningPage = () => {
     handleAdvanceStage,
     isAutoRunning,
     startAutoRun,
-    stopAutoRun,
-    autoRunCompletedSteps,
-    autoRunJustCompleted,
-    autoRunFailedStep,
-    dismissAutoRunOverlay,
+    server,
   } = useWorkflowOrchestrator({
     sliceSelector: (s: RootState) => s.legalWarning,
     thunks: legalWarningThunks,
@@ -75,8 +71,6 @@ const LegalWarningPage = () => {
     steps: LEGAL_WARNING_STEP_DEFS,
     jobStepMap: WARNING_JOB_STEP_MAP,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
-    onAutoRunComplete: () => { sileo.success({ title: 'اكتملت جميع مراحل الإنذار الرسمي بنجاح' }); },
-    onAutoRunError: (step, error) => { sileo.error({ title: error ?? `فشل التشغيل التلقائي في المرحلة ${step}` }); },
     onError: (error) => { sileo.error({ title: typeof error === 'string' ? error : 'تعذر إتمام العملية' }); },
   });
 
@@ -98,17 +92,16 @@ const LegalWarningPage = () => {
       startLabel="بدء تصنيف الإنذار"
       continueLabel={classification ? 'الانتقال إلى التصنيف' : 'بدء تصنيف الإنذار'}
       onStart={nextStep}
-      onRunAll={() => startAutoRun(0)}
+      onRunAll={server.enabled && server.run?.state !== 'Completed' ? startAutoRun : undefined}
       isAutoRunning={isAutoRunning}
-      estimatedSteps={3}
+      outputs={workflowState.outputs} reviewed={server.run?.state === 'Completed'}
     />,
     <WarningStep1Classification key="step1" nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
     <WarningStep2WarningDraft key="step2" nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
     <WarningStep3FinalAssembly key="step3" selectedFacts={selectedFacts} prevStep={prevStep} />,
   ];
 
-  const maxSteps = 3;
-  const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
+  const showAutoRunOverlay = isAutoRunning;
 
   if (isLoading || openingFailure) {
     return (
@@ -123,7 +116,7 @@ const LegalWarningPage = () => {
   return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
-        <div className="flex flex-col gap-6">
+        <div className="office-workflow-frame">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
@@ -136,7 +129,7 @@ const LegalWarningPage = () => {
             />
           )}
 
-          <WorkflowStepBar
+          {!showAutoRunOverlay && <WorkflowStepBar
             steps={LEGAL_WARNING_STEP_DEFS}
             active={active}
             workflowTitle="الإنذار الرسمي"
@@ -147,26 +140,19 @@ const LegalWarningPage = () => {
             isSavingStep={isSavingStep}
             currentAccessibleStep={workflowState.currentAccessibleStep}
             lastCompletedStep={workflowState.lastCompletedStep}
-            isAutoRunning={isAutoRunning}
-          />
+
+          />}
 
           <div className="w-full">
+            <KnowledgeReview run={server.run} />
             {showAutoRunOverlay && (
-              <AutoRunProgressOverlay
-                steps={LEGAL_WARNING_STEP_DEFS}
-                activeStep={active}
-                completedSteps={autoRunCompletedSteps}
-                failedStep={autoRunFailedStep}
-                onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
-                isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
-              />
+              <AutoRunProgressOverlay steps={LEGAL_WARNING_STEP_DEFS} server={server} />
             )}
             <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
-              <WorkflowStagePicker steps={LEGAL_WARNING_STEP_DEFS} active={active}
+              <WorkflowStagePicker flow={workflowState} steps={LEGAL_WARNING_STEP_DEFS} active={active}
                 canSelect={isClickableTab} onSelect={handleTabChange} />
-              <WorkflowStageTabs label="مراحل الإنذار الرسمي" steps={LEGAL_WARNING_STEP_DEFS} active={active}
-                content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs server={server} flow={workflowState} label="مراحل الإنذار الرسمي" steps={LEGAL_WARNING_STEP_DEFS} active={active}
+                content={showAutoRunOverlay ? [] : renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>

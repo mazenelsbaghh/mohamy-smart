@@ -1,3 +1,5 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import CompareSnapshot from './CompareSnapshot';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
@@ -7,7 +9,7 @@ import { WORKFLOW_CATALOG } from './analysis/workflowCatalog';
 import { useAppSelector } from '../../../hooks/reduxHooks';
 import { useDirectoryRowFocus } from '../../../hooks/useDirectoryRowFocus';
 import { buildWorkflowHref } from '../../../redux/shared/workflowUtils';
-import { compactWorkflowOutputs, snapshotDateFormat, type WorkflowSnapshotRecord } from '../../../redux/shared/workflowSnapshotUtils';
+import { compactWorkflowOutputs, isSameWorkflowType, snapshotDateFormat, type WorkflowSnapshotRecord } from '../../../redux/shared/workflowSnapshotUtils';
 import { OfficeButton } from '../../../components/office/OfficeUI';
 import ConfirmDialog from '../../../components/common/ConfirmDialog';
 import type { readCaseFileOrigin } from '../caseFileNavigation';
@@ -95,7 +97,7 @@ export default function SnapshotsHistory({ caseId, workflowOrigin }: {
     const draft = drafts[catalog.id as keyof typeof drafts];
     const current = draft && draft.caseId === caseId && !draft.isReadOnly &&
       draft.status !== 'Abandoned' && Object.keys(compactWorkflowOutputs(draft.outputs)).some(step => Number(step) > 0) ? draft : null;
-    const versions = snapshots.filter(item => item.workflowType === catalog.id)
+    const versions = snapshots.filter(item => isSameWorkflowType(item.workflowType, catalog.id))
       .sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt));
     return { catalog, current, versions };
   }).filter(group => group.current || group.versions.length);
@@ -175,7 +177,7 @@ export default function SnapshotsHistory({ caseId, workflowOrigin }: {
 
   return (
     <section ref={historyRef} tabIndex={-1} className="office-snapshot-history" aria-label="النسخ المحفوظة في القضية">
-      {listStatus === 'loading' && <p role="status">جارٍ تحميل النسخ السابقة…</p>}
+      {listStatus === 'loading' && <OfficePlaceholder label="جارٍ تحميل النسخ السابقة…" />}
       {listStatus === 'failed' && (
         <section className="office-panel office-history-notice">
           <p role="alert">تعذّر تحميل النسخ السابقة.</p>
@@ -259,6 +261,7 @@ export default function SnapshotsHistory({ caseId, workflowOrigin }: {
                       </button>
                     </div>
                   )}
+                  {current && !isEditing && <CompareSnapshot caseId={caseId} snapshot={snapshot} current={current.outputs}/>}
                 </div>
                 {!isEditing && (
                   <div className="office-history-actions">

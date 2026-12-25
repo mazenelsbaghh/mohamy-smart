@@ -71,7 +71,6 @@ export function useWorkflowSnapshotLoader<TOutputs extends Record<number, unknow
         report(missing ? 'unavailable' : 'failed');
       });
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Effect Events are non-reactive.
   }, [id, caseId, workflowType, key]);
 
   const snapshotStatus = snapshotId === null ? 'idle'

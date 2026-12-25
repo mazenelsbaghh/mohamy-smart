@@ -51,5 +51,12 @@ public class ProcessServerPaperServiceTests
         var stored = await db.ProcessServerPapers.AsNoTracking().SingleAsync();
         stored.Status.Should().Be(ProcessServerPaperStatus.Served);
         stored.ServedDate.Should().Be(servedDate);
+
+        notesUpdated.Data!.AttachmentUrl.Should().BeNull();
+        db.ProcessServerPapers.Single().AttachmentUrl = "/uploads/process-server-papers/a.pdf";
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        (await service.GetByIdAsync(paper.Id, owner)).Data!.AttachmentUrl.Should().Be($"/api/v1/process-server-papers/{paper.Id}/attachment");
+        (await service.GetAllAsync(owner)).Data!.Single().AttachmentUrl.Should().NotContain("/uploads");
     }
 }

@@ -23,7 +23,7 @@ export interface WorkflowSliceConfig<TStepOutputs, TReducers extends SliceCaseRe
 
 export function createWorkflowSlice<TStepOutputs, TReducers extends SliceCaseReducers<TypedWorkflowState<TStepOutputs>> = SliceCaseReducers<TypedWorkflowState<TStepOutputs>>>(config: WorkflowSliceConfig<TStepOutputs, TReducers>) {
  const cloneInitialOutputs = (): TStepOutputs => JSON.parse(JSON.stringify(config.initialOutputs ?? {})) as TStepOutputs;
- const cloneInitialDraftOutputs = (): Draft<TStepOutputs> => cloneInitialOutputs() as Draft<TStepOutputs>;
+ const cloneInitialDraftOutputs = (): Draft<TypedWorkflowState<TStepOutputs>>['outputs'] => cloneInitialOutputs() as Draft<TypedWorkflowState<TStepOutputs>>['outputs'];
 
  const createInitialState = (): TypedWorkflowState<TStepOutputs> => ({
  workflowId: null,
@@ -75,7 +75,7 @@ export function createWorkflowSlice<TStepOutputs, TReducers extends SliceCaseRed
  if (typeof value === 'object' && Object.keys(value as object).length === 0) return highest;
  return Math.max(highest, step);
  }, 0);
- state.outputs = outputs as Draft<TStepOutputs>;
+ state.outputs = outputs as Draft<TypedWorkflowState<TStepOutputs>>['outputs'];
  state.currentStep = currentStep ?? 1;
  state.currentAccessibleStep = highestOutputStep;
  state.lastCompletedStep = highestOutputStep;

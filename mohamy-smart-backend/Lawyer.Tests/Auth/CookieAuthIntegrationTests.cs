@@ -8,7 +8,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Lawyer.Application.Common.Interface;
+using Lawyer.Core.Enum;
+using Lawyer.Core.Models;
 using Lawyer.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
 
 namespace Lawyer.Tests.Auth;
 
@@ -33,29 +36,31 @@ public class CookieAuthIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         _factory = factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, config) =>
+            // Program reads JWT and connection settings before the test service overrides run.
+            var settings = new Dictionary<string, string?>
             {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:SqlServer"] = "Server=(localdb)\\mssqllocaldb;Database=CookieAuthTests;Trusted_Connection=True;TrustServerCertificate=True",
-                    ["JWT:Key"] = "test-jwt-key-with-at-least-32-chars!!",
-                    ["JWT:Issuer"] = "TestIssuer",
-                    ["JWT:Audience"] = "TestAudience",
-                    ["JWT:DurationInMinutes"] = "30",
-                    ["Gemini:ApiKey"] = "test-gemini-key",
-                    ["Paymob:APIKey"] = "test-paymob-api-key",
-                    ["Paymob:SecretKey"] = "test-paymob-secret-key",
-                    ["Paymob:PublicKey"] = "test-paymob-public-key",
-                    ["Paymob:HMAC"] = "test-paymob-hmac",
-                    ["Paymob:CardIntegrationId"] = "1",
-                    ["Paymob:MobileIntegrationId"] = "2",
-                    ["Paymob:CallbackBaseUrl"] = "https://example.test/paymob/callback",
-                    ["FrontendBaseUrl"] = "https://example.test",
-                    ["CorsOrigins:0"] = "https://example.test",
-                    ["DataProtection:KeysPath"] = Path.Combine(Path.GetTempPath(), "CookieAuthTests_DPKeys"),
-                    ["Sentry:Dsn"] = ""
-                });
-            });
+                ["ConnectionStrings:SqlServer"] = "Server=(localdb)\\mssqllocaldb;Database=CookieAuthTests;Trusted_Connection=True;TrustServerCertificate=True",
+                ["JWT:Key"] = "test-jwt-key-with-at-least-32-chars!!",
+                ["JWT:Issuer"] = "TestIssuer",
+                ["JWT:Audience"] = "TestAudience",
+                ["JWT:DurationInMinutes"] = "30",
+                ["Gemini:ApiKey"] = "test-gemini-key",
+                ["Paymob:APIKey"] = "test-paymob-api-key",
+                ["Paymob:SecretKey"] = "test-paymob-secret-key",
+                ["Paymob:PublicKey"] = "test-paymob-public-key",
+                ["Paymob:HMAC"] = "test-paymob-hmac",
+                ["Paymob:CardIntegrationId"] = "1",
+                ["Paymob:MobileIntegrationId"] = "2",
+                ["Paymob:CallbackBaseUrl"] = "https://example.test/paymob/callback",
+                ["FrontendBaseUrl"] = "https://example.test",
+                ["CorsOrigins:0"] = "https://example.test",
+                ["DataProtection:KeysPath"] = Path.Combine(Path.GetTempPath(), "CookieAuthTests_DPKeys"),
+                ["Storage:UploadsPath"] = Path.Combine(Path.GetTempPath(), "CookieAuthTests_Uploads"),
+                ["Sentry:Dsn"] = ""
+            };
+            foreach (var pair in settings)
+                builder.UseSetting(pair.Key, pair.Value);
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             builder.ConfigureServices(services =>
             {
                 // Replace SQL Server registration with an isolated in-memory database.
@@ -77,6 +82,13 @@ public class CookieAuthIntegrationTests : IClassFixture<WebApplicationFactory<Pr
             AllowAutoRedirect = false,
             HandleCookies = true
         });
+    }
+
+    [Fact]
+    public async Task OpenAiConfigurationRequiresAuthentication()
+    {
+        var response = await _client.GetAsync("/api/v1/AiModelConfig/openai");
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     // ── (a) Login sets httpOnly session + refresh + XSRF-TOKEN cookies ────────
@@ -320,6 +332,218 @@ public class CookieAuthIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         // Verify logout clears cookies
         var logoutCookies = logoutResponse.Headers.GetValues("Set-Cookie").ToList();
         logoutCookies.Should().Contain(c => c.Contains("session") || c.Contains("__Host-session") && c.Contains("Max-Age=0"));
+    }
+
+    // ── Sessions, private files and the admin second factor ──────────────────
+
+    private async Task<ApplicationUser> AddUserAsync(string role, string phone, string? email = null)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = new ApplicationUser
+        {
+            UserName = phone, PhoneNumber = phone, PhoneNumberConfirmed = true, Email = email ?? $"{phone}@example.test",
+            FullName = "Test", IsActive = true, UserType = role == "Admin" ? UserType.Admin : UserType.Lawyer
+        };
+        (await users.CreateAsync(user, "TestPass@1")).Succeeded.Should().BeTrue();
+        (await users.AddToRoleAsync(user, role)).Succeeded.Should().BeTrue();
+        if (role == "Lawyer")
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Add(new Core.Models.Lawyer { ApplicationUserId = user.Id });
+            await db.SaveChangesAsync();
+        }
+        return user;
+    }
+
+    private HttpClient Browser() =>
+        _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+    private static Task<HttpResponseMessage> LoginAsync(HttpClient browser, string phone) =>
+        browser.PostAsync("/api/v1/Auth/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["PhoneNumber"] = phone, ["Password"] = "TestPass@1"
+        }));
+
+    private static Task<HttpResponseMessage> AdminLoginAsync(HttpClient browser, string email, string password, string? code = null) =>
+        browser.PostAsync("/api/v1/Auth/admin/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Email"] = email, ["Password"] = password, ["TwoFactorCode"] = code ?? ""
+        }));
+
+    private static async Task<HttpResponseMessage> PostWithCsrfAsync(HttpClient browser, string url, object? body = null)
+    {
+        using var csrf = await (await browser.GetAsync("/api/v1/Auth/csrf-token")).Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body ?? new { }) };
+        request.Headers.Add("X-XSRF-TOKEN", csrf!.RootElement.GetProperty("data").GetProperty("token").GetString());
+        return await browser.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Devices_KeepSeparateSessions_AndLogoutEndsOnlyTheCurrentOne()
+    {
+        await AddUserAsync("Lawyer", "01010000001");
+        using var laptop = Browser();
+        using var phone = Browser();
+        (await LoginAsync(laptop, "01010000001")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LoginAsync(phone, "01010000001")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await laptop.PostAsync("/api/v1/Auth/refresh-token", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await phone.PostAsync("/api/v1/Auth/refresh-token", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await PostWithCsrfAsync(phone, "/api/v1/Auth/logout")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await phone.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await laptop.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Refresh_AcceptsTheReplacedTokenBriefly_ThenRejectsIt()
+    {
+        await AddUserAsync("Lawyer", "01010000002");
+        using var browser = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var login = await LoginAsync(browser, "01010000002");
+        var refresh = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("refresh=")).Split(';')[0];
+        Task<HttpResponseMessage> Refresh()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/Auth/refresh-token");
+            request.Headers.Add("Cookie", refresh);
+            return browser.SendAsync(request);
+        }
+
+        (await Refresh()).Headers.GetValues("Set-Cookie").Should().Contain(c => c.StartsWith("refresh="));
+        var parallelTab = await Refresh();
+        parallelTab.StatusCode.Should().Be(HttpStatusCode.OK);
+        parallelTab.Headers.GetValues("Set-Cookie").Should().NotContain(c => c.StartsWith("refresh="));
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            (await db.UserSessions.SingleAsync()).RotatedAt = DateTime.UtcNow.AddMinutes(-5);
+            await db.SaveChangesAsync();
+        }
+        (await Refresh()).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Refresh_MovesAPreUpgradeLoginToASession()
+    {
+        var user = await AddUserAsync("Lawyer", "01010000003");
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var stored = await db.Users.SingleAsync(u => u.Id == user.Id);
+            stored.RefreshToken = Lawyer.Application.Common.UserSessions.Hash("legacy-token");
+            stored.RefreshTokenExpiresAt = DateTime.UtcNow.AddDays(1);
+            await db.SaveChangesAsync();
+        }
+
+        using var browser = Browser();
+        (await browser.PostAsJsonAsync("/api/v1/Auth/refresh-token", new { refreshToken = "legacy-token" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await browser.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task SuspendingALawyer_EndsAccessImmediately()
+    {
+        var user = await AddUserAsync("Lawyer", "01010000004");
+        using var browser = Browser();
+        await LoginAsync(browser, "01010000004");
+        (await browser.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var lawyer = await db.Set<Core.Models.Lawyer>().SingleAsync(l => l.ApplicationUserId == user.Id);
+            var admin = scope.ServiceProvider.GetRequiredService<Lawyer.Application.IServices.IAdminLawyerService>();
+            (await admin.UpdateLawyerStatusAsync(lawyer.Id, false, default)).Succeeded.Should().BeTrue();
+        }
+        (await browser.GetAsync("/api/v1/Auth/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await browser.PostAsync("/api/v1/Auth/refresh-token", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ClientFiles_OpenOnlyForTheirLawyer()
+    {
+        var owner = await AddUserAsync("Lawyer", "01010000005");
+        await AddUserAsync("Lawyer", "01010000006");
+        Guid fileId;
+        string stored;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var bytes = "%PDF-1.4"u8.ToArray();
+            stored = await scope.ServiceProvider.GetRequiredService<IFileUploadService>().UploadClientFileAsync(
+                new Microsoft.AspNetCore.Http.FormFile(new MemoryStream(bytes), 0, bytes.Length, "file", "عقد.pdf"), "test-client");
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var lawyer = await db.Set<Core.Models.Lawyer>().SingleAsync(l => l.ApplicationUserId == owner.Id);
+            var file = new ClientFile { FileName = "عقد.pdf", FilePath = stored, Client = new Client { ClientName = "Client", LawyerId = lawyer.Id } };
+            db.Add(file);
+            await db.SaveChangesAsync();
+            fileId = file.Id;
+        }
+
+        using var ownerBrowser = Browser();
+        using var otherBrowser = Browser();
+        await LoginAsync(ownerBrowser, "01010000005");
+        await LoginAsync(otherBrowser, "01010000006");
+        var url = $"/api/v1/client-documents/{fileId}/download";
+        var opened = await ownerBrowser.GetAsync(url);
+        opened.StatusCode.Should().Be(HttpStatusCode.OK);
+        opened.Content.Headers.ContentType!.MediaType.Should().Be("application/pdf");
+        (await opened.Content.ReadAsStringAsync()).Should().Be("%PDF-1.4");
+        (await otherBrowser.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await ownerBrowser.GetAsync(stored)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var check = _factory.Services.CreateScope();
+        check.ServiceProvider.GetRequiredService<IFileUploadService>().FindStoredFile("/uploads/../../appsettings.json").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AdminLogin_HidesWhichEmailsExist_AndAsksForTheSecondFactorOnceEnabled()
+    {
+        var admin = await AddUserAsync("Admin", "01010000007", "admin@example.test");
+        using var browser = Browser();
+        var unknown = await (await AdminLoginAsync(browser, "nobody@example.test", "TestPass@1")).Content.ReadAsStringAsync();
+        var wrong = await (await AdminLoginAsync(browser, "admin@example.test", "Wrong@123")).Content.ReadAsStringAsync();
+        wrong.Should().Be(unknown);
+
+        (await AdminLoginAsync(browser, "admin@example.test", "TestPass@1")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PostWithCsrfAsync(browser, "/api/v1/Auth/admin/two-factor/setup")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        string Code()
+        {
+            using var scope = _factory.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = users.FindByIdAsync(admin.Id.ToString()).Result!;
+            return Totp(users.GetAuthenticatorKeyAsync(user).Result!);
+        }
+        (await PostWithCsrfAsync(browser, "/api/v1/Auth/admin/two-factor/enable", new { code = "000000" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var enabled = await PostWithCsrfAsync(browser, "/api/v1/Auth/admin/two-factor/enable", new { code = Code() });
+        enabled.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var enabledBody = await enabled.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        var recovery = enabledBody!.RootElement.GetProperty("data").GetProperty("recoveryCodes")[0].GetString()!;
+
+        using var second = Browser();
+        var challenge = await AdminLoginAsync(second, "admin@example.test", "TestPass@1");
+        challenge.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await challenge.Content.ReadAsStringAsync()).Should().Contain("TwoFactorRequired");
+        challenge.Headers.Contains("Set-Cookie").Should().BeFalse();
+        (await AdminLoginAsync(second, "admin@example.test", "TestPass@1", Code())).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AdminLoginAsync(second, "admin@example.test", "TestPass@1", recovery)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AdminLoginAsync(second, "admin@example.test", "TestPass@1", recovery)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    // RFC 6238 with the default 30-second step, as authenticator apps compute it.
+    private static string Totp(string base32)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var bits = string.Concat(base32.Select(c => Convert.ToString(alphabet.IndexOf(c), 2).PadLeft(5, '0')));
+        var key = Enumerable.Range(0, bits.Length / 8).Select(i => Convert.ToByte(bits.Substring(i * 8, 8), 2)).ToArray();
+        var counter = BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30));
+        var hash = System.Security.Cryptography.HMACSHA1.HashData(key, counter);
+        var offset = hash[^1] & 0xf;
+        var value = ((hash[offset] & 0x7f) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];
+        return (value % 1_000_000).ToString("D6");
     }
 
     // ── (g) Expired Token Scenarios ───────────────────────────────────────────

@@ -1,3 +1,5 @@
+import { isAxiosError } from 'axios';
+import { notifyPointChange } from './pointChanges';
 import { axiosErrorHandler, createApiClient } from"@mohamy/shared-api";
 import { sileo } from"sileo";
 
@@ -9,7 +11,10 @@ const { api, fetchCsrfToken, registerLogoutDispatcher, handleLogout } = createAp
  loginPath:"/auth/login",
  useRouterOnLogout: true,
  onHttpError: (status, error) => {
- if (status === 403) {
+ if (status === 402 && isAxiosError(error) && error.config?.url?.includes('/office/')) {
+ window.dispatchEvent(new Event("office-expired"));
+ sileo.error({title:"الحفظ يتطلب اشتراك المكتب أو الذكاء الاصطناعي. بياناتك متاحة للقراءة."});
+ } else if (status === 403) {
  sileo.error({ title: axiosErrorHandler(error) });
  } else if (status === 429) {
  sileo.error({ title: axiosErrorHandler(error) });
@@ -18,4 +23,10 @@ const { api, fetchCsrfToken, registerLogoutDispatcher, handleLogout } = createAp
 });
 
 export { fetchCsrfToken, registerLogoutDispatcher, handleLogout };
+api.interceptors.response.use(response => {
+ const { method, url } = response.config;
+ if (method === 'post' && /\/(ai-jobs|ClarifyFacts\/evaluate|LegalContracts)\/?$/i.test(url ?? '')) notifyPointChange();
+ return response;
+});
+
 export default api;

@@ -24,17 +24,26 @@ namespace Lawyer.Application.Services
             _logger = logger;
         }
 
-        public async Task<Result<Lawyer.Core.Common.PagedResponse<ReviewDto>>> GetAllReviewsAsync(string? status, int pageNumber, int pageSize, CancellationToken ct)
+        public async Task<Result<Lawyer.Core.Common.PagedResponse<ReviewDto>>> GetAllReviewsAsync(string? status, int pageNumber, int pageSize, CancellationToken ct, string? search = null)
         {
             var query = _unitOfWork.Repository<Review>()
                 .AsQueryable()
                 .Include(r => r.Lawyer)
                     .ThenInclude(l => l!.ApplicationUser)
-                .OrderByDescending(r => r.Created);
+                .OrderByDescending(r => r.Created).ThenByDescending(r => r.Id);
 
             var filtered = !string.IsNullOrWhiteSpace(status)
                 ? query.Where(r => r.Status == status)
                 : query;
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                filtered = filtered.Where(r => r.ReviewerName.Contains(term) || r.Comment.Contains(term)
+                    || (r.ReviewerRole != null && r.ReviewerRole.Contains(term))
+                    || (r.Lawyer != null && r.Lawyer.ApplicationUser.FullName.Contains(term))
+                    || r.Rating.ToString() == term);
+            }
 
             var totalRecords = await filtered.CountAsync(ct);
 

@@ -1,8 +1,8 @@
 using Lawyer.Application.Common.Interface;
+using Lawyer.Application.Services.Knowledge;
 using Lawyer.Application.IServices.AI;
 using Lawyer.Core.Enum;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Net;
@@ -12,28 +12,23 @@ namespace Lawyer.Application.Services.AI
 {
     public class AIProviderFactory : IAIProviderFactory
     {
-        private readonly IConfiguration _configuration;
         private readonly ILogger<AIProviderFactory> _logger;
         private readonly IApplicationDbContext _db;
-        private readonly IMemoryCache _cache;
         private readonly Dictionary<string, IAIProvider> _providers;
         private const string FallbackModel = "gemini-3.5-flash";
         private readonly string _defaultModel;
-        private readonly IAIProvider _fallbackProvider;
+        private readonly IAIProvider _stageProvider;
+        private readonly LegalKnowledge _knowledge;
 
         public AIProviderFactory(
             IConfiguration configuration,
             ILogger<AIProviderFactory> _logger,
             IApplicationDbContext db,
-            IMemoryCache cache,
             GeminiProvider geminiProvider,
             OpenAIProvider openAIProvider)
         {
             this._logger = _logger;
-            _configuration = configuration;
-            this._logger = _logger;
             this._db = db;
-            this._cache = cache;
             _defaultModel = configuration["Gemini:Model"] ?? FallbackModel;
 
             _providers = new Dictionary<string, IAIProvider>(StringComparer.OrdinalIgnoreCase)
@@ -42,12 +37,17 @@ namespace Lawyer.Application.Services.AI
                 { "Google", geminiProvider },
                 { "OpenAI", openAIProvider }
             };
-            _fallbackProvider = new FallbackAIProvider(_providers, this._logger);
+            _stageProvider = new StageAIProvider(_providers, this._logger);
+            _knowledge = new LegalKnowledge(configuration);
+            _stageProvider = WithKnowledge(_stageProvider);
         }
+
+        private IAIProvider WithKnowledge(IAIProvider provider) =>
+            _knowledge.Enabled ? new GroundedProvider(provider, _knowledge) : provider;
 
         public IAIProvider GetProvider()
         {
-            return _fallbackProvider;
+            return _stageProvider;
         }
 
         public IAIProvider GetProvider(string providerName)
@@ -61,11 +61,11 @@ namespace Lawyer.Application.Services.AI
             if (_providers.TryGetValue(providerName, out var provider))
             {
                 _logger.LogInformation("Using AI provider: {Provider}", provider.ProviderName);
-                return provider;
+                return WithKnowledge(provider);
             }
 
             _logger.LogWarning("Unknown provider '{Provider}', defaulting to Gemini", providerName);
-            return _providers["Gemini"];
+            return WithKnowledge(_providers["Gemini"]);
         }
 
         public IEnumerable<string> GetAvailableProviders()
@@ -73,50 +73,26 @@ namespace Lawyer.Application.Services.AI
             return _providers.Keys.Where(p => !string.Equals(p, "Google", StringComparison.OrdinalIgnoreCase));
         }
 
-        public async Task<string> GetModelForStepAsync(AiStepType stepType)
-        {
-            var cacheKey = $"AiModelConfig_{(int)stepType}";
+        // Workers may run in separate processes. Read the committed stage choice for each job.
+        public async Task<string> GetModelForStepAsync(AiStepType stepType) =>
+            await _db.AiStageModelConfigs.AsNoTracking()
+                .Where(c => c.StepType == stepType)
+                .Select(c => c.ModelIdentifier)
+                .SingleOrDefaultAsync() ?? _defaultModel;
 
-            if (_cache.TryGetValue(cacheKey, out string? cachedModel))
-            {
-                return cachedModel!;
-            }
-
-            try
-            {
-                var config = await _db.AiStageModelConfigs
-                    .Where(c => c.StepType == stepType)
-                    .FirstOrDefaultAsync();
-
-                var model = config?.ModelIdentifier ?? _defaultModel;
-
-                _cache.Set(cacheKey, model, new MemoryCacheEntryOptions
-                {
-                    SlidingExpiration = TimeSpan.FromMinutes(5)
-                });
-
-                return model;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to resolve model for step {StepType}, using default", stepType);
-                return _defaultModel;
-            }
-        }
-
-        private sealed class FallbackAIProvider : IAIProvider
+        private sealed class StageAIProvider : IAIProvider
         {
             private readonly IReadOnlyDictionary<string, IAIProvider> _providers;
             private readonly ILogger _logger;
             private const int MaxRetries = 3;
 
-            public FallbackAIProvider(IReadOnlyDictionary<string, IAIProvider> providers, ILogger logger)
+            public StageAIProvider(IReadOnlyDictionary<string, IAIProvider> providers, ILogger logger)
             {
                 _providers = providers;
                 _logger = logger;
             }
 
-            public string ProviderName => "Gemini (with retry)";
+            public string ProviderName => "Stage provider";
 
             public async Task<Result<AIResponse>> SendChatCompletionAsync(
                 string systemPrompt,
@@ -124,8 +100,11 @@ namespace Lawyer.Application.Services.AI
                 AIRequestOptions options,
                 CancellationToken cancellationToken)
             {
-                if (!_providers.TryGetValue("Gemini", out var provider))
-                    return Result<AIResponse>.Error(HttpStatusCode.BadGateway, "Gemini provider is not configured");
+                if (OpenAiModelCatalog.IsTextModel(options.Model))
+                    return await _providers["OpenAI"].SendChatCompletionAsync(systemPrompt, userPrompt, options, cancellationToken);
+                if (options.Model != null && !options.Model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+                    return Result<AIResponse>.Error(HttpStatusCode.BadRequest, "نموذج غير مدعوم لهذه الخطوة.");
+                var provider = _providers["Gemini"];
 
                 Result<AIResponse>? lastResult = null;
 

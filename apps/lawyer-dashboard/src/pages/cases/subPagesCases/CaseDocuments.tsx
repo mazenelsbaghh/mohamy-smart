@@ -1,9 +1,11 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import DocumentSignals from './DocumentSignals';
 import type { CaseDocument, useCaseDocuments } from './useCaseDocuments';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, FileText, Upload } from 'lucide-react';
 import { axiosErrorHandler } from '@mohamy/shared-api';
 import api from '../../../APIs/api';
-import { OfficeButton, OfficeTabs } from '../../../components/office/OfficeUI';
+import { OfficeButton } from '../../../components/office/OfficeUI';
 import DocumentImageViewer from '../../../components/office/DocumentImageViewer';
 import FormModal from '../../../components/ui/form/FormModal';
 
@@ -111,7 +113,7 @@ export default function CaseDocuments({ caseId, library, focusOnOpen, onPageChan
       </div>
       {problem && <p role="alert">{problem} {pendingFile && <button type="button" className="office-link"
         onClick={() => void attach(pendingFile)}>إعادة رفع المستند</button>}</p>}
-      {library.loading && <p role="status">جارٍ تحميل المستندات…</p>}
+      {library.loading && <OfficePlaceholder label="جارٍ تحميل المستندات…" />}
       {library.failure && <button type="button" className="office-link"
         onClick={() => { focusHeading(); library.refresh(); }}>تعذّر تحميل المستندات. إعادة المحاولة</button>}
       {!library.loading && !library.failure && !library.documents.length && <p>لا توجد مستندات مرفقة بالقضية.</p>}
@@ -126,25 +128,26 @@ export default function CaseDocuments({ caseId, library, focusOnOpen, onPageChan
   );
 }
 
-function ReviewedDocumentText({ contentPath, visible }: { contentPath: string; visible: boolean }) {
+function ReviewedDocumentText({ contentPath }: { contentPath: string }) {
   const [reviewedText, setReviewedText] = useState<string>();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!visible || reviewedText !== undefined || failed) return;
+    if (reviewedText !== undefined || failed) return;
     const request = new AbortController();
     void api.get<string>(contentPath, { params: { format: 'text' }, responseType: 'text', signal: request.signal })
       .then(({ data: text }) => { if (!request.signal.aborted) setReviewedText(text); })
       .catch(() => { if (!request.signal.aborted) setFailed(true); });
     return () => request.abort();
-  }, [contentPath, visible, reviewedText, failed]);
+  }, [contentPath, reviewedText, failed]);
 
   return (
-    <div className="office-document-preview" hidden={!visible}>
+    <div className="office-document-preview">
+      <h3>النص المراجع</h3>
       {failed ? <button type="button" className="office-link" onClick={() => setFailed(false)}>
         تعذّر فتح النص المراجع. إعادة المحاولة
-      </button> : reviewedText === undefined ? <p role="status">جارٍ فتح النص المراجع…</p> :
-        <p className="office-reviewed-document-text" dir="auto">{reviewedText}</p>}
+      </button> : reviewedText === undefined ? <OfficePlaceholder variant="text" label="جارٍ فتح النص المراجع…" /> :
+        <><DocumentSignals text={reviewedText}/><p className="office-reviewed-document-text" dir="auto">{reviewedText}</p></>}
     </div>
   );
 }
@@ -153,7 +156,6 @@ export function CaseDocumentPreview({ doc, onClose }: { doc: CaseDocument; onClo
   const [content, setContent] = useState<{ url: string; type: string; text?: string }>();
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [showReviewedText, setShowReviewedText] = useState(false);
   const hasReviewedText = doc.hasFile && Boolean(doc.extractedTextSnippet);
   const contentPath = '/Documents/' + doc.documentId + '/content';
   useEffect(() => {
@@ -182,24 +184,20 @@ export function CaseDocumentPreview({ doc, onClose }: { doc: CaseDocument; onClo
     <FormModal isOpen onClose={onClose} appearance="office" size="4xl"
       title={isImage ? 'صورة المستند' : doc.title} subtitle={isImage ? doc.title : undefined}
       className={isImage ? 'office-image-preview-dialog' : undefined}>
-      {hasReviewedText && <div className="office-document-preview-tabs" dir="rtl">
-        <OfficeTabs labels={[isImage ? 'الصورة' : 'المستند', 'النص المراجع']}
-          active={showReviewedText ? 1 : 0} onChange={index => setShowReviewedText(index === 1)}/>
-      </div>}
-      <div className={isImage ? 'office-image-preview-content' : 'office-document-preview'} hidden={showReviewedText}>
-        {!content && !failure && <p role="status">جارٍ فتح المستند…</p>}
+      <div className={isImage ? 'office-image-preview-content' : 'office-document-preview'}>
+        {!content && !failure && <OfficePlaceholder variant="text" label="جارٍ فتح المستند…" />}
         {failure && <button type="button" className="office-link" onClick={() => {
           setFailure(false); setAttempt(value => value + 1);
         }}>تعذّر فتح المستند. إعادة المحاولة</button>}
         {content?.type.startsWith('image/') && <DocumentImageViewer src={content.url} name={doc.title}/>}
         {content?.type === 'application/pdf' && <iframe title={doc.title} src={content.url}/>}
-        {content?.text !== undefined && <p className="office-reviewed-document-text" dir="auto">{content.text}</p>}
+        {content?.text !== undefined && <>{!hasReviewedText && <DocumentSignals text={content.text}/>}<p className="office-reviewed-document-text" dir="auto">{content.text}</p></>}
         {content && <a className="office-secondary" href={content.url}
           download={downloadName}>
           <Download size={17} aria-hidden/> تنزيل المستند
         </a>}
       </div>
-      {hasReviewedText && <ReviewedDocumentText contentPath={contentPath} visible={showReviewedText}/>}
+      {hasReviewedText && <ReviewedDocumentText key={contentPath} contentPath={contentPath}/>}
     </FormModal>
   );
 }

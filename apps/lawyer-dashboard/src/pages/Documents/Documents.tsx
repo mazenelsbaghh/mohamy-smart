@@ -1,3 +1,4 @@
+import DocumentSignals from '../cases/subPagesCases/DocumentSignals';
 import { OfficeButton, OfficeContext, OfficeHeader, OfficeHomeTrail, OfficeTextDivider } from '../../components/office/OfficeUI';
 import OfficeReader from '../../components/office/OfficeReader';
 import { ListChecks, Files, Upload, Scan, PenLine, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -20,21 +21,11 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { Link, useLocation } from 'react-router-dom';
 import AddNewCaseFromOCRForm from'../../components/forms/AddNewCaseFromOCRForm';
 import ReviewSourceImage from './ReviewSourceImage';
+import { MAX_BATCH_FILES, MAX_BATCH_PAGES, MAX_FILE_SIZE_MB, filesToUpload } from './documentBatch';
 import thunkGenerateCase from'../../redux/ocr/thunk/thunkGenerateCase';
 import thunkGetAllCaseType from'../../redux/caseType/thunk/thunkGetAllCaseType';
 import thunkGetAiPointBalance from'../../redux/subscription/thunk/thunkGetAiPointBalance';
 
-import * as pdfjsLib from'pdfjs-dist';
-import JSZip from'jszip';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
- 'pdfjs-dist/build/pdf.worker.min.mjs',
- import.meta.url,
-).toString();
-
-const MAX_FILE_SIZE_MB = 800;
-const MAX_PDF_PAGES = 1000;
-const MAX_TOTAL_FILES = 90;
 const DOCUMENT_ACCEPT = '.pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const IMAGE_ACCEPT = 'image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif';
 
@@ -42,6 +33,7 @@ type TPreparedProcessingFile = {
  file: File;
  sourceType:'image' |'pdf' |'word';
  sourceFileName?: string;
+ sourceFile?: File;
  pageNumber?: number;
  totalPages?: number;
  extractedText?: string;
@@ -181,6 +173,7 @@ const normalizeSupportedFile = (file: File): File => {
 };
 
 const extractTextFromDocx = async (file: File): Promise<string> => {
+ const { default: JSZip } = await import("jszip");
  const zip = await JSZip.loadAsync(await file.arrayBuffer());
  const documentXml = await zip.file('word/document.xml')?.async('text');
  if (!documentXml) throw new Error('لا يمكن قراءة محتوى ملف Word.');
@@ -198,14 +191,14 @@ const extractTextFromDocx = async (file: File): Promise<string> => {
 
 const Documents = () => {
 
- const { isOpen, onOpen, onClose } = useDisclosure();
+
   usePageTitle('المستندات');
 
  const { hash } = useLocation();
+ const { isOpen, onOpen, onClose } = useDisclosure({ defaultOpen: hash === '#manual' });
  const pickerRef = useRef<HTMLDivElement>(null);
  const caseFormOpener = useRef<HTMLButtonElement>(null);
  const [readIssue, setReadIssue] = useState<{message: string; billing?: boolean} | null>(null);
- const [showReviewOptions, setShowReviewOptions] = useState(false);
  const [confirmClear, setConfirmClear] = useState(false);
  const [useExtractedData, setUseExtractedData] = useState(false);
  const [preparedInput, setPreparedInput] = useState<CasePreparationInput | null>(null);
@@ -355,14 +348,23 @@ const Documents = () => {
  const convertPdfToImages = async (
  pdfFile: File,
  signal: AbortSignal,
+ pagesLeft: number,
  onProgress?: (completedPages: number, totalPages: number) => void
  ): Promise<File[]> => {
+ const pdfjsLib = await import('pdfjs-dist');
+ signal.throwIfAborted();
+ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+ 'pdfjs-dist/build/pdf.worker.min.mjs',
+ import.meta.url,
+).toString();
  const arrayBuffer = await pdfFile.arrayBuffer();
- const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+ signal.throwIfAborted();
+ const task = pdfjsLib.getDocument({ data: arrayBuffer });
  try {
+ const pdf = await task.promise;
  const numPages = pdf.numPages;
- if (pdf.numPages > MAX_PDF_PAGES) {
- sileo.error({ title: `ملف PDF يحتوي على ${pdf.numPages} صفحة. قسّمه إلى ملفات من ${MAX_PDF_PAGES} صفحة أو أقل ثم أعد المحاولة.` });
+ if (pdf.numPages > pagesLeft) {
+ setReadIssue({ message: `الدفعة الواحدة ${MAX_BATCH_PAGES.toLocaleString('ar-EG')} صفحة بحد أقصى، والملف «${pdfFile.name}» يحتوي على ${pdf.numPages.toLocaleString('ar-EG')} صفحة. قسّم الملف أو اقرأ الملفات على دفعات.` });
  return [];
  }
  const imageFiles: File[] = [];
@@ -376,7 +378,7 @@ const Documents = () => {
  canvas.height = viewport.height;
  canvas.width = viewport.width;
 
- await page.render({ canvasContext: context!, viewport: viewport } as Parameters<typeof page.render>[0]).promise;
+ await page.render({ canvas, canvasContext: context!, viewport }).promise;
 
  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve,'image/png'));
  if (!blob) throw new Error('تعذّر تجهيز إحدى الصفحات.');
@@ -390,7 +392,7 @@ const Documents = () => {
 
  return imageFiles;
  } finally {
- await pdf.destroy();
+ await task.destroy();
  }
  };
 
@@ -399,14 +401,14 @@ const Documents = () => {
  };
  const processFiles = async (files:File[]) => {
   if (!files.length || activeRead.current) return;
-  if (files.length > MAX_TOTAL_FILES) {
-    setReadIssue({ message: `اختر ${MAX_TOTAL_FILES} ملفات بحد أقصى في الدفعة الواحدة.` });
+  if (files.length > MAX_BATCH_FILES) {
+    setReadIssue({ message: `الحد الأقصى في الدفعة الواحدة ${MAX_BATCH_FILES.toLocaleString('ar-EG')} ملفًا. اقرأ الملفات على دفعات.` });
     return;
   }
 
   const oversized = files.find(file => file.size > MAX_FILE_SIZE_MB * 1024 * 1024);
   if (oversized) {
-    setReadIssue({ message: `الملف «${oversized.name}» يتجاوز الحد الأقصى (${MAX_FILE_SIZE_MB} ميجابايت).` });
+    setReadIssue({ message: `الملف «${oversized.name}» يتجاوز الحد الأقصى (${MAX_FILE_SIZE_MB.toLocaleString('ar-EG')} ميجابايت).` });
     return;
   }
 
@@ -431,6 +433,7 @@ const Documents = () => {
  if (!results.length) window.scrollTo({ top: 0, behavior: 'smooth' });
 
  let allFilesToProcess: TPreparedProcessingFile[] = [];
+ let pagesLeft = MAX_BATCH_PAGES - selectedFiles.filter(file => !isPdfFile(file) && isSupportedImageFile(file)).length;
 
  for (const file of selectedFiles) {
  if (controller.signal.aborted) return;
@@ -443,7 +446,7 @@ const Documents = () => {
 	 percent: undefined,
 	 });
 
- const extractedImages = await convertPdfToImages(file, controller.signal, (completedPages, totalPages) => {
+ const extractedImages = await convertPdfToImages(file, controller.signal, pagesLeft, (completedPages, totalPages) => {
 	 setProcessingStatus({
 	 phase:'preparing',
 	 label: `جاري تجهيز PDF: تم تجهيز ${completedPages} من ${totalPages} صفحة`,
@@ -453,12 +456,14 @@ const Documents = () => {
  });
 
  if (!extractedImages.length) return;
+ pagesLeft -= extractedImages.length;
  allFilesToProcess = [
  ...allFilesToProcess,
  ...extractedImages.map((preparedFile, index) => ({
  file: preparedFile,
  sourceType:'pdf' as const,
  sourceFileName: file.name,
+ sourceFile: file,
  pageNumber: index + 1,
  totalPages: extractedImages.length,
  })),
@@ -524,7 +529,7 @@ const Documents = () => {
 	 });
 
  try {
- const uploadFiles = await Promise.all(ocrFiles.map(({ file }) =>
+ const uploadFiles = await Promise.all(filesToUpload(ocrFiles).map(file =>
    file.type.startsWith('image/') ? prepareImageForOcrUpload(file) : file,
  ));
  if (controller.signal.aborted) return;
@@ -620,7 +625,6 @@ const Documents = () => {
  setConfirmClear(false);
  setPreparedInput(null);
  setPreparationFailure(null);
- setShowReviewOptions(false);
  setReadIssue(null);
  dispatch(clearOcrSession());
  };
@@ -667,7 +671,7 @@ const Documents = () => {
      disabled={firstBlankPage !== -1 || isBusy || isCheckingPreparation}>
      {!isBusy && loading === 'pending' ? 'جارٍ تجهيز البيانات…' : isCheckingPreparation ? 'جارٍ مراجعة المسودة…' : preparationLabel}
    </OfficeButton>
- }/> : <OfficeHeader title="رفع مستند قضية" trail={<OfficeHomeTrail page="المستندات"/>}/>}
+ }/> : <OfficeHeader title="فتح قضية أو رفع مستند" trail={<OfficeHomeTrail page="المستندات"/>}/>}
  {reviewedPage && preparationError}
 
  <input
@@ -680,6 +684,14 @@ const Documents = () => {
  onChange={handleFileChange}
  aria-label="اختيار صور أو ملفات PDF أو Word"
  />
+ {!results.length && <button type="button" className="office-secondary mb-4" disabled={isBusy || loading === 'pending'}
+   onClick={event => {
+     caseFormOpener.current = event.currentTarget;
+     setUseExtractedData(false);
+     onOpen();
+   }}>
+   إدخال بيانات القضية يدويًا <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/>
+ </button>}
  {!results.length && <div className="office-document-intake">
  <div className="office-panel">
  <h2>اختر المستند</h2>
@@ -695,14 +707,6 @@ const Documents = () => {
  <OfficeContext icon={ListChecks} title="بعد اختيار الملف" rows={[['١　مراجعة النص','اقرأ الأسماء والتواريخ بجانب الأصل.'],['٢　حفظ في القضية','اختر ملفًا موجودًا أو افتح قضية جديدة.']]}/>
  </div></div>}
  {results.length > 0 && readIssueNotice}
- {!results.length && <button type="button" className="office-link office-manual-case" disabled={isBusy || loading === 'pending'}
-   onClick={event => {
-     caseFormOpener.current = event.currentTarget;
-     setUseExtractedData(false);
-     onOpen();
-   }}>
-   إدخال بيانات القضية يدويًا <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/>
- </button>}
  {/* Results */}
  {reviewedPage && (
  <div className="office-reader-list" ref={reviewListRef}>
@@ -769,12 +773,12 @@ const Documents = () => {
  aria-describedby={currentPageNeedsText ? 'document-review-page-text-hint' : undefined}
  disabled={isPreparingCase}
  value={reviewedPage.text}
- onFocus={() => setShowReviewOptions(true)}
  onChange={(e) => {
  keepReviewPositionDuringRead();
  dispatch(setOcrPageText({ pageIndex: currentPage, text: e.target.value }));
  }}
  />
+ <DocumentSignals text={reviewedPage.text}/>
  {currentPageNeedsText && <OfficeButton secondary className="office-review-remove-blank" disabled={isBusy || loading === 'pending'} onClick={() => {
    pendingReviewNavigation.current = results.length > 1 ? 'text' : 'upload';
    dispatch(excludeBlankOcrPage());
@@ -785,8 +789,7 @@ const Documents = () => {
  </div>
   </div>
  )}
- {reviewedPage && <details className="office-document-notes office-reference-fields" hidden={!showReviewOptions && !manualText}>
- <summary>ملاحظات وخيارات المستند</summary>
+ {reviewedPage && <section className="office-document-notes office-reference-fields">
  <div className="office-field">
  <label htmlFor="case-notes">ملاحظات المحامي</label>
  <p id="case-notes-hint">اختياري. تُضاف الملاحظات للتحليل مع نصوص المستندات.</p>
@@ -807,7 +810,7 @@ const Documents = () => {
  </div>
  <button type="button" className="office-link office-clear-review"
    onClick={() => setConfirmClear(true)} disabled={isBusy || loading === 'pending'}>مسح النتائج</button>
- </details>}
+ </section>}
 
 
  <ConfirmDialog isOpen={confirmClear} onClose={() => setConfirmClear(false)} onConfirm={handleClearSession}

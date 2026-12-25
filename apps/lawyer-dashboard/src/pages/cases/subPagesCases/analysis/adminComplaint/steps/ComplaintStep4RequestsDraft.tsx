@@ -82,10 +82,10 @@ const ComplaintStep4RequestsDraft = ({ nextStep, selectedFacts }: TComplaintStep
             label="عدد الطلبات المحددة"
             value={requests.length}
             valueClassName="text-5xl"
-            description="تمت صياغة كافة طلبات الشكوى. يمكنك الآن إعداد مسودة الشكوى النهائية وتصديرها."
+            description="راجع المطلوب من الجهة في كل بند."
           />
           <AnalysisStageActionButton
-            label="إعداد مسودة الشكوى النهائية"
+            label="انتقل لمسودة الشكوى"
             icon={IoArrowBackOutline}
             onClick={nextStep}
           />

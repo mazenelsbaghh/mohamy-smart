@@ -8,7 +8,7 @@ import {
  UnderlineType,
 } from 'docx';
 
-type DocxRun = { text: string; bold?: boolean; underline?: boolean };
+type DocxRun = { text: string; italics?: boolean; bold?: boolean; underline?: boolean };
 
 
 
@@ -20,9 +20,11 @@ const LINE_SPACING = 360;
 
 const bodyPara = (runs: { text: string; bold?: boolean; underline?: boolean }[], alignment: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.JUSTIFIED) =>
  new Paragraph({
+ bidirectional: true,
  alignment,
  spacing: { after: 80, line: LINE_SPACING },
  children: runs.map(r => new TextRun({
+ rightToLeft: true,
  text: r.text,
  bold: r.bold ?? true,
  underline: r.underline ? { type: UnderlineType.SINGLE } : undefined,
@@ -66,11 +68,14 @@ export const buildDefenseMemoDocument = (html: string): Document => {
  .filter(line => line.some(run => run.text.trim()))
  .forEach(line => {
  paragraphs.push(new Paragraph({
+ bidirectional: true,
  alignment,
  spacing: { after: spacingAfter, line: LINE_SPACING },
  children: line.map(r => new TextRun({
+ rightToLeft: true,
  text: r.text,
  bold: r.bold ?? false,
+ italics: r.italics,
  underline: r.underline ? { type: UnderlineType.SINGLE } : undefined,
  size,
  font: FONT,
@@ -79,110 +84,43 @@ export const buildDefenseMemoDocument = (html: string): Document => {
  });
  };
 
- const blockSelector ='p, h1, h2, h3, h4, h5, h6, hr, div, ul, ol, li';
- const blockElements = container.querySelectorAll(blockSelector);
- const blockNodes: Element[] = [];
- const pushElementBlocks = (element: Element) => {
- const tag = element.tagName.toLowerCase();
- const nestedBlocks = Array.from(element.children).filter(child => child.matches(blockSelector));
- if (tag ==='div' && nestedBlocks.length > 0) {
- nestedBlocks.forEach(pushElementBlocks);
- return;
- }
- blockNodes.push(element);
+ // Walk text nodes in document order, including mixed inline/block content.
+ let runs: DocxRun[] = [];
+ let heading = '';
+ const flush = () => {
+   if (runs.length) {
+     const major = heading === 'H1' || heading === 'H2';
+     const size = major ? HEADING_SIZE : heading === 'H4' ? BODY_SIZE + 2 : BODY_SIZE;
+     const align = !heading ? AlignmentType.JUSTIFIED : heading === 'H4' ? AlignmentType.RIGHT : AlignmentType.CENTER;
+     appendDocxParagraph(runs, align, size, heading ? 120 : 80);
+     runs = [];
+   }
  };
- container.childNodes.forEach((node) => {
- if (node.nodeType === Node.TEXT_NODE) {
- const text = node.textContent?.trim();
- if (text) {
- const wrapper = document.createElement('p');
- wrapper.textContent = text;
- blockNodes.push(wrapper);
- }
- } else if (node.nodeType === Node.ELEMENT_NODE) {
- pushElementBlocks(node as Element);
- }
- });
-
- if (blockNodes.length === 0 && blockElements.length > 0) {
- blockElements.forEach((el) => blockNodes.push(el));
- }
-
- for (const block of blockNodes) {
- const tagName = block.tagName.toLowerCase();
-
- if (tagName ==='hr') {
- paragraphs.push(dividerPara());
- continue;
- }
-
- const isHeading = ['h1','h2','h3','h4','h5','h6'].includes(tagName);
- const textContent = block.textContent?.trim() ||'';
-
- if (!textContent && tagName !=='p') continue;
-
- if (isHeading) {
- const runs: DocxRun[] = [];
- block.childNodes.forEach((child) => {
- if (child.nodeType === Node.TEXT_NODE) {
- const t = child.textContent?.trim();
- if (t) runs.push({ text: t, bold: true });
- } else if (child.nodeType === Node.ELEMENT_NODE) {
- const el = child as Element;
- const childTag = el.tagName.toLowerCase();
- const isBold = childTag ==='strong' || childTag ==='b';
- const isUnderlined = childTag ==='u';
- runs.push({ text: el.textContent ||'', bold: isBold, underline: isUnderlined });
- }
- });
- if (runs.length > 0 && runs.some(r => r.text)) {
- const isMajorHeading = tagName ==='h1' || tagName ==='h2';
- const isCategoryHeading = tagName ==='h3';
- const headingSize = isMajorHeading ? HEADING_SIZE : tagName ==='h4' ? BODY_SIZE + 2 : BODY_SIZE;
- const headingAlignment = tagName ==='h4' ? AlignmentType.RIGHT : AlignmentType.CENTER;
- appendDocxParagraph(
- runs.map(r => ({ ...r, bold: true, underline: isMajorHeading || isCategoryHeading || r.underline })),
- headingAlignment,
- headingSize,
- 120,
- );
- }
- continue;
- }
-
- const runs: DocxRun[] = [];
- if (tagName ==='li') {
- runs.push({ text:'- ', bold: false });
- }
- const collectRuns = (node: Node, inherited: Omit<DocxRun, 'text'> = {}) => {
- if (node.nodeType === Node.TEXT_NODE) {
- const t = node.textContent ||'';
- if (t) runs.push({ text: t, bold: inherited.bold ?? false, underline: inherited.underline });
- } else if (node.nodeType === Node.ELEMENT_NODE) {
- const el = node as Element;
- const elTag = el.tagName.toLowerCase();
- if (elTag ==='strong' || elTag ==='b') {
- el.childNodes.forEach(child => collectRuns(child, { ...inherited, bold: true }));
- } else if (elTag ==='u') {
- el.childNodes.forEach(child => collectRuns(child, { ...inherited, underline: true }));
- } else if (elTag ==='br') {
- runs.push({ text:'\n' });
- } else {
- el.childNodes.forEach(child => collectRuns(child, inherited));
- }
- }
+ const collect = (node: Node, style: Omit<DocxRun, 'text'> = {}) => {
+   if (node instanceof Text) {
+     runs.push({ text: node.data, ...style });
+     return;
+   }
+   if (!(node instanceof Element)) return;
+   const block = node.matches('p,h1,h2,h3,h4,h5,h6,hr,div,ul,ol,li,tr');
+   if (block) flush();
+   const previous = heading;
+   if (node.matches('h1,h2,h3,h4,h5,h6')) heading = node.tagName;
+   if (node.matches('hr')) paragraphs.push(dividerPara());
+   if (node.matches('br')) runs.push({ text:'\n' });
+   if (node.matches('li')) runs.push({ text:'- ' });
+   const next = {
+     bold: style.bold || !!heading || node.matches('strong,b,th'),
+     underline: style.underline || node.matches('u,h1,h2,h3'),
+     italics: style.italics || node.matches('i,em'),
+   };
+   node.childNodes.forEach(child => collect(child, next));
+   if (node.matches('td,th') && node.nextElementSibling) runs.push({text:' │ '});
+   if (block) flush();
+   heading = previous;
  };
- block.childNodes.forEach(child => collectRuns(child));
-
- if (runs.length === 0 && textContent) {
- runs.push({ text: textContent, bold: false });
- }
-
- const nonEmptyRuns = runs.filter(r => r.text || r.bold);
- if (nonEmptyRuns.length > 0) {
- appendDocxParagraph(nonEmptyRuns, AlignmentType.JUSTIFIED);
- }
- }
+ container.childNodes.forEach(node => collect(node));
+ flush();
 
  if (paragraphs.length === 0) {
  paragraphs.push(bodyPara([{ text: container.textContent ?? '' }]));
@@ -209,7 +147,7 @@ const createDocxParagraph = (
  spacing: { after: options.spacingAfter ?? 80, line: 320 },
  children: [new TextRun({
   text,
-  bold: options.bold ?? true,
+  bold: options.bold ?? false,
   font: 'Arial',
   size: options.size ?? 30,
   rightToLeft: true,
@@ -236,6 +174,7 @@ export const buildClaimDocument = (text: string) => {
  : line.includes('ولأجل العلم')
  ? AlignmentType.LEFT
  : AlignmentType.JUSTIFIED,
+ bold: line.startsWith('صحيفة ') || ['وأعلنته بالآتي','بناء عليه','السند القانوني','أحكام محكمة النقض','أحكام قضائية'].includes(line),
  size: line.startsWith('صحيفة ') ? 34 : 30,
  spacingAfter: line.includes('وأعلنته بالآتي') || line.includes('بنـــاء عليــــه') ? 120 : 80,
  })),

@@ -28,7 +28,7 @@ const ExecStep1Classification = ({ nextStep, selectedFacts }: TExecStep1Props) =
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'ExecRequestClassification',
- autoSubmit: true,
+ autoSubmit: !classification,
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 1, result: parsed })),
  });
@@ -40,17 +40,17 @@ const ExecStep1Classification = ({ nextStep, selectedFacts }: TExecStep1Props) =
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
- title={classification ? "تصنيف ومعطيات الطلب التنفيذي" : undefined}
+ title={classification ? "نوع الطلب وسند التنفيذ" : undefined}
  sidebar={classification ? (
  <>
  <AnalysisStageSidebarCard
  label="نوع الطلب المستخرج"
  value={classification.requestType}
  valueClassName="text-2xl"
- description="تم تحديد نوع الطلب التنفيذي والسند القانوني الخاص به. النظام جاهز لصياغة مسودة الطلب."
+ description="طابق المطلوب تنفيذه مع منطوق السند."
  />
  <AnalysisStageActionButton
- label="صياغة متطلبات التنفيذ"
+ label="صياغة المبررات"
  icon={IoArrowBackOutline}
  onClick={nextStep}
  />
@@ -66,9 +66,9 @@ const ExecStep1Classification = ({ nextStep, selectedFacts }: TExecStep1Props) =
  </span>
  </AnalysisStageSectionCard>
 
- <AnalysisStageSectionCard label="درجة الأهمية / الاستعجال">
+ <AnalysisStageSectionCard label="درجة الاستعجال">
  <span className="office-analysis-result-tag">
- {classification.urgencyLevel ||'عادي'}
+ {({ high: 'مرتفع', medium: 'متوسط', low: 'منخفض', urgent: 'عاجل' } as Record<string, string>)[classification.urgencyLevel?.toLowerCase() ?? ''] || classification.urgencyLevel || 'عادي'}
  </span>
  </AnalysisStageSectionCard>
  </div>
@@ -79,7 +79,7 @@ const ExecStep1Classification = ({ nextStep, selectedFacts }: TExecStep1Props) =
  </p>
  </AnalysisStageSectionCard>
 
- <AnalysisStageSectionCard label="موجبات ودواعي التنفيذ">
+ <AnalysisStageSectionCard label="أسباب التنفيذ">
  <p className="text-sm leading-relaxed app-text-muted">
  {classification.executionGrounds}
  </p>

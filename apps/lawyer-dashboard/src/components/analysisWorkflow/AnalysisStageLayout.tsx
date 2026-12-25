@@ -87,18 +87,17 @@ export const AnalysisStageLayout = ({
  children,
  sidebar,
  factsReview,
-}: AnalysisStageLayoutProps) => factsReview ? (
- <div className="office-facts-layout"><section className="office-panel"><div className="office-panel-head"><h2>{title}</h2>{actions}</div>{children}
- {sidebar && <div className="office-before-next">{sidebar}</div>}</section></div>
-) : (
- <section className="office-analysis-stage">
-  <header className="office-panel-head">
-   <h2>{title}</h2>
-   {actions}
-  </header>
+}: AnalysisStageLayoutProps) => (
+ <section className={factsReview ? 'office-analysis-stage office-facts-layout' : 'office-analysis-stage'}>
   <div className="office-analysis-stage-columns">
-   <div className="office-analysis-stage-content">{children}</div>
-   <aside className="office-analysis-stage-summary" aria-label="ملخص المرحلة وإجراءاتها">{sidebar}</aside>
+   <div className="office-panel office-analysis-stage-content">
+    <header className="office-panel-head">
+     <h2>{title}</h2>
+     {actions}
+    </header>
+    {children}
+   </div>
+   {sidebar && <section className="office-analysis-stage-summary" aria-label="ملخص المرحلة وإجراءاتها">{sidebar}</section>}
   </div>
  </section>
 );
@@ -126,9 +125,10 @@ export function AnalysisStageDataList({ rows }: { rows: readonly (readonly [stri
  </dl>;
 }
 
-export function AnalysisStageTextEditor({ label, value, readOnly, saveFailed, onChange, retrySave }: {
+export function AnalysisStageTextEditor({ label, value, recovery, readOnly, saveFailed, onChange, retrySave }: {
  label: string;
  value: string;
+ recovery?:string|null;
  readOnly: boolean;
  saveFailed: boolean;
  onChange: (text: string) => void;
@@ -139,6 +139,11 @@ export function AnalysisStageTextEditor({ label, value, readOnly, saveFailed, on
      <textarea aria-label={label} value={value} readOnly={readOnly} rows={6}
        onChange={event => onChange(event.target.value)} />
    </div>
+   {!readOnly && recovery != null && <div className="office-analysis-editor-save">
+     <p>تعديل غير محفوظ من التبويب ده</p>
+     <p className="whitespace-pre-wrap">{recovery}</p>
+     <OfficeButton secondary onClick={()=>onChange(recovery)}>استرجاع التعديل وحفظه</OfficeButton>
+   </div>}
    {!readOnly && saveFailed && <div className="office-analysis-editor-save">
      <p role="alert">تعذّر حفظ التعديل. النص لسه موجود.</p>
      <OfficeButton secondary onClick={retrySave}>إعادة محاولة الحفظ</OfficeButton>
@@ -157,7 +162,7 @@ export const AnalysisStageSidebarCard = ({
  <section className="office-context office-analysis-stage-metric" data-tone={tone}>
   {icon && <div className="context-icon" aria-hidden="true">{icon}</div>}
   <h3>{label}</h3>
-  <strong className={valueClassName}>{value ?? '—'}</strong>
+  <strong className={valueClassName}>{typeof value === 'number' ? value.toLocaleString('ar-EG') : value ?? '—'}</strong>
   {description && <p>{description}</p>}
  </section>
 );
@@ -240,7 +245,7 @@ export const AnalysisStageNumberedList = ({
  }
 
  return (
- <ul className="flex flex-col gap-3">
+ <ul className="office-stage-list">
  {items.map((item, idx) => (
  <AnalysisStageListItem key={`${idx}`} index={idx + 1}>
  {item}

@@ -46,6 +46,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
         private async Task TrackUsageAsync(Guid lawyerId, Guid? caseId, AiStepType step, string model, AIUsageMetadata? usage, string? runId)
         {
+            // Hangfire jobs run in a different scope. Persist the execution key in the message.
+            runId = Workflows.ExecutionUsage.Id.Value ?? runId;
             if (_backgroundJobs != null)
             {
                 _backgroundJobs.Enqueue<IAiUsageTrackingService>(s =>
@@ -110,7 +112,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                 var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
 
-                var fullCaseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
+                var fullCaseContext = PromptService.DefenseContext(caseEntity, caseTypeName, request.CaseFacts);
 
                 var promptRelative = Path.Combine("المرحلة الأولى إعداد مذكرة الدفاع", "defense-step1-legal-analysis.txt");
                 var promptTemplate = await _promptService.GetPromptIfExistsAsync(promptRelative, cancellationToken);
@@ -119,20 +121,12 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                 _logger.LogInformation("Sending analysis request for Case ID: {CaseId}", request.CaseId);
 
-         var finalPrompt = promptTemplate
-        .Replace("{case_type}", caseTypeName)
-        .Replace("{client_name}", caseEntity.ClientName ?? "موكلنا")
-        .Replace("{opponent_name}", caseEntity.ApponentName ?? "الخصم")
-        .Replace("{parties}", $"الموكل: {caseEntity.ClientName ?? "لم يُحدَّد"} — الخصم: {caseEntity.ApponentName ?? "لم يُحدَّد"}")
-        .Replace("{facts_text}", PromptService.SanitizePromptInput(request.CaseFacts))
-        + $"\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
-
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var analysisModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.FactAnalysis);
 
                 var aiResult = await aiProvider.SendChatCompletionAsync(
-                    finalPrompt,
-                    "Analyze the case documents mapped above and produce the requested JSON based on the specified format and rules.",
+                    promptTemplate,
+                    fullCaseContext,
                     AIRequestOptions.ForAnalysis with { Model = analysisModel, StepType = AiStepType.FactAnalysis },
                     cancellationToken);
 
@@ -190,6 +184,19 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                 var existingFactAnalysis = await _unitOfWork.Repository<Core.Models.FactAnalysis>()
                     .WhereAsync(x => x.CaseId == request.CaseId, cancellationToken);
+
+                // Defenses, requests and memos built on the old analysis go into a restorable version.
+                if (existingFactAnalysis.Any())
+                {
+                    await DefenseSnapshot.AddAsync(_unitOfWork, request.CaseId, "نسخة قبل إعادة تحليل الوقائع", CancellationToken.None);
+                    await DefenseSnapshot.ClearFinishedJobsAsync(_unitOfWork, request.CaseId, DefenseSnapshot.AfterFacts, CancellationToken.None);
+                    foreach (var defense in await _unitOfWork.Repository<Core.Models.Defense>()
+                                 .WhereAsync(x => x.CaseId == request.CaseId, CancellationToken.None))
+                        _unitOfWork.Repository<Core.Models.Defense>().Delete(defense);
+                    foreach (var prayer in await _unitOfWork.Repository<Core.Models.FinalPrayer>()
+                                 .WhereAsync(x => x.CaseId == request.CaseId, CancellationToken.None))
+                        _unitOfWork.Repository<Core.Models.FinalPrayer>().Delete(prayer);
+                }
 
                 foreach (var existing in existingFactAnalysis)
                     _unitOfWork.Repository<Core.Models.FactAnalysis>().Delete(existing);
@@ -287,7 +294,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                             return listResult[0];
                         }
                     }
-                    catch (Exception ex) { _logger.LogDebug(ex, "Fallback parse failed"); }
+                    catch (Exception ex) { _logger.LogDebug("Fallback parse failed ({ErrorType})", ex.GetType().Name); }
                 }
 
                 CaseAnalysisResultDto? result = null;
@@ -295,7 +302,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 {
                     result = JsonSerializer.Deserialize<CaseAnalysisResultDto>(jsonText, DeserializeOptions);
                 }
-                catch (Exception ex) { _logger.LogDebug(ex, "Fallback parse failed"); }
+                catch (Exception ex) { _logger.LogDebug("Fallback parse failed ({ErrorType})", ex.GetType().Name); }
 
                 if (!IsEmptyCaseAnalysis(result))
                 {
@@ -326,7 +333,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                             var wrappedJson = wrappedNode.ToJsonString();
                             CaseAnalysisResultDto? wrappedResult = null;
-                            try { wrappedResult = JsonSerializer.Deserialize<CaseAnalysisResultDto>(wrappedJson, DeserializeOptions); } catch (Exception ex) { _logger.LogDebug(ex, "Fallback parse failed"); }
+                            try { wrappedResult = JsonSerializer.Deserialize<CaseAnalysisResultDto>(wrappedJson, DeserializeOptions); } catch (Exception ex) { _logger.LogDebug("Fallback parse failed ({ErrorType})", ex.GetType().Name); }
                             if (!IsEmptyCaseAnalysis(wrappedResult))
                                 return wrappedResult;
                             wrappedResult = PromptService.DeserializeSnakeOrCamelJson<CaseAnalysisResultDto>(wrappedJson);
@@ -341,7 +348,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
                         var nestedJson = nestedObject.ToJsonString();
                         CaseAnalysisResultDto? nestedResult = null;
-                        try { nestedResult = JsonSerializer.Deserialize<CaseAnalysisResultDto>(nestedJson, DeserializeOptions); } catch (Exception ex) { _logger.LogDebug(ex, "Fallback parse failed"); }
+                        try { nestedResult = JsonSerializer.Deserialize<CaseAnalysisResultDto>(nestedJson, DeserializeOptions); } catch (Exception ex) { _logger.LogDebug("Fallback parse failed ({ErrorType})", ex.GetType().Name); }
                         if (!IsEmptyCaseAnalysis(nestedResult))
                             return nestedResult;
                         nestedResult = PromptService.DeserializeSnakeOrCamelJson<CaseAnalysisResultDto>(nestedJson);
@@ -354,7 +361,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse case analysis JSON. Payload: {JsonText}", PromptService.RedactForLog(jsonText));
+                _logger.LogError("Failed to parse case analysis JSON. Payload: {JsonText} ({ErrorType})", PromptService.RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }

@@ -1,12 +1,14 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import React, { Suspense } from"react"
 import { BrowserRouter, Route, Routes } from"react-router-dom"
-import { Spinner } from"@heroui/react"
 import AuthLayout from"../pages/auth/AuthLayout"
 import Layout from"../layout/Layout"
 import AdminRoute from"./AdminRoute"
 import PublicRoute from"./PublicRoute"
 
-const Login = React.lazy(() => import("../pages/auth/Login"))
+const loadLogin = () => import("../pages/auth/Login");
+if (window.location.pathname.startsWith('/auth')) void loadLogin().catch(() => {});
+const Login = React.lazy(loadLogin);
 const PrivacyPolicy = React.lazy(() => import("../pages/auth/PrivacyPolicy"))
 const TermsConditions = React.lazy(() => import("../pages/auth/TermsConditions"))
 const Home = React.lazy(() => import("../pages/home/Home"))
@@ -29,16 +31,16 @@ const AnalyticsDashboard = React.lazy(() => import("../pages/analytics/Analytics
 const AppRouter = () => {
  return (
  <BrowserRouter>
- <Suspense fallback={<div className="flex items-center justify-center h-screen"><Spinner size="lg" /></div>}>
+ <Suspense fallback={<LoadingState variant="page" />}>
  <Routes>
  <Route element={<PublicRoute />}>
- <Route path="/auth" element={<AuthLayout />}>
+ <Route path="/auth" element={<Suspense fallback={<LoadingState variant="account" account="admin" />}><AuthLayout /></Suspense>}>
  <Route index element={<Login />} />
  <Route path="login" element={<Login />} />
  </Route>
+ </Route>
  <Route path="/privacy-policy" element={<PrivacyPolicy />} />
  <Route path="/terms-conditions" element={<TermsConditions />} />
- </Route>
  <Route element={<AdminRoute />}>
  <Route element={<Layout />}>
  <Route path="/" element={<Home />} />

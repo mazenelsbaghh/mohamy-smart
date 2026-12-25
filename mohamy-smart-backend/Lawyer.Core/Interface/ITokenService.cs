@@ -10,7 +10,7 @@ namespace Lawyer.Application.Common.Interface
 {
 	public interface ITokenService
 	{
-		Task<string> CreateToken(ApplicationUser user, IList<string> roles);
+		Task<string> CreateToken(ApplicationUser user, IList<string> roles, Guid sessionId);
 		Task<string> GenerateRefreshToken();
 	}
 }

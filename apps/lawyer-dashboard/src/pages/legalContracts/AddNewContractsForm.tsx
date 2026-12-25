@@ -1,3 +1,5 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import usePageTitle from '../../hooks/usePageTitle';
 import './OfficeContracts.css';
 import { OfficeHeader, OfficeContext, OfficeSteps, OfficeButton } from '../../components/office/OfficeUI';
 import React, { useEffect, useId, useMemo, useRef, useState, type ReactNode } from'react';
@@ -18,6 +20,9 @@ import { motion } from'framer-motion';
 import { useContractTemplates, type OfficeContractTemplate } from './officeContractTemplates';
 import { axiosErrorHandler } from '@mohamy/shared-api';
 import { parseGeneratedContractSuggestions } from'./contractSuggestionParser';
+import { clearContractDraft, hasContractInput, readContractDraft, saveContractDraft } from './contractDraft';
+import { ContractCost, ContractDraftError } from './ContractPoints';
+import { useUnsavedWork } from '../../hooks/useUnsavedWork';
 
 type TParty = {
  name: string;
@@ -27,7 +32,7 @@ type TParty = {
  obligations?: string;
 };
 
-type ContractWizardForm = TCreateLegalContractRequest & {
+export type ContractWizardForm = TCreateLegalContractRequest & {
  customContractName?: string;
  clientRole?: string;
  clientObligations?: string;
@@ -209,13 +214,16 @@ function ContractField({ label, registration, placeholder, error, rows, maxLengt
   );
 }
 
-const AddNewContractsForm: React.FC = () => {
+const ContractWizard = ({ onRestart }: { onRestart: () => void }) => {
+  usePageTitle('صياغة عقد جديد');
  const dispatch = useDispatch<AppDispatch>();
  const navigate = useNavigate();
  const { state: directoryState } = useLocation();
 
  const { contractTypes, isLoadingTypes, isGenerating, error } = useSelector((state: RootState) => state.legalContracts);
-  const [clientOption, setClientOption] = useState<OfficeOption | null>(null);
+  const userId = useSelector((state: RootState) => state.auth.user?.userId);
+  const [restoredDraft] = useState(() => readContractDraft(userId));
+  const [clientOption, setClientOption] = useState<OfficeOption | null>(restoredDraft?.client ?? null);
  const contractTypeId = useId();
  const templateLabelId = useId();
 
@@ -235,7 +243,7 @@ const AddNewContractsForm: React.FC = () => {
  }, []);
 
  const stages=['اختيار الصيغة','الأطراف','البنود','المراجعة'];
- const [position, setPosition] = useState<ContractStagePosition>();
+ const [position, setPosition] = useState<ContractStagePosition | undefined>(restoredDraft ? { stage: restoredDraft.stage } : undefined);
  const stage = position?.stage ?? 0;
  const isEditingFromReview = stage !== 3 && Boolean(position?.reviewSection);
  const nextStage = isEditingFromReview ? 3 : stage + 1;
@@ -268,16 +276,16 @@ const AddNewContractsForm: React.FC = () => {
  }, [position]);
  const [searchParams] = useSearchParams();
  const requestedTemplate = searchParams.get('template');
- const [useTemplate, setUseTemplate] = useState(true);
- const [selectedTemplateId, setSelectedTemplateId] = useState<string>();
+ const [useTemplate, setUseTemplate] = useState(restoredDraft?.useTemplate ?? true);
+ const [selectedTemplateId, setSelectedTemplateId] = useState<string | undefined>(restoredDraft?.templateId);
  const [templateName, setTemplateName] = useState('');
  const [savingTemplate, setSavingTemplate] = useState(false);
  const [submissionError, setSubmissionError] = useState<string | null>(null);
- const lastAppliedClauses = useRef('');
+ const lastAppliedClauses = useRef(restoredDraft?.appliedClauses ?? '');
  const { templates, favorites, setTemplates, loading: templatesLoading, failed: templatesFailed, retry: retryTemplates } = useContractTemplates();
  const { control, register, handleSubmit, trigger, watch, setValue, getValues, formState: { errors } } = useForm<ContractWizardForm>({
  mode:'onChange',
- defaultValues: {
+ defaultValues: restoredDraft?.values ?? {
  clientId:'',
  contractTypeCode:'',
  details:'',
@@ -307,6 +315,20 @@ const AddNewContractsForm: React.FC = () => {
  control,
  name:'parties',
  });
+
+ const releaseUnsaved = useUnsavedWork(() => hasContractInput(getValues(), lastAppliedClauses.current),
+   'لم تُرسل بيانات العقد للصياغة بعد. إذا غادرت الصفحة ستبقى كمسودة في هذه النافذة حتى تعود إليها أو تسجّل الخروج.');
+ useEffect(() => {
+   const saveDraft = () => {
+     const values = getValues();
+     const appliedClauses = lastAppliedClauses.current;
+     if (!hasContractInput(values, appliedClauses)) { clearContractDraft(userId); return; }
+     saveContractDraft(userId, { values, client: clientOption, stage, useTemplate, templateId: selectedTemplateId, appliedClauses });
+   };
+   saveDraft();
+   const subscription = watch(saveDraft);
+   return () => subscription.unsubscribe();
+ }, [clientOption, getValues, selectedTemplateId, stage, useTemplate, userId, watch]);
 
  const selectedContractType = watch('contractTypeCode');
  const appliedTemplate = templates.find(item => item.id === selectedTemplateId);
@@ -373,7 +395,7 @@ const AddNewContractsForm: React.FC = () => {
  const contextRows: Array<[string, string | undefined]> = [['نوع العقد', contextTypeLabel]];
  if (useTemplate && displayedTemplate) contextRows.push(['صيغة المكتب', displayedTemplate.title]);
  if (selectedClient) contextRows.push(['الموكل', selectedClient.clientName]);
- if (subject) contextRows.push(['موضوع العقد', subject.length > 100 ? subject.slice(0, 100) + '…' : subject]);
+ if (subject) contextRows.push(['موضوع العقد', subject]);
  contextRows.push(['الخطوة التالية', nextStageLabel]);
  const preset = rolePresets[selectedContractType] || rolePresets.other;
 
@@ -583,8 +605,11 @@ ${partiesSummary}
  };
 
  const resultAction = await dispatch(createLegalContract(dataToSubmit));
+ // The contract exists even if the lawyer already left this page, so its draft must not offer a second one.
+ if (createLegalContract.fulfilled.match(resultAction)) clearContractDraft(userId);
  if (!wizardMounted.current) return;
  if (createLegalContract.fulfilled.match(resultAction)) {
+ releaseUnsaved();
  sileo.success({ title: resultAction.payload.status === 'Generated' ? 'تمت صياغة العقد' : 'تم حفظ طلب الصياغة' });
  navigate(`/legal-contracts/${resultAction.payload.contractId}`, { state: directoryState });
  } else {
@@ -643,6 +668,12 @@ ${partiesSummary}
  return (
  <div className="office-page office-reference-frame office-contract-create" dir="rtl">
  <OfficeHeader title="صياغة عقد جديد" trail={<Link to={contractDirectoryPath(directoryState)}>العقود</Link>}/>
+ {restoredDraft && <p className="mb-5 app-text-subtle" role="status">
+   استُعيدت مسودة العقد التي بدأتها. <button type="button" className="office-link" disabled={isGenerating} onClick={() => {
+     clearContractDraft(userId);
+     onRestart();
+   }}>حذف المسودة وبدء عقد جديد</button>
+ </p>}
  {error && error !== submissionError && (
  <div className="mb-5 rounded-xl border border-[var(--danger-color)]/20 bg-[var(--danger-soft)] p-4 text-sm text-[var(--danger-text)]">
  {error}
@@ -684,7 +715,7 @@ ${partiesSummary}
      </label>
    </fieldset>
    {useTemplate && <div className="office-template-fields">
-     {templatesLoading ? <p role="status">جارٍ تحميل صيغ المكتب…</p> : templatesFailed ?
+     {templatesLoading ? <OfficePlaceholder variant="line" label="جارٍ تحميل صيغ المكتب…" /> : templatesFailed ?
        <button className="office-link" type="button" onClick={retryTemplates}>تعذّر تحميل الصيغ. إعادة المحاولة</button> :
        <label className="office-field"><span id={templateLabelId}>الصيغة المختارة</span>
          <select ref={templateSelectRef} aria-labelledby={templateLabelId} value={displayedTemplate?.id ?? ''} onChange={event => {
@@ -725,7 +756,7 @@ ${partiesSummary}
                  onChange={event => changeContractType(event.target.value)}
                >
                  <option value="" disabled>
-                   {isLoadingTypes ? 'جارٍ تحميل أنواع العقود…' : 'اختر نوع العقد'}
+                   اختر نوع العقد
                  </option>
                  {contractTypes.map(type => <option key={type.code} value={type.code}>{type.displayNameAr}</option>)}
                </select>
@@ -879,16 +910,17 @@ ${partiesSummary}
      )}
    </section>
  )}
- {stage === 2 && <details className="office-save-template">
-   <summary className="office-link">حفظ البنود كصيغة للمكتب</summary>
+ {stage === 2 && <section className="office-save-template">
+   <h3>حفظ البنود كصيغة للمكتب <small>اختياري</small></h3>
    <div className="office-field"><label htmlFor="save-template-name">اسم الصيغة</label>
      <input id="save-template-name" value={templateName} maxLength={160} onChange={event => setTemplateName(event.target.value)}/>
    </div>
    <OfficeButton secondary disabled={!templateName.trim() || !watch('customClauses')?.trim() || savingTemplate}
      onClick={() => void saveTemplate()}>{savingTemplate ? 'جارٍ الحفظ…' : 'حفظ الصيغة'}</OfficeButton>
- </details>}
+ </section>}
  <div className="office-wizard-actions">
-   {stage === 3 && submissionError && <p className="office-contract-submit-error" role="alert">{submissionError}</p>}
+   {stage === 3 && submissionError && <ContractDraftError message={submissionError} />}
+   {stage === 3 && <ContractCost />}
    {stage < 3 ? <OfficeButton key="next" icon={ArrowLeft} onClick={() => {
      if (suggestionRequest.current) {
        suggestionRequest.current.abort();
@@ -923,6 +955,11 @@ ${partiesSummary}
  </FormModal>}
  </div>
  );
+};
+
+const AddNewContractsForm = () => {
+  const [attempt, setAttempt] = useState(0);
+  return <ContractWizard key={attempt} onRestart={() => setAttempt(count => count + 1)} />;
 };
 
 export default AddNewContractsForm;

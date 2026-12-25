@@ -1,9 +1,10 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { Container, CustomTable } from'@mohamy/shared-ui';
 import { useEffect, useState } from"react";
 import { useAppDispatch, useAppSelector } from"../../redux/hooks";
 import HeadTitle from"../../components/public/headTitle/HeadTitle";
 
-import { Spinner, Chip, Button } from"@heroui/react";
+import { Chip, Button } from"@heroui/react";
 
 import fetchContactRequests from"../../redux/contacts/thunk/fetchContactRequests";
 import updateContactStatus from"../../redux/contacts/thunk/updateContactStatus";
@@ -82,9 +83,7 @@ const ContactRequests = () => {
  />
 
  {isLoading && contacts.length === 0 ? (
- <div className="flex justify-center items-center min-h-[50vh]">
- <Spinner size="lg" color="primary" />
- </div>
+ <LoadingState variant="table" />
  ) : error ? (
  <div className="flex flex-col items-center justify-center min-h-[30vh] gap-4">
  <p className="text-lg app-text-subtle">{error}</p>

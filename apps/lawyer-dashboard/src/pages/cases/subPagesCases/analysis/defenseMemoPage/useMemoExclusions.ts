@@ -35,5 +35,8 @@ export function useMemoExclusions(caseId: string, version: string) {
     }
   }
 
-  return { exclusions, toggleExclusion };
+  return { exclusions, toggleExclusion, restoreExclusions: (value: Exclusions) => {
+    setExclusions(value);
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* server copy retained */ }
+  } };
 }

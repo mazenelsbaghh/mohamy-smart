@@ -10,11 +10,11 @@ const fieldLabels: Record<string, string> = {
   casenumber: 'رقم القضية',
   casesubtype: 'نوع الدعوى الفرعي',
   casetype: 'نوع القضية',
-  cassationprecedentsfull: 'أحكام النقض',
-  cassationprecedentsunavailablereason: 'سبب عدم توافر أحكام النقض',
-  cassationrulings: 'أحكام النقض',
-  chargedescription: 'وصف الاتهام',
-  charges: 'الاتهامات',
+  cassationprecedentsfull: 'الأحكام القضائية',
+  cassationprecedentsunavailablereason: 'سبب عدم توافر أحكام قضائية',
+  cassationrulings: 'الأحكام القضائية',
+  chargedescription: 'وصف البند',
+  charges: 'بنود الحكم',
   complainttype: 'نوع الشكوى',
   conclusion: 'الخلاصة',
   counterargumentsandresponse: 'الرد على الحجج المقابلة',
@@ -136,6 +136,8 @@ export function getSnapshotDraft(output: unknown) {
   return { html: document[1], otherDetails: readableFields(details).length ? details : null };
 }
 
+export const defenseStrengthLabels = new Map([['Strong', 'قوي'], ['Medium', 'متوسط'], ['Weak', 'ضعيف']]);
+
 export function readableFields(output: Record<string, unknown>) {
   return Object.entries(output).flatMap(([key, value]) => {
     const normalized = normalizeField(key);
@@ -147,6 +149,9 @@ export function readableFields(output: Record<string, unknown>) {
     const fallback = key.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
     const label = isDocument || /^[0-9a-f-]{36}$/i.test(key) ? '' :
       Object.hasOwn(fieldLabels, normalized) ? fieldLabels[normalized] : fallback;
-    return [{ key, label, value, isDocument }];
+    const strength = normalized === 'strength' && typeof value === 'string'
+      ? defenseStrengthLabels.get(value)
+      : undefined;
+    return [{ key, label, value: strength ?? value, isDocument }];
   });
 }

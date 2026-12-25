@@ -1,5 +1,10 @@
+import { useReviewedText } from './useReviewedText';
+import { draftWarnings } from './draftChecks';
+import { useAppSelector } from '../../hooks/reduxHooks';
+import { draftKey, clearSaved, renderDocument } from '../office/draftMemory';
+import DraftTools from '../office/DraftTools';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Copy } from 'lucide-react';
+import { ArrowRight, Check, Copy, PencilLine } from 'lucide-react';
 import type { Document } from 'docx';
 import { sileo } from 'sileo';
 import { sanitizeHtml } from '@mohamy/shared-utils';
@@ -8,10 +13,11 @@ import ConfirmDialog from '../common/ConfirmDialog';
 import { OfficeButton } from '../office/OfficeUI';
 import { SanitizedContentEmpty } from '../ui/SanitizedContentEmpty';
 import OfficeReader from '../office/OfficeReader';
-import WorkflowDraftDownload from './WorkflowDraftDownload';
+import { ReviewedDownload } from './WorkflowDraftDownload';
 import { WorkflowDraftExitContext } from './workflowDraftExit';
 
 type WorkflowDraftReviewProps = {
+  run?: string | number;
   title: string;
   name: string;
   caseId?: string;
@@ -23,22 +29,26 @@ type WorkflowDraftReviewProps = {
 };
 
 export default function WorkflowDraftReview({
-  title, name, caseId, html, lastSavedAt, onSave, buildDocument, previousStage,
+  run, title, name, caseId, html, lastSavedAt, onSave, buildDocument, previousStage,
 }: WorkflowDraftReviewProps) {
+  const owner = useAppSelector(s => s.auth?.user?.userId);
+  const memory = draftKey(owner,caseId,run,name);
   const editor = useRef<HTMLDivElement>(null);
   const emptyHintId = useId();
   const hasEdited = useRef(false);
   const [text, setText] = useState('');
+  const reviewed = useReviewedText(text, !onSave && run == null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const draftExit = useContext(WorkflowDraftExitContext);
   const [pendingExit, setPendingExit] = useState<{ leave: () => void } | null>(null);
-  const { debouncedSave, flush, isSaving } = useWorkflowAutoSave({
+  const { debouncedSave, flush, cancel, isSaving } = useWorkflowAutoSave({
     mode: 'immediate',
     onSave: async payload => {
       if (typeof payload !== 'string' || !onSave) return;
       try {
         await onSave(payload);
+        clearSaved(memory,payload);
         setSaveFailed(false);
       } catch (error) {
         setSaveFailed(true);
@@ -57,7 +67,7 @@ export default function WorkflowDraftReview({
   useLayoutEffect(() => {
     if (!editor.current || hasEdited.current) return;
     const source = typeof html === 'string' ? html : '';
-    editor.current.innerHTML = sanitizeHtml(source.replace(/\{\{([^}]+)\}\}/g, '<span class="office-draft-placeholder">{{$1}}</span>'));
+    editor.current.innerHTML = renderDocument(source.replace(/\{\{([^}]+)\}\}/g, '<span class="office-draft-placeholder">{{$1}}</span>'));
     const draftText = editor.current.innerText;
     if (!draftText.trim()) editor.current.innerHTML = '';
     setText(draftText);
@@ -65,26 +75,30 @@ export default function WorkflowDraftReview({
 
   const copyDraft = async () => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedText(text);
+      await navigator.clipboard.writeText(reviewed.text);
+      setCopiedText(reviewed.text);
     } catch {
       sileo.error({ title: 'تعذّر النسخ. يمكنك تنزيل ملف Word.' });
     }
   };
 
   const savedTime = lastSavedAt && new Date(lastSavedAt).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+  const warnings = draftWarnings(reviewed.text);
   const hasText = Boolean(text.trim());
-  const copied = copiedText === text;
+  const copied = copiedText === reviewed.text;
   const copyLabel = onSave ? 'نسخ المسودة' : 'نسخ النسخة';
 
   return (
     <section className="office-workflow-draft">
+      {hasText && reviewed.preview}
+      {warnings.map(warning => <p key={warning} className="stage-warning" role="alert">{warning}</p>)}
+      {onSave && /\.{4,}/.test(text) && <p>راجع الفراغات المنقطة قبل تقديم المسودة.</p>}
       {(hasText || previousStage) && (
         <div className="office-draft-actions" role="group" aria-label={onSave ? 'إجراءات المسودة' : 'إجراءات النسخة المحفوظة'}>
           {hasText && <>
-            <WorkflowDraftDownload text={text} name={name} caseId={caseId} buildDocument={buildDocument}
-              label={onSave ? undefined : 'تنزيل النسخة Word'} />
-            <OfficeButton secondary icon={copied ? Check : Copy} onClick={() => void copyDraft()}>
+            <ReviewedDownload reviewed={reviewed} name={name} caseId={caseId} buildDocument={buildDocument}
+              label={warnings.length ? 'تنزيل مسودة تحتاج مراجعة Word' : onSave ? undefined : 'تنزيل النسخة Word'} />
+            <OfficeButton disabled={reviewed.locked} secondary icon={copied ? Check : Copy} onClick={() => void copyDraft()}>
               {copied ? 'تم النسخ' : copyLabel}
             </OfficeButton>
           </>}
@@ -98,12 +112,18 @@ export default function WorkflowDraftReview({
       )}
       <section className="office-panel">
         <header className="office-panel-head">
-          <h2>{title}</h2>
-          {hasText && <OfficeReader title={title} read={() => text}/>}
-          <span className="office-draft-status" role="status">
-            {onSave ? (isSaving ? 'جارٍ الحفظ…' : saveFailed ? 'تعذّر الحفظ' : savedTime ? `آخر حفظ ${savedTime}` : 'مسودة قابلة للتعديل') : 'عرض فقط'}
-          </span>
+          <div className="office-draft-heading">
+            <h2>{title}</h2>
+            <span className="office-draft-status" role="status">
+              {onSave ? (isSaving ? 'جارٍ الحفظ…' : saveFailed ? 'تعذّر الحفظ' : savedTime ? `آخر حفظ ${savedTime}` : 'مسودة قابلة للتعديل') : 'عرض فقط'}
+            </span>
+          </div>
+          {onSave && <button type="button" className="office-link office-draft-edit" onClick={() => editor.current?.focus()}>
+            <PencilLine size={17} aria-hidden /> تعديل النص
+          </button>}
+          {hasText && <OfficeReader title={title} read={() => reviewed.text}/>}
         </header>
+        <DraftTools key={memory} editor={editor} memory={memory} editable={!!onSave} printLocked={reviewed.locked} printText={text !== reviewed.text ? reviewed.text : undefined} />
         {onSave && saveFailed && (
           <div className="office-draft-save-error">
             <p>تعديلاتك موجودة في المسودة. جرّب الحفظ مرة تانية.</p>
@@ -132,7 +152,7 @@ export default function WorkflowDraftReview({
         />
       </section>
       {pendingExit && (
-        <ConfirmDialog isOpen danger onClose={() => setPendingExit(null)} onConfirm={pendingExit.leave}
+        <ConfirmDialog isOpen danger onClose={() => setPendingExit(null)} onConfirm={() => { cancel(); pendingExit.leave(); }}
           title="تعديلات غير محفوظة" description="تعذّر الحفظ. لو سبت المسودة دلوقتي، آخر تعديلاتك هتضيع."
           confirmText="الرجوع بدون حفظ" cancelText="استكمال التعديل" />
       )}

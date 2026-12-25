@@ -147,7 +147,12 @@ body::-webkit-scrollbar-thumb {
   border-radius: var(--lg-radius);
 }
 
-button.main-btn {
+button.main-btn, a.main-btn {
+  color: #211b11;
+  font-weight: 700;
+  min-height: 48px;
+  white-space: nowrap;
+  justify-content: center;
   padding: 12px 24px;
   background-color: var(--main-color);
   border: none;
@@ -203,4 +208,8 @@ button.main-btn {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+a.main-btn:focus-visible {
+  outline: 3px solid var(--white-color);
+  outline-offset: 4px;
 }

@@ -1,3 +1,4 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { Container, CustomTable } from'@mohamy/shared-ui';
 import { useEffect, useState } from"react";
 import { useAppDispatch, useAppSelector } from"../../redux/hooks";
@@ -6,7 +7,6 @@ import HeadTitle from"../../components/public/headTitle/HeadTitle";
 import StatsCard from"../../components/public/statsCards/StatsCard";
 import SubTitle from"../../components/public/subTitle/SubTitle";
 
-import { Spinner } from"@heroui/react";
 import { FaShieldAlt, FaEnvelope, FaLock, FaExclamationTriangle } from"react-icons/fa";
 import fetchAccountMessagingAudit from"../../redux/reports/thunk/fetchAccountMessagingAudit";
 import type { TOtpAuditEntry, TEmailAuditEntry } from"../../redux/reports/thunk/fetchAccountMessagingAudit";
@@ -53,7 +53,7 @@ const eventTypeLabel = (eventType: string) => {
 
 const AccountMessagingReport = () => {
  const dispatch = useAppDispatch();
- const { accountMessagingAudit, isLoadingAccountMessaging } = useAppSelector((state) => state.reports);
+ const { accountMessagingAudit, isLoadingAccountMessaging, errorAccountMessaging } = useAppSelector((state) => state.reports);
  const [otpSearchQuery, setOtpSearchQuery] = useState("");
  const [otpStatusFilter, setOtpStatusFilter] = useState("");
  const [emailSearchQuery, setEmailSearchQuery] = useState("");
@@ -133,10 +133,16 @@ const AccountMessagingReport = () => {
  const isOtpFiltering = Boolean(otpSearchQuery.trim() || otpStatusFilter);
  const isEmailFiltering = Boolean(emailSearchQuery.trim() || emailStatusFilter);
 
+ if (errorAccountMessaging && !isLoadingAccountMessaging) {
+   return <p role="alert">تعذّر تحميل تقرير المراسلات.{' '}
+     <button className="office-link" onClick={() => dispatch(fetchAccountMessagingAudit())}>إعادة المحاولة</button>
+   </p>;
+ }
+
  if (isLoadingAccountMessaging || !accountMessagingAudit) {
  return (
  <div style={{ display:"flex", justifyContent:"center", alignItems:"center", minHeight:"60vh" }}>
- <Spinner size="lg" />
+ <LoadingState variant="table" />
  </div>
  );
  }
@@ -145,7 +151,7 @@ const AccountMessagingReport = () => {
  <Container>
  <HeadTitle title="تقرير المراسلات والأمان" />
 
- <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(200px, 1fr))", gap:"1rem", marginBottom:"2rem" }}>
+ <div className="admin-stat-grid">
  <StatsCard
  icon={<FaShieldAlt />}
  iconColor="#3b82f6"

@@ -26,9 +26,10 @@ export interface TSubscriptionStatus {
 /** Payment attempt record */
 export interface TPaymentAttempt {
   paymentId: string;
+  transactionId: string;
   amount: number;
   paymentMethod: 'card' | 'wallet';
-  status: 'Pending' | 'Success' | 'Failed' | 'Expired';
+  status: 'Pending' | 'Success' | 'Failed' | 'Expired' | 'Refunded' | 'NeedsReview';
   createdAt: string;
   paymentUrl?: string;
   subscriptionActivated?: boolean;

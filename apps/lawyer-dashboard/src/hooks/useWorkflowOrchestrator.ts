@@ -1,3 +1,4 @@
+import { useServerWorkflow } from './useServerWorkflow';
 import { forgetCompletedWorkflow, rememberWorkflow } from './recentWorkflow';
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -41,6 +42,7 @@ export interface UseWorkflowOrchestratorConfig<
     snapshotLabel: string | null;
     currentAccessibleStep: number;
     lastCompletedStep?: number;
+    stageConflicts?: { stepNumber: number; message: string }[];
     activeRequests?: { stepNumber: number; status: string }[];
     runId: string | number | null;
   };
@@ -64,14 +66,8 @@ export interface UseWorkflowOrchestratorConfig<
   computeAutoResumeTarget?: (outputs: TOutputs, jobs: Record<string, { status?: string } | undefined>) => number;
   /** Maps step number (1-based) → AiStepType for auto-run tracking */
   autoRunStepMap?: Record<number, AiStepType>;
-  /** Called when auto-run completes all steps successfully */
-  onAutoRunComplete?: () => void;
-  /** Called when auto-run encounters a failure */
-  onAutoRunError?: (stepNumber: number, error: string | null) => void;
-  /** Custom handler called when a step completes during auto-run. Return false to pause auto-advance */
-  onAutoRunStepCompleted?: (stepNumber: number) => boolean;
-  /** Step numbers that should be auto-skipped during auto-run (e.g., hidden/null steps) */
-  autoRunSkipSteps?: number[];
+  restoreExclusions?: (value: { defenses: string[]; requests: string[] }) => void;
+  exclusions?: { defenses: string[]; requests: string[] };
 }
 
 export type WorkflowOpeningFailure = 'restore' | 'start' | 'snapshot-load' | 'snapshot-unavailable';
@@ -91,6 +87,7 @@ export interface UseWorkflowOrchestratorReturn<TOutputs extends Record<number, u
   isReadOnly: boolean;
   workflowState: ReturnType<UseWorkflowOrchestratorConfig<TOutputs>['sliceSelector']> extends infer S ? S : never;
   singleCase: TCase | null;
+  factsReady: boolean;
   caseFacts: string[];
   setCaseFacts: React.Dispatch<React.SetStateAction<string[]>>;
   selectedFacts: string[];
@@ -107,12 +104,8 @@ export interface UseWorkflowOrchestratorReturn<TOutputs extends Record<number, u
   handleAdvanceStage: (fromStep: number, toStep: number) => Promise<void>;
   isAdvancingStage: boolean;
   isAutoRunning: boolean;
-  startAutoRun: (fromStep?: number) => void;
-  stopAutoRun: () => void;
-  autoRunCompletedSteps: number[];
-  autoRunJustCompleted: boolean;
-  autoRunFailedStep: number | null;
-  dismissAutoRunOverlay: () => void;
+  startAutoRun: () => void;
+  server: ReturnType<typeof useServerWorkflow>;
 }
 
 const WORKFLOW_NOT_FOUND_ERROR = 'Workflow not found';
@@ -160,10 +153,6 @@ export function useWorkflowOrchestrator<
     onError,
     computeAutoResumeTarget,
     autoRunStepMap,
-    onAutoRunComplete,
-    onAutoRunError,
-    onAutoRunStepCompleted,
-    autoRunSkipSteps,
   } = config;
 
   const dispatch = useAppDispatch();
@@ -204,30 +193,13 @@ export function useWorkflowOrchestrator<
   const snapshotPending = hasSnapshot && snapshotStatus !== 'ready';
   useAiJobSignalR(snapshotPending ? null : caseId, isFreshRun, workflowState.createdAt, workflowState.runId);
 
-  const { caseFacts, setCaseFacts, selectedFacts, setSelectedFacts, resetForNewRun } = useWorkflowFacts({
+  const { factsReady, caseFacts, setCaseFacts, selectedFacts, setSelectedFacts, resetForNewRun } = useWorkflowFacts({
     workflowPrefix,
     caseId,
     runId: workflowState.runId,
   });
 
   const [active, setActive] = useState(0);
-  const [isAutoRunning, setIsAutoRunning] = useState(false);
-  const [autoRunCompletedSteps, setAutoRunCompletedSteps] = useState<number[]>([]);
-  const [autoRunJustCompleted, setAutoRunJustCompleted] = useState(false);
-  const [autoRunFailedStep, setAutoRunFailedStep] = useState<number | null>(null);
-  const autoRunAdvancedSteps = useRef<Set<number>>(new Set());
-  const autoRunAdvanceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancelPendingAutoRunAdvance = useCallback(() => {
-    clearTimeout(autoRunAdvanceTimer.current);
-    autoRunAdvanceTimer.current = undefined;
-  }, []);
-
-  // ── Auto-run: localStorage persistence key ────────────────────────────
-  const autoRunStorageKey = useMemo(
-    () => caseId && !hasSnapshot ? `autoRun_${workflowPrefix}_${caseId}` : null,
-    [workflowPrefix, caseId, hasSnapshot],
-  );
-  useEffect(() => cancelPendingAutoRunAdvance, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
   const [initialAutoJumpDone, setInitialAutoJumpDone] = useState(false);
   const [freshRunInProgress, setFreshRunInProgress] = useState(false);
   const freshRunInProgressRef = useRef(false);
@@ -242,6 +214,28 @@ export function useWorkflowOrchestrator<
   const openingFailure = hasSnapshot ? snapshotOpeningFailure : workflowOpeningFailure;
   const retryOpening = useCallback(() => setOpeningAttempt(attempt => attempt + 1), []);
 
+  const server = useServerWorkflow({
+    owner: !hasSnapshot && initialAutoJumpDone && !isFreshRun && workflowState.caseId === caseId ? userId : undefined,
+    caseId, route: pathname.split('/').filter(Boolean).at(-1) ?? '', runId: workflowState.runId,
+    selectedFacts, factsReady, setSelectedFacts, exclusions: config.exclusions, restoreExclusions: config.restoreExclusions,
+    refresh: () => {
+      freshSessionRef.current = false;
+      setInitialAutoJumpDone(false);
+      retryOpening();
+    },
+  });
+  const isAutoRunning = server.active || (server.busy && !server.run?.report);
+  const startAutoRun = () => { void server.submit(); };
+  const landed = useRef('');
+  useEffect(() => {
+    const row = server.run;
+    if (!initialAutoJumpDone || !row || server.loading || hasSnapshot || resumeRun ||
+        (row.state !== 'Completed' && (row.state !== 'Review' || row.report))) return;
+    const destination = row.id + row.state;
+    if (landed.current === destination) return;
+    landed.current = destination;
+    if (row.state === 'Completed' || row.step === 7) setActive(maxSteps);
+  }, [initialAutoJumpDone, server.run, server.loading, hasSnapshot, resumeRun, maxSteps]);
   const stepName = config.steps[active]?.label;
   const draftCompletedAt = config.getDraftCompletedAt?.(workflowState.outputs);
   useEffect(() => {
@@ -345,7 +339,7 @@ export function useWorkflowOrchestrator<
   type DraftEdit = { routeId: number | string; stepNumber: number; payload: unknown };
   const { debouncedSave, flush: flushAutoSave, cancel: cancelAutoSave } = useWorkflowAutoSave<DraftEdit>({
     mode: 'immediate',
-    disabled: hasActiveAiJobs || hasStageConflicts || snapshotPending || workflowState.isReadOnly,
+    disabled: isAutoRunning || server.loading || hasActiveAiJobs || hasStageConflicts || snapshotPending || workflowState.isReadOnly,
     destination: edit => JSON.stringify([edit.routeId, edit.stepNumber]),
     onSave: async edit => {
       await dispatch(thunks.saveDraftStep(edit)).unwrap();
@@ -360,10 +354,11 @@ export function useWorkflowOrchestrator<
 
   const routeId = isCaseIdBased ? (workflowState.caseId ?? caseId) : workflowState.workflowId;
   const currentEdit = useMemo(() => {
-    if (!routeId || !currentStepNumber || active <= 0 || currentStepOutput == null ||
+    if (isAutoRunning || server.loading || !routeId || !currentStepNumber || active <= 0 || currentStepOutput == null ||
+        (typeof currentStepOutput === "string" && !currentStepOutput.trim()) ||
         editorOwnsSave || workflowState.isReadOnly || snapshotPending) return null;
     return { routeId, stepNumber: currentStepNumber, payload: currentStepOutput };
-  }, [active, currentStepNumber, currentStepOutput, editorOwnsSave, routeId, snapshotPending, workflowState.isReadOnly]);
+  }, [isAutoRunning, server.loading, active, currentStepNumber, currentStepOutput, editorOwnsSave, routeId, snapshotPending, workflowState.isReadOnly]);
 
   const handleManualSave = useCallback(async () => {
     if (currentEdit) await flushAutoSave(currentEdit);
@@ -535,12 +530,12 @@ export function useWorkflowOrchestrator<
   const isRestoringAiJobs = !snapshotIdParam && workflowState.runId != null && !initialAutoJumpDone;
   const isLoading = hasSnapshot ? snapshotStatus === 'loading'
     : ls.isFetchingWorkflow === true || ls.isGetting === true || ls.isStarting === true ||
-    isLoadingSelectedWorkflow || isRestoringAiJobs ||
+    server.loading || isLoadingSelectedWorkflow || isRestoringAiJobs ||
     (!workflowState.workflowId && !isCaseIdBased && workflowState.runId == null) ||
     freshRunInProgress;
   const isSavingDraftEditor = editorOwnsSave && workflowState.loadingState.isAutoSaving;
   const stageFocus = useWorkflowStageFocus(
-    active, isLoading || isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null,
+    active, isLoading || isAutoRunning,
   );
   const { requestFocus, cancelFocus } = stageFocus;
   const stageNavigation = useRef(0);
@@ -628,14 +623,8 @@ export function useWorkflowOrchestrator<
   const handleAdvanceStage = useCallback(
     async (fromStep: number, toStep: number) => {
       if (advancingRef.current) return;
-      const openStage = (step: number) => {
-        if (!isAutoRunning) {
-          openStageFromContent(step);
-          return;
-        }
-        setAutoRunCompletedSteps(completed => completed.includes(fromStep) ? completed : [...completed, fromStep]);
-        setActive(step);
-      };
+      if (isAutoRunning) return;
+      const openStage = openStageFromContent;
       const wid = workflowState.workflowId;
       const accessibleStep = workflowState.runId == null ? fromStep : Math.max(
         fromStep, workflowState.currentAccessibleStep ?? 0, workflowState.lastCompletedStep ?? 0,
@@ -645,7 +634,7 @@ export function useWorkflowOrchestrator<
         advancingRef.current = true;
         try {
           for (let step = accessibleStep + 1; step <= toStep; step++) {
-            if (isAutoRunning && stageNavigation.current !== navigationAtRequest) return;
+            if (stageNavigation.current !== navigationAtRequest) return;
             await dispatch(thunks.advanceStage({ workflowId: wid, fromStep: step - 1, toStep: step })).unwrap();
           }
           if (stageNavigation.current === navigationAtRequest) openStage(toStep);
@@ -664,173 +653,11 @@ export function useWorkflowOrchestrator<
 
   const isAdvancingStage = (workflowState.loadingState as Record<string, unknown>).isAdvancingStage === true;
 
-  // ── Auto-run: startAutoRun / stopAutoRun ──────────────────────────────
-  const startAutoRun = useCallback((fromStep: number = 0) => {
-    stageNavigation.current++;
-    cancelPendingAutoRunAdvance();
-    const firstStage = Math.max(1, fromStep);
-    setIsAutoRunning(true);
-    setAutoRunCompletedSteps(Array.from({ length: firstStage }, (_, index) => index));
-    setAutoRunJustCompleted(false);
-    setAutoRunFailedStep(null);
-    autoRunAdvancedSteps.current.clear();
-    // Persist to localStorage so refresh/close resumes
-    if (autoRunStorageKey) {
-      try { localStorage.setItem(autoRunStorageKey, JSON.stringify({ active: true, ts: Date.now() })); } catch { /* ignore */ }
-    }
-    setActive(firstStage);
-  }, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
-
-  const stopAutoRun = useCallback(() => {
-    stageNavigation.current++;
-    cancelPendingAutoRunAdvance();
-    setIsAutoRunning(false);
-    setAutoRunCompletedSteps([]);
-    setAutoRunJustCompleted(false);
-    setAutoRunFailedStep(null);
-    autoRunAdvancedSteps.current.clear();
-    // Clear localStorage
-    if (autoRunStorageKey) {
-      try { localStorage.removeItem(autoRunStorageKey); } catch { /* ignore */ }
-    }
-  }, [autoRunStorageKey, cancelPendingAutoRunAdvance]);
-
-  // ── Auto-run: auto-advance effect ─────────────────────────────────────
-  const autoRunStepType = autoRunStepMap?.[active];
-  const autoRunSubmissionError = autoRunStepType
-    ? readAiJobSubmission(aiJobs, caseId, autoRunStepType)?.errorMessage
-    : undefined;
-
-  useEffect(() => {
-    if (!isAutoRunning || !autoRunStepMap) return;
-
-    const currentStep = active;
-    const currentStepType = autoRunStepMap[currentStep];
-    if (autoRunSubmissionError) {
-      requestFocus(currentStep);
-      stopAutoRun();
-      return;
-    }
-
-    // If current step has no AI job mapping, check if we're past ALL AI steps.
-    // If so, auto-complete. If not (e.g., step 0 = facts), just wait.
-    if (!currentStepType) {
-      const mappedSteps = Object.keys(autoRunStepMap).map(Number);
-      const lastMappedStep = Math.max(...mappedSteps, 0);
-      if (currentStep > lastMappedStep) {
-        // Past the last AI step → auto-run is complete
-        if (autoRunAdvancedSteps.current.has(currentStep)) return;
-        autoRunAdvancedSteps.current.add(currentStep);
-        setAutoRunCompletedSteps(prev => [...prev, currentStep]);
-        setIsAutoRunning(false);
-        autoRunAdvancedSteps.current.clear();
-        if (autoRunStorageKey) {
-          try { localStorage.removeItem(autoRunStorageKey); } catch { /* ignore */ }
-        }
-        onAutoRunComplete?.();
-        setAutoRunJustCompleted(true);
-      }
-      return;
-    }
-
-    const currentJob = (aiJobs.jobs as Record<string, { status?: string; resultJson?: string; errorMessage?: string | null } | undefined>)[currentStepType];
-
-    // Step completed?
-    if (currentJob?.status === 'Completed' && currentJob.resultJson) {
-      if (autoRunAdvancedSteps.current.has(currentStep)) return;
-
-      autoRunAdvancedSteps.current.add(currentStep);
-
-      // Custom handler can take over advancement (return false to skip default)
-      if (onAutoRunStepCompleted && !onAutoRunStepCompleted(currentStep)) return;
-      setAutoRunCompletedSteps(prev => [...prev, currentStep]);
-
-      if (currentStep < maxSteps) {
-        // Determine target step, skipping any steps in autoRunSkipSteps
-        let targetStep = currentStep + 1;
-        while (targetStep < maxSteps && autoRunSkipSteps?.includes(targetStep)) {
-          targetStep++;
-        }
-        autoRunAdvanceTimer.current = setTimeout(() => {
-          autoRunAdvanceTimer.current = undefined;
-          void handleAdvanceStage(currentStep, targetStep);
-        }, 300);
-      } else {
-        setIsAutoRunning(false);
-        autoRunAdvancedSteps.current.clear();
-        if (autoRunStorageKey) {
-          try { localStorage.removeItem(autoRunStorageKey); } catch { /* ignore */ }
-        }
-        onAutoRunComplete?.();
-        setAutoRunJustCompleted(true);
-      }
-    }
-
-    // Step failed?
-    if (currentJob?.status === 'Failed') {
-      cancelPendingAutoRunAdvance();
-      setIsAutoRunning(false);
-      autoRunAdvancedSteps.current.clear();
-      if (autoRunStorageKey) {
-        try { localStorage.removeItem(autoRunStorageKey); } catch { /* ignore */ }
-      }
-      onAutoRunError?.(currentStep, currentJob.errorMessage ?? null);
-      setAutoRunFailedStep(currentStep);
-    }
-  }, [isAutoRunning, active, aiJobs.jobs, autoRunStepMap, autoRunSubmissionError, requestFocus, stopAutoRun, maxSteps, handleAdvanceStage, onAutoRunStepCompleted, onAutoRunComplete, onAutoRunError, autoRunStorageKey, autoRunSkipSteps, cancelPendingAutoRunAdvance]);
-
-  useEffect(() => {
-    if (autoRunFailedStep === null || !autoRunStepMap) return;
-    const failedStepType = autoRunStepMap[autoRunFailedStep];
-    const retriedJob = (aiJobs.jobs as Record<string, { status?: string } | undefined>)[failedStepType];
-    if (retriedJob?.status !== 'Processing' && retriedJob?.status !== 'Completed') return;
-
-    setAutoRunFailedStep(null);
-    setIsAutoRunning(true);
-    if (autoRunStorageKey) {
-      localStorage.setItem(autoRunStorageKey, JSON.stringify({ active: true, ts: Date.now() }));
-    }
-  }, [aiJobs.jobs, autoRunFailedStep, autoRunStepMap, autoRunStorageKey]);
-
-  // ── Auto-run: resume after refresh ────────────────────────────────────
-  const savedOutputs = workflowState.outputs;
-  const autoRunResumedRef = useRef(false);
-  useEffect(() => {
-    if (autoRunResumedRef.current) return;
-    if (!autoRunStorageKey) return;
-    if (!initialAutoJumpDone) return; // wait for workflow data to load
-    if (isAutoRunning) return; // already running
-    try {
-      const stored = localStorage.getItem(autoRunStorageKey);
-      if (!stored) return;
-      const parsed = JSON.parse(stored);
-      // Only resume if the session is less than 2 hours old
-      if (parsed?.active && Date.now() - (parsed.ts || 0) < 120 * 60 * 1000) {
-        autoRunResumedRef.current = true;
-        // When resuming, mark steps that already have outputs as completed
-        const alreadyCompleted: number[] = [0]; // facts step always done
-        if (autoRunStepMap) {
-          for (const [stepNum] of Object.entries(autoRunStepMap)) {
-            const sn = Number(stepNum);
-            if (savedOutputs[sn]) {
-              alreadyCompleted.push(sn);
-            }
-          }
-        }
-        setAutoRunCompletedSteps(alreadyCompleted);
-        setIsAutoRunning(true);
-        // The auto-advance effect will pick up from the current active step
-      } else {
-        localStorage.removeItem(autoRunStorageKey);
-      }
-    } catch { /* ignore */ }
-  }, [autoRunStorageKey, initialAutoJumpDone, isAutoRunning, autoRunStepMap, savedOutputs]);
-
   const onJobCompletedRef = useRef(onJobCompleted);
   onJobCompletedRef.current = onJobCompleted;
 
   useEffect(() => {
-    if (!onJobCompletedRef.current) return;
+    if (isAutoRunning || server.loading || !onJobCompletedRef.current) return;
     if (freshRunInProgressRef.current || snapshotPending) return;
     const jobs = aiJobs.jobs as Record<string, { status?: string; resultJson?: string; id?: string; completedAt?: string; createdAt?: string } | undefined>;
     for (const [jobKey, job] of Object.entries(jobs)) {
@@ -838,7 +665,7 @@ export function useWorkflowOrchestrator<
         onJobCompletedRef.current(jobKey, job, workflowState.outputs, dispatch);
       }
     }
-  }, [aiJobs.jobs, workflowState.outputs, dispatch, isFreshRun, snapshotPending]);
+  }, [isAutoRunning, server.loading, aiJobs.jobs, workflowState.outputs, dispatch, isFreshRun, snapshotPending]);
 
   return {
     active,
@@ -855,14 +682,15 @@ export function useWorkflowOrchestrator<
     isReadOnly: workflowState.isReadOnly,
     workflowState,
     singleCase,
+    factsReady,
     caseFacts,
     setCaseFacts,
     selectedFacts,
     setSelectedFacts,
     handleManualSave,
     isLoading,
-    openingFailure,
-    retryOpening: hasSnapshot ? retrySnapshot : retryOpening,
+    openingFailure: server.error && server.loading ? 'restore' : openingFailure,
+    retryOpening: hasSnapshot ? retrySnapshot : server.error && server.loading ? server.refresh : retryOpening,
     isSavingStep: workflowState.loadingState.isSavingStep,
     isAutoSaving: workflowState.loadingState.isAutoSaving,
     autoSaveError: workflowState.errorState.autoSaveError,
@@ -872,15 +700,6 @@ export function useWorkflowOrchestrator<
     isAdvancingStage,
     isAutoRunning,
     startAutoRun,
-    stopAutoRun,
-    autoRunCompletedSteps,
-    autoRunJustCompleted,
-    autoRunFailedStep,
-    dismissAutoRunOverlay: useCallback(() => {
-      requestFocus(active);
-      setAutoRunJustCompleted(false);
-      setAutoRunFailedStep(null);
-      setAutoRunCompletedSteps([]);
-    }, [active, requestFocus]),
+    server,
   };
 }

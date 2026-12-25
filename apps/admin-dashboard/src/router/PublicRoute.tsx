@@ -1,10 +1,10 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { Navigate, Outlet } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import type { RootState, AppDispatch } from "../redux/store";
 import { useEffect, useRef } from "react";
 import thunkAuthMe from "../redux/auth/thunk/thunkAuthMe";
 import { thunkLogOut } from "../redux/auth/authSlice";
-import { Spinner } from "@heroui/react";
 
 const PublicRoute = () => {
   const dispatch = useDispatch<AppDispatch>();
@@ -25,11 +25,7 @@ const PublicRoute = () => {
   }, [status, user, dispatch]);
 
   if (status === "unknown") {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Spinner size="lg" color="primary" />
-      </div>
-    );
+    return <LoadingState variant="account" account="admin" />;
   }
 
   if (status === "authenticated" && user?.roles?.includes("Admin")) {

@@ -8,11 +8,11 @@ namespace Lawyer.Application.IServices
 	public interface IPaymobService
 	{
 		Task<Result<InitiatePaymentResponseDto>> InitiatePaymentAsync(
-			Guid lawyerId, int subscriptionId, string paymentMethod, string billingCycle, CancellationToken ct);
+			Guid lawyerId, int subscriptionId, string paymentMethod, string billingCycle, CancellationToken ct, decimal? expectedPrice = null, int? expectedDays = null);
 
 		Task<Result<string>> HandleServerCallbackAsync(string hmac, JsonElement payload, CancellationToken ct);
 
-		Task<Result<string>> HandleLocalGetCallbackAsync(string merchantOrderId, bool success, string hmacData, string receivedHmac, CancellationToken ct);
+		Task<Result<string>> HandleLocalGetCallbackAsync(string merchantOrderId, bool success, string hmacData, string receivedHmac, GatewayReceipt receipt, CancellationToken ct);
 
 		bool VerifyCallbackHmac(string data, string receivedHmac);
 

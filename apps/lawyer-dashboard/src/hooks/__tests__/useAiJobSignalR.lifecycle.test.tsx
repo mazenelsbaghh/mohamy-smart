@@ -23,12 +23,12 @@ vi.mock('@microsoft/signalr', () => {
     state: 'Connected',
   };
   return {
-    HubConnectionBuilder: vi.fn().mockReturnValue({
-      withUrl: vi.fn().mockReturnThis(),
-      withAutomaticReconnect: vi.fn().mockReturnThis(),
-      configureLogging: vi.fn().mockReturnThis(),
-      build: vi.fn().mockReturnValue(conn),
-    }),
+    HubConnectionBuilder: class {
+      withUrl() { return this; }
+      withAutomaticReconnect() { return this; }
+      configureLogging() { return this; }
+      build() { return conn; }
+    },
     LogLevel: { Error: 2 },
     HubConnectionState: { Connected: 'Connected' },
   };

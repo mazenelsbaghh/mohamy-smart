@@ -1,3 +1,4 @@
+using Lawyer.Application.Common;
 using Lawyer.Application.Common.Interface;
 using Lawyer.Core.Models;
 using Lawyer.Core.Setting;
@@ -23,7 +24,7 @@ namespace Lawyer.Infrastructure.Services.Identity
 			_tokenSettings = options.Value;
 		}
 
-		public Task<string> CreateToken(ApplicationUser user, IList<string> roles)
+		public Task<string> CreateToken(ApplicationUser user, IList<string> roles, Guid sessionId)
 		{
 			var jti = Guid.NewGuid().ToString();
 			var userName = user.UserName ?? user.Email ?? user.PhoneNumber ?? user.Id.ToString();
@@ -34,7 +35,8 @@ namespace Lawyer.Infrastructure.Services.Identity
 				new(ClaimTypes.Name, userName),
 				new(ClaimTypes.GivenName, user.FullName ?? ""),
 				new(ClaimTypes.Email, user.Email ?? ""),
-				new(JwtRegisteredClaimNames.Jti, jti)
+				new(JwtRegisteredClaimNames.Jti, jti),
+				new(UserContext.SessionClaim, sessionId.ToString())
 			};
 
 			if (user.Lawyer is not null)

@@ -14,6 +14,7 @@ import AppealStep6Assembly from './steps/AppealStep6Assembly';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { KnowledgeReview } from '../../../../../components/analysisWorkflow/KnowledgeReview';
 import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
 import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
@@ -41,7 +42,6 @@ const AUTO_RUN_STEP_MAP = {
 const AppealBriefPage = () => {
   const {
     active,
-    openStageFromContent,
     draftExit,
     stageFocus,
     nextStep,
@@ -67,11 +67,7 @@ const AppealBriefPage = () => {
     handleAdvanceStage,
     isAutoRunning,
     startAutoRun,
-    stopAutoRun,
-    autoRunCompletedSteps,
-    autoRunJustCompleted,
-    autoRunFailedStep,
-    dismissAutoRunOverlay,
+    server,
   } = useWorkflowOrchestrator({
     sliceSelector: (s: RootState) => s.appealBrief,
     thunks: appealBriefThunks,
@@ -83,8 +79,6 @@ const AppealBriefPage = () => {
     steps: APPEAL_BRIEF_STEP_DEFS,
     jobStepMap: APPEAL_JOB_STEP_MAP,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
-    onAutoRunComplete: () => { sileo.success({ title: 'اكتملت جميع مراحل صحيفة الاستئناف بنجاح' }); },
-    onAutoRunError: (step, error) => { sileo.error({ title: error ?? `فشل التشغيل التلقائي في المرحلة ${step}` }); },
     onError: (error) => { sileo.error({ title: typeof error === 'string' ? error : 'تعذر إتمام العملية' }); },
   });
 
@@ -106,9 +100,9 @@ const AppealBriefPage = () => {
       startLabel="بدء استخراج بيانات الحكم"
       continueLabel={judgmentData ? 'الانتقال إلى بيانات الحكم' : 'بدء استخراج بيانات الحكم'}
       onStart={nextStep}
-      onRunAll={() => startAutoRun(0)}
+      onRunAll={server.enabled && server.run?.state !== 'Completed' ? startAutoRun : undefined}
       isAutoRunning={isAutoRunning}
-      estimatedSteps={6}
+      outputs={workflowState.outputs} reviewed={server.run?.state === 'Completed'}
     />,
     <AppealStep1JudgmentData key="step1" nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
     <AppealStep2Analysis key="step2" nextStep={advanceToNextStep} prevStep={prevStep} selectedFacts={selectedFacts} />,
@@ -118,8 +112,7 @@ const AppealBriefPage = () => {
     <AppealStep6Assembly key="step6" selectedFacts={selectedFacts} prevStep={prevStep} />,
   ];
 
-  const maxSteps = 6;
-  const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
+  const showAutoRunOverlay = isAutoRunning;
 
   if (isLoading || openingFailure) {
     return (
@@ -134,7 +127,7 @@ const AppealBriefPage = () => {
   return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
-        <div className="flex flex-col gap-6">
+        <div className="office-workflow-frame">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
@@ -143,11 +136,11 @@ const AppealBriefPage = () => {
               status={singleCase.status}
               facts={singleCase.facts}
               hideDocsButton={true}
-              versionLabel={isReadOnly ? (workflowState.snapshotLabel ?? 'نسخة سابقة — صحيفة طعن') : null}
+              versionLabel={isReadOnly ? (workflowState.snapshotLabel ?? 'نسخة سابقة — صحيفة الاستئناف') : null}
             />
           )}
 
-          <WorkflowStepBar
+          {!showAutoRunOverlay && <WorkflowStepBar
             steps={APPEAL_BRIEF_STEP_DEFS}
             active={active}
             workflowTitle="صحيفة الاستئناف"
@@ -158,26 +151,19 @@ const AppealBriefPage = () => {
             isSavingStep={isSavingStep}
             currentAccessibleStep={workflowState.currentAccessibleStep}
             lastCompletedStep={workflowState.lastCompletedStep}
-            isAutoRunning={isAutoRunning}
-          />
+
+          />}
 
           <div className="w-full">
+            <KnowledgeReview run={server.run} />
             {showAutoRunOverlay && (
-              <AutoRunProgressOverlay
-                steps={APPEAL_BRIEF_STEP_DEFS}
-                activeStep={active}
-                completedSteps={autoRunCompletedSteps}
-                failedStep={autoRunFailedStep}
-                onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
-                isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
-              />
+              <AutoRunProgressOverlay steps={APPEAL_BRIEF_STEP_DEFS} server={server} />
             )}
             <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
-              <WorkflowStagePicker steps={APPEAL_BRIEF_STEP_DEFS} active={active}
+              <WorkflowStagePicker flow={workflowState} steps={APPEAL_BRIEF_STEP_DEFS} active={active}
                 canSelect={isClickableTab} onSelect={handleTabChange} />
-              <WorkflowStageTabs label="مراحل صحيفة الاستئناف" steps={APPEAL_BRIEF_STEP_DEFS} active={active}
-                content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs server={server} flow={workflowState} label="مراحل صحيفة الاستئناف" steps={APPEAL_BRIEF_STEP_DEFS} active={active}
+                content={showAutoRunOverlay ? [] : renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>

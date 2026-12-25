@@ -59,10 +59,10 @@ namespace Lawyer.Application.Services
 			var lawyerId = lawyer.Id;
 
 			var subscriptions = lawyer.LawyerSubscriptions
-				.OrderByDescending(ls => ls.IsActive)
+				.OrderByDescending(ls => ls.IsActive && ls.EndDate > DateTime.UtcNow)
 				.ThenByDescending(ls => ls.EndDate)
 				.ToList();
-			var currentSubscription = subscriptions.FirstOrDefault();
+			var currentSubscription = subscriptions.FirstOrDefault(s => s.IsActive && s.EndDate > DateTime.UtcNow && s.Subscription.Product == "AI") ?? subscriptions.FirstOrDefault();
 			var subscriptionUsageOverrides = await GetPointUsageBySubscriptionAsync(
 				subscriptions.Select(s => s.Id).ToList(),
 				cancellationToken);
@@ -191,7 +191,7 @@ namespace Lawyer.Application.Services
 				LawyerCreatedAt = lawyer.Created,
 				LawyerProfileCreatedAt = lawyer.Created,
 				SubscriptionPlanName = currentSubscription?.Subscription?.Name,
-				SubscriptionIsActive = currentSubscription?.IsActive,
+				SubscriptionIsActive = currentSubscription == null ? null : currentSubscription.IsActive && currentSubscription.EndDate > DateTime.UtcNow,
 				NumberOfCases = casesCount,
 				Subscription = currentSubscription != null ? MapSubscription(currentSubscription, subscriptionUsageOverrides) : null,
 				RecentSubscriptions = subscriptions.Take(3).Select(s => MapSubscription(s, subscriptionUsageOverrides)).ToList(),
@@ -239,6 +239,8 @@ namespace Lawyer.Application.Services
 			if (lawyer.ApplicationUser != null)
 			{
 				lawyer.ApplicationUser.IsActive = isActive;
+				if (!isActive)
+					await UserSessions.RevokeAllAsync(_unitOfWork, lawyer.ApplicationUser.Id, DateTime.UtcNow, cancellationToken);
 			}
 
 			if (isActive)
@@ -428,10 +430,17 @@ namespace Lawyer.Application.Services
 			if (user.Lawyer == null)
 				return ApiExceptionResponse.NotFound<AdjustAiPointsResultDto>("Lawyer profile not found.");
 
+			// Same row lock as the accounting service, so a running request cannot change the balance under this check.
+			await using var transaction = await _unitOfWork.BeginSerializableTransactionAsync(cancellationToken);
+			if (transaction != null)
+				await _unitOfWork.ExecuteSqlRawAsync(
+					"SELECT Id FROM LawyerSubscriptions WITH (UPDLOCK, ROWLOCK) WHERE LawyerId = {0}",
+					new object[] { user.Lawyer.Id }, cancellationToken);
+
 			var lawyerSubscription = await _unitOfWork.Repository<LawyerSubscription>()
 				.AsQueryable()
 				.Include(ls => ls.Subscription)
-				.FirstOrDefaultAsync(ls => ls.LawyerId == user.Lawyer.Id && ls.IsActive, cancellationToken);
+				.FirstOrDefaultAsync(ls => ls.LawyerId == user.Lawyer.Id && ls.IsActive && ls.Subscription.Product != "Office", cancellationToken);
 
 			if (lawyerSubscription == null)
 				return ApiExceptionResponse.BadRequest<AdjustAiPointsResultDto>("لا يوجد اشتراك نشط لهذا المحامي");
@@ -464,6 +473,7 @@ namespace Lawyer.Application.Services
 			lawyerSubscription.AiRequestsAdjustment = (int)newAdjustment;
 			await _unitOfWork.Repository<LawyerSubscription>().Update(lawyerSubscription);
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
+			if (transaction != null) await transaction.CommitAsync(cancellationToken);
 
 			var newLimit = (int)adjustedLimit;
 			var newUsed = lawyerSubscription.UsedAiRequests;
@@ -516,6 +526,7 @@ namespace Lawyer.Application.Services
 
 			user.RefreshToken = null;
 			user.RefreshTokenExpiresAt = null;
+			await UserSessions.RevokeAllAsync(_unitOfWork, user.Id, DateTime.UtcNow, cancellationToken);
 			await _unitOfWork.Repository<ApplicationUser>().Update(user);
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -534,7 +545,7 @@ namespace Lawyer.Application.Services
 			{
 				Id = subscription.Id,
 				PlanName = subscription.Subscription?.Name,
-				IsActive = subscription.IsActive,
+				IsActive = subscription.IsActive && subscription.EndDate > DateTime.UtcNow,
 				StartDate = subscription.StartDate,
 				EndDate = subscription.EndDate,
 				DurationDays = subscription.Subscription?.DurationDays ?? 0,
@@ -830,34 +841,8 @@ namespace Lawyer.Application.Services
 			IReadOnlyCollection<Guid> subscriptionIds,
 			CancellationToken cancellationToken)
 		{
-			if (subscriptionIds.Count == 0)
-			{
-				return new Dictionary<Guid, int>();
-			}
-
-			var transactionGroups = await _unitOfWork.Repository<AiPointTransaction>()
-				.AsQueryable()
-				.AsNoTracking()
-				.Where(t => subscriptionIds.Contains(t.LawyerSubscriptionId))
-				.GroupBy(t => new { t.LawyerSubscriptionId, t.TransactionType })
-				.Select(g => new
-				{
-					g.Key.LawyerSubscriptionId,
-					g.Key.TransactionType,
-					Points = g.Sum(t => t.Points)
-				})
-				.ToListAsync(cancellationToken);
-
-			return transactionGroups
-				.GroupBy(t => t.LawyerSubscriptionId)
-				.ToDictionary(
-					g => g.Key,
-					g =>
-					{
-						var charged = g.FirstOrDefault(t => t.TransactionType == AiPointTransactionType.Charge)?.Points ?? 0;
-						var restored = g.FirstOrDefault(t => t.TransactionType == AiPointTransactionType.Restore)?.Points ?? 0;
-						return Math.Max(0, charged - restored);
-					});
+			return await AiPointAccountingService.ReadUsedPointsAsync(
+				_unitOfWork.Repository<AiPointTransaction>().AsQueryable(), subscriptionIds, cancellationToken);
 		}
 
 		private async Task<AdminManualPhoneVerificationAuditDto?> GetLatestManualPhoneVerificationAsync(Guid userId, CancellationToken cancellationToken)

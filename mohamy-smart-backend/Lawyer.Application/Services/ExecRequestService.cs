@@ -67,20 +67,20 @@ namespace Lawyer.Application.Services
             Step1Output = w.Step1Output,
             Step2Output = w.Step2Output,
             Step3Output = w.Step3Output,
-            CreatedAt = w.CreatedAt,
-            UpdatedAt = w.UpdatedAt,
+            CreatedAt = DateTime.SpecifyKind(w.CreatedAt, DateTimeKind.Utc),
+            UpdatedAt = DateTime.SpecifyKind(w.UpdatedAt, DateTimeKind.Utc),
             RunId = w.RunId,
             CurrentAccessibleStep = w.CurrentAccessibleStep,
             LastCompletedStep = w.LastCompletedStep,
-            IsReadOnly = w.Status != WorkflowStatus.InProgress
+            IsReadOnly = w.Status == WorkflowStatus.Abandoned
         };
         protected override string BuildPreviousStepsContext(ExecRequestWorkflow workflow, int currentStep)
         {
             var sb = new System.Text.StringBuilder();
             if (currentStep > 1 && !string.IsNullOrWhiteSpace(workflow.Step1Output))
-                sb.AppendLine($"--- ناتج الخطوة 1 (تصنيف طلب التنفيذ ونوع السند التنفيذي) ---\n{workflow.Step1Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 1 (تصنيف طلب التنفيذ ونوع السند التنفيذي) ---\n{AnalysisHelpers.PromptOutput(workflow.Step1Output)}\n");
             if (currentStep > 2 && !string.IsNullOrWhiteSpace(workflow.Step2Output))
-                sb.AppendLine($"--- ناتج الخطوة 2 (مسودة طلب التنفيذ — النص والأساس القانوني) ---\n{workflow.Step2Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 2 (مسودة طلب التنفيذ — النص والأساس القانوني) ---\n{AnalysisHelpers.PromptOutput(workflow.Step2Output)}\n");
             return sb.ToString();
         }
 
@@ -88,10 +88,11 @@ namespace Lawyer.Application.Services
 
         protected override string BuildStepSpecificUserPrompt(ExecRequestWorkflow workflow, Case caseEntity, int stepNumber, string? input)
         {
-            var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title);
+            var (facts, additional) = AnalysisHelpers.ReadWorkflowInput(input);
+            var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title, facts);
             var previousSteps = BuildPreviousStepsContext(workflow, stepNumber);
             var executiveTypeContext = $"نوع السند التنفيذي: {workflow.ExecutiveTitleType}";
-            return $"--- بيانات القضية الكاملة ---\n{caseContext}\n\n--- نوع السند التنفيذي ---\n{executiveTypeContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات إضافية ---\n{(string.IsNullOrWhiteSpace(input) ? "لا يوجد" : input)}";
+            return $"--- بيانات القضية المعتمدة ---\n{caseContext}\n\n--- نوع السند التنفيذي ---\n{executiveTypeContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات إضافية ---\n{additional}";
         }
 
         public Task<Result<ExecRequestWorkflowDto>> StartWorkflowAsync(StartExecRequestRequest request, string lawyerId, CancellationToken ct)

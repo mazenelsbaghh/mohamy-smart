@@ -13,6 +13,7 @@ import ComplaintStep5FinalAssembly from './steps/ComplaintStep5FinalAssembly';
 import AnalysisFactsSelectionStep from '../../../../../components/analysisWorkflow/AnalysisFactsSelectionStep';
 import WorkflowStepBar from '../../../../../components/analysisWorkflow/WorkflowStepBar';
 import { AutoRunProgressOverlay } from '../../../../../components/analysisWorkflow/AutoRunProgressOverlay';
+import { KnowledgeReview } from '../../../../../components/analysisWorkflow/KnowledgeReview';
 import { WorkflowDraftExitContext } from '../../../../../components/analysisWorkflow/workflowDraftExit';
 import CaseHeaderBanner from '../../../../../components/header/CaseHeaderBanner';
 import { WorkflowOpeningLoader } from '../../../../../components/skeleton/SmartAnalysisLoader';
@@ -38,7 +39,6 @@ const AUTO_RUN_STEP_MAP = {
 const AdminComplaintPage = () => {
   const {
     active,
-    openStageFromContent,
     draftExit,
     stageFocus,
     nextStep,
@@ -64,11 +64,7 @@ const AdminComplaintPage = () => {
     handleAdvanceStage,
     isAutoRunning,
     startAutoRun,
-    stopAutoRun,
-    autoRunCompletedSteps,
-    autoRunJustCompleted,
-    autoRunFailedStep,
-    dismissAutoRunOverlay,
+    server,
   } = useWorkflowOrchestrator({
     sliceSelector: (s: RootState) => s.adminComplaint,
     thunks: adminComplaintThunks,
@@ -81,8 +77,6 @@ const AdminComplaintPage = () => {
     steps: ADMIN_COMPLAINT_STEP_DEFS,
     jobStepMap: COMPLAINT_JOB_STEP_MAP,
     autoRunStepMap: AUTO_RUN_STEP_MAP,
-    onAutoRunComplete: () => { sileo.success({ title: 'اكتملت جميع مراحل الشكوى الإدارية بنجاح' }); },
-    onAutoRunError: (step, error) => { sileo.error({ title: error ?? `فشل التشغيل التلقائي في المرحلة ${step}` }); },
     onError: (error) => { sileo.error({ title: typeof error === 'string' ? error : 'تعذر إتمام العملية' }); },
   });
 
@@ -104,9 +98,9 @@ const AdminComplaintPage = () => {
       startLabel="بدء التصنيف"
       continueLabel={classification ? 'الانتقال إلى التصنيف' : 'بدء التصنيف'}
       onStart={nextStep}
-      onRunAll={() => startAutoRun(0)}
+      onRunAll={server.enabled && server.run?.state !== 'Completed' ? startAutoRun : undefined}
       isAutoRunning={isAutoRunning}
-      estimatedSteps={5}
+      outputs={workflowState.outputs} reviewed={server.run?.state === 'Completed'}
     />,
     <ComplaintStep1Classification key="step1" nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
     <ComplaintStep2FactsDraft key="step2" nextStep={advanceToNextStep} selectedFacts={selectedFacts} />,
@@ -115,8 +109,7 @@ const AdminComplaintPage = () => {
     <ComplaintStep5FinalAssembly key="step5" selectedFacts={selectedFacts} prevStep={prevStep} />,
   ];
 
-  const maxSteps = 5;
-  const showAutoRunOverlay = isAutoRunning || autoRunJustCompleted || autoRunFailedStep !== null;
+  const showAutoRunOverlay = isAutoRunning;
 
   if (isLoading || openingFailure) {
     return (
@@ -131,7 +124,7 @@ const AdminComplaintPage = () => {
   return <WorkflowDraftExitContext.Provider value={draftExit}>
     <section dir="rtl" className="py-8 min-h-screen">
       <Container>
-        <div className="flex flex-col gap-6">
+        <div className="office-workflow-frame">
           {singleCase && (
             <CaseHeaderBanner
               caseId={singleCase.id.toString()}
@@ -144,7 +137,7 @@ const AdminComplaintPage = () => {
             />
           )}
 
-          <WorkflowStepBar
+          {!showAutoRunOverlay && <WorkflowStepBar
             steps={ADMIN_COMPLAINT_STEP_DEFS}
             active={active}
             workflowTitle="الشكوى الإدارية"
@@ -155,26 +148,19 @@ const AdminComplaintPage = () => {
             isSavingStep={isSavingStep}
             currentAccessibleStep={workflowState.currentAccessibleStep}
             lastCompletedStep={workflowState.lastCompletedStep}
-            isAutoRunning={isAutoRunning}
-          />
+
+          />}
 
           <div className="w-full">
+            <KnowledgeReview run={server.run} />
             {showAutoRunOverlay && (
-              <AutoRunProgressOverlay
-                steps={ADMIN_COMPLAINT_STEP_DEFS}
-                activeStep={active}
-                completedSteps={autoRunCompletedSteps}
-                failedStep={autoRunFailedStep}
-                onStop={() => { stopAutoRun(); dismissAutoRunOverlay(); }}
-                isComplete={autoRunJustCompleted}
-                onViewResults={() => { dismissAutoRunOverlay(); openStageFromContent(maxSteps); }}
-              />
+              <AutoRunProgressOverlay steps={ADMIN_COMPLAINT_STEP_DEFS} server={server} />
             )}
             <div ref={stageFocus.regionRef} className="office-workflow-stage-region" hidden={showAutoRunOverlay}>
-              <WorkflowStagePicker steps={ADMIN_COMPLAINT_STEP_DEFS} active={active}
+              <WorkflowStagePicker flow={workflowState} steps={ADMIN_COMPLAINT_STEP_DEFS} active={active}
                 canSelect={isClickableTab} onSelect={handleTabChange} />
-              <WorkflowStageTabs label="مراحل الشكوى" steps={ADMIN_COMPLAINT_STEP_DEFS} active={active}
-                content={renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
+              <WorkflowStageTabs server={server} flow={workflowState} label="مراحل الشكوى" steps={ADMIN_COMPLAINT_STEP_DEFS} active={active}
+                content={showAutoRunOverlay ? [] : renderedStep} contentRef={stageFocus.contentRef} canSelect={isClickableTab} onSelect={handleTabChange} />
             </div>
           </div>
         </div>

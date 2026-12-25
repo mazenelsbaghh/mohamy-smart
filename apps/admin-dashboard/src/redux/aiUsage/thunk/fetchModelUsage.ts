@@ -15,7 +15,7 @@ const fetchModelUsage = createAsyncThunk('aiUsage/fetchModelUsage',
  const url = query
  ? `${ADMIN_ROUTES.AI_USAGE.MODELS}?${query}`
  : ADMIN_ROUTES.AI_USAGE.MODELS;
- const res = await api.get<{ data: ModelUsage[] }>(url);
+ const res = await api.get<{ data: ModelUsage[] }>(url, { signal: thunkAPI.signal });
  return res.data.data;
  } catch (error) {
  return rejectWithValue(axiosErrorHandler(error));

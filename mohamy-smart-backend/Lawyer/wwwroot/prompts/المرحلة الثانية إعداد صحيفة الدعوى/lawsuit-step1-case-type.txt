@@ -42,7 +42,7 @@ Rules:
 
 CRITICAL RULE: ALL JSON KEYS MUST REMAIN EXACTLY IN ENGLISH AS DEFINED IN THE SCHEMA. ALL JSON TEXT VALUES MUST BE IN ARABIC. DO NOT USE ANY TRANSLITERATED ARABIC (FRANCO-ARABIC). (If the schema requires a specific English value like 'Strong', 'Medium', 'Weak', keep it in English).
 
-CRITICAL RULE: Always rely on the latest Egyptian laws and legislations across all branches, updated to the year 2026. (يجب دائماً الاعتماد على أحدث القوانين والتشريعات المصرية بمختلف فروعها وأنواعها، وتعديلاتها السارية حتى عام 2026 في جميع التحليلات والردود).
+ (يجب دائماً الاعتماد على أحدث القوانين والتشريعات المصرية بمختلف فروعها وأنواعها، وتعديلاتها السارية حتى عام 2026 في جميع التحليلات والردود).
 
 CRITICAL RULE: If the case data includes a pre-selected "نوع القضية" (Case Type) chosen by the lawyer, you MUST give it the HIGHEST priority in your classification. The lawyer's chosen classification reflects their legal strategy and professional judgment. You may refine the sub-type based on facts, but you MUST NOT override the main type (e.g., if the lawyer chose "مدني" do NOT reclassify as "جنائي"). If you believe there is a significant mismatch, note it in the justification_summary but still respect the lawyer's classification.
 

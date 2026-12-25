@@ -8,6 +8,7 @@ namespace Lawyer.Core.Models
         public Guid CaseId { get; set; }
         public Case Case { get; set; } = null!;
         public AiStepType StepType { get; set; }
+        [System.ComponentModel.DataAnnotations.ConcurrencyCheck]
         public AiJobStatus Status { get; set; } = AiJobStatus.Queued;
         public string? HangfireJobId { get; set; }
         public string? ResultJson { get; set; }

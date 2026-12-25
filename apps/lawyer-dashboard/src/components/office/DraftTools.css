@@ -1,0 +1,40 @@
+.draft-tools,.draft-library header,.draft-library>div {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.draft-tools {padding-block:4px 10px; border-bottom:1px solid var(--office-line); margin-bottom:10px;gap:2px}
+.draft-tools button,.draft-library .office-link,.draft-recovery button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:40px;min-height:42px;padding-inline:8px;border-radius:8px;color:var(--office-text);font-size:15px;font-weight:700}
+.draft-tools button:enabled:hover,.draft-recovery button:hover {background:var(--office-sage)}
+.draft-tools button:disabled {opacity:.5}
+.draft-library {background:var(--office-surface);color:var(--office-text);width:min(94vw,560px);max-height:90dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--office-line);border-radius:16px;padding:clamp(16px,4vw,28px);margin:auto}
+.draft-library::backdrop {background:#121d1866}
+.draft-library header {justify-content:space-between}
+.draft-library h2,.draft-library h3,.draft-comparison h3 {font-size:20px;font-weight:800}
+.draft-library h3 {margin-block-start:20px}
+.draft-library label {display:grid;gap:6px;margin-block:14px;font-weight:700}
+.draft-library :is(textarea,input){border:1px solid var(--office-muted);border-radius:8px;background:var(--office-field);padding:10px;min-width:0;width:100%;font:inherit;font-weight:400}
+.draft-library p,.draft-comparison p {line-height:1.75;color:var(--office-muted);overflow-wrap:anywhere}
+.draft-comparison,.draft-recovery {margin-block:14px;padding:14px;background:var(--office-soft);border-radius:10px;overflow-wrap:anywhere}
+.draft-comparison>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin-top:10px}
+.office-workflow-frame .office-panel :is(.office-draft-editor,.office-memo-editor) {max-width:210mm;white-space:pre-wrap;margin-inline:auto;padding:clamp(12px,3vw,40px);line-height:1.95;border:1px solid var(--office-line);border-radius:4px}
+.office-workflow-frame :is(.paper-title,.office-draft-editor h2,.office-memo-editor h2){color:var(--office-text);font-size:1.1em;font-weight:800}
+.office-memo-approve {margin-top:18px;display:flex;justify-content:flex-end}
+@media(max-width:1050px){
+ .office-workflow-frame :is(.office-memo-work,.office-workflow-draft){display:flex;flex-direction:column;gap:12px}
+ .office-workflow-frame :is(.office-memo-actions,.office-draft-actions){order:2}
+ .office-memo-approve button{width:100%}
+}
+@media print {.reading-tools,.draft-tools {display:none!important}}
+.office-workflow-frame .office-panel :is(.office-draft-editor,.office-memo-editor)>.paper-title {margin-block:14px 4px;line-height:1.55}
+.office-workflow-frame .office-panel :is(.office-draft-editor,.office-memo-editor)>p:first-child:has(~ .paper-title){font-size:1.22em;font-weight:800;margin-bottom:8px}
+@media(max-width:540px) {
+ .office-workflow-frame .office-panel:has(>.draft-tools) {padding:14px}
+ .office-workflow-frame .office-panel:has(>.draft-tools) .office-panel-head {margin-bottom:6px;gap:4px 12px}
+ .office-workflow-frame .office-panel:has(>.draft-tools) .office-panel-head h2 {font-size:20px}
+ .draft-tools {justify-content:space-between;gap:2px;padding:0 0 6px}
+ .draft-tools button {padding-inline:5px;min-width:38px;font-size:14px}
+ .draft-tools span {min-width:20px;text-align:center}
+}
+.draft-tools .draft-zoom {display:inline-flex;align-items:center;justify-content:center;gap:0;flex:none;direction:ltr;background:var(--office-soft);border-radius:8px}
+.draft-tools .draft-zoom span {text-align:center}
+@media(max-width:540px){
+ .draft-tools {justify-content:start;gap:4px}
+ .draft-tools .draft-zoom {margin-inline-end:2px}
+}

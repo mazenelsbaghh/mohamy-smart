@@ -33,6 +33,7 @@ const thunkSubmitAiJob = createAsyncThunk('aiJobs/submit',
 
  try {
   const res = await api.post(`/cases/${caseId}/ai-jobs`, {
+  requestId: globalThis.crypto?.randomUUID?.(),
   stepType,
   inputJson,
   runId: effectiveRunId,

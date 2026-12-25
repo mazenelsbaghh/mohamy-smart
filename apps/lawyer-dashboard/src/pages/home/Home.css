@@ -29,7 +29,7 @@ section.home .office-today .office-panel-head { margin-bottom: 0; }
 section.home .office-panel-head > svg { color: var(--home-icon); }
 section.home .office-event { align-items: flex-start; gap: 16px; padding-block: 22px; }
 section.home .office-event time { padding: 5px 9px; }
-section.home .office-today-link { display: flex; border-color: var(--home-event-line, #ecece6); }
+section.home .office-today-link { display: flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; border-color: var(--home-event-line, #ecece6); }
 section.home .office-today-link .office-link { gap: 10px; font-size: 16px; color: var(--home-link); }
 section.home .office-recent-cases .office-panel-head { margin-bottom: 18px; }
 section.home .office-recent-cases .office-secondary {
@@ -338,12 +338,15 @@ section.home .custom-list li:focus-within { outline: 2px solid var(--main-color)
     min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; overflow-wrap: anywhere;
 }
 .office-shortcuts a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.office-shortcuts nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:8px; }
+.office-shortcuts nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-bottom:8px; }
 .office-shortcuts nav a {
     color: var(--home-link); border: 1px solid var(--office-line); border-radius: 10px;
     display:flex; align-items:center; justify-content:center; gap:9px; min-height:50px;
     padding-inline:8px; text-align:center; background:var(--office-surface);
 }
+.office-shortcuts nav a[href="/office"] { background:var(--office-sage);border-color:var(--office-sage-line); }
+.office-shortcuts nav b { background:var(--office-accent);color:#242117;min-width:25px;border-radius:20px;padding:1px 6px }
+@media(max-width:740px) { .office-shortcuts nav a[href="/office"] { grid-column:1/-1 } }
 .office-shortcuts nav a:hover { background: var(--office-soft); text-decoration: none; }
 .office-shortcuts summary { color: var(--office-muted); }
 .office-shortcuts details a { display: block; padding-inline: 12px; border-bottom: 1px solid var(--office-line); }
@@ -356,4 +359,32 @@ section.home .custom-list li:focus-within { outline: 2px solid var(--main-color)
   section.home .office-today[data-upcoming=true] { order:-1; }
   section.home .office-today .office-event { padding-block:14px; }
   section.home .office-today .office-panel-head h2 { font-size:21px; }
+}
+.home .home-priorities {grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.home-priorities > * {min-width:0;overflow-wrap:anywhere}
+.home-work .office-panel-head,.home-resume,.home-counts {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+.home-counts {justify-content:flex-start}
+.home-counts a {font-weight:700;font-size:16px;border-radius:9px;background:var(--office-soft);padding:10px 15px;min-height:44px}
+.home-counts a[data-late=true]{color:#80370d;background:#fff1e3}
+.dark .home-counts a[data-late=true]{color:#ffdaa7;background:#482f24}
+.home-resume {padding:18px 24px;background:var(--office-sage);border-radius:16px;margin-bottom:18px;overflow-wrap:anywhere}
+.home-resume :is(p,span){font-size:16px;color:var(--office-muted)}
+.home-resume h2 {font-size:22px;font-weight:800}
+.home .office-shortcuts nav:has(a:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:850px){
+ .home .home-priorities{grid-template-columns:1fr;gap:12px}
+ .home .office-shortcuts nav:has(a:nth-child(3):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .home .home-resume{padding:16px}
+ .home .home-resume .office-primary{width:100%}
+}
+
+.office-workspace section.home .home-first {
+  background-image:linear-gradient(to left,#232723 5%,rgba(35,39,35,.89) 52%,rgba(35,39,35,.38)),url('/images/dossier.jpg');
+}
+section.home .home-first p {max-width:35ch;text-wrap:pretty}
+section.home .home-first .home-first-cost {margin-top:10px;font-size:16px;max-width:42ch}
+@media(max-width:600px) {
+  .office-workspace section.home .home-first {padding:22px 18px;background-blend-mode:multiply}
+  section.home .home-first h2 {font-size:30px}
+  section.home .home-first .office-folio-actions > a {width:100%}
 }

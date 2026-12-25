@@ -23,13 +23,12 @@ const TestimonialCard = ({ testimonial }: { testimonial: Testimonial }) => (
                 name={testimonial.name}
                 className='mb-4'
             />
-            <div className="rating mb-4" aria-label={`تقييم ${testimonial.rating} من 5`}>
+            <div role="img" className="rating mb-4" aria-label={`تقييم ${testimonial.rating} من 5`}>
                 <div className="stars" aria-hidden="true" style={{ display: 'flex' }}>
                     {Array.from({ length: testimonial.rating }, (_, idx) => (
                         <IoIosStar key={idx} />
                     ))}
                 </div>
-                <span className="sr-only" aria-hidden="true">{testimonial.rating}</span>
             </div>
         </div>
         <p className="text-end">{testimonial.text}</p>

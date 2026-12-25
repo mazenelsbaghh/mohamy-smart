@@ -1,6 +1,7 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { followUpLabel } from '../../components/office/followUpLabel';
 import { FollowUpDate } from '../../components/office/FollowUpDate';
-import { useOfficePreferences } from '../../hooks/useOfficePreferences';
+import { useOfficeReminders } from '../../hooks/useOfficeReminders';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Filter, Mail, Paperclip } from 'lucide-react';
@@ -71,7 +72,7 @@ const ProcessServerPapersList = ({ scope = 'all', clientId, caseId, title = 'أ�
   const requestedType = params.get('type') ?? '';
   const typeFilter = Object.hasOwn(PSP_TYPE_LABELS, requestedType) ? requestedType : '';
   const search = params.get('q') ?? '';
-  const reminders = useOfficePreferences('paperFollowUp');
+  const reminders = useOfficeReminders('paperFollowUp');
   const selectedId = params.get('paper');
   const [form, setForm] = useState<PaperForm>();
   const [formClient, setFormClient] = useState<OfficeOption | null>(null);
@@ -155,7 +156,7 @@ const ProcessServerPapersList = ({ scope = 'all', clientId, caseId, title = 'أ�
       const saved = form.id
         ? await dispatch(thunkUpdatePaper({ id: form.id, payload })).unwrap()
         : await dispatch(thunkCreatePaper({ ...payload, clientId: clientId || formClient?.id, caseId: caseId || formCase?.id })).unwrap();
-      if (form.status > 2 && reminders.saved.has(saved.id)) reminders.save(saved.id);
+      if (form.status > 2 && reminders.saved.has(saved.id)) reminders.local.save(saved.id);
       selectPaper(saved.id);
       setForm(undefined);
       sileo.success({ title: 'تم حفظ الورقة' });
@@ -183,7 +184,7 @@ const ProcessServerPapersList = ({ scope = 'all', clientId, caseId, title = 'أ�
       setForm(undefined);
       sileo.success({ title: 'تم حذف الورقة' });
     } catch (problem) {
-      throw new Error(typeof problem === 'string' && problem.trim() ? problem : 'تعذّر حذف الورقة. أعد المحاولة.');
+      throw new Error(typeof problem === 'string' && problem.trim() ? problem : 'تعذّر حذف الورقة. أعد المحاولة.', { cause: problem });
     }
   }
 
@@ -209,7 +210,7 @@ const ProcessServerPapersList = ({ scope = 'all', clientId, caseId, title = 'أ�
             <OfficeTabs labels={filters} active={statusTab} onChange={index => changeFilter('status', index === 0 ? '' : String(index))}/>
           </div>
         </div>
-        {loading === 'pending' || loading === 'idle' ? <p role="status">جارٍ تحميل أوراق المحضرين…</p>
+        {loading === 'pending' || loading === 'idle' ? <OfficePlaceholder variant="table" label="جارٍ تحميل أوراق المحضرين…" />
           : loading === 'failed' ? <button type="button" className="office-link" onClick={() => void loadPapers()}>
             {error || 'تعذّر تحميل الأوراق'} · إعادة المحاولة
           </button>
@@ -250,7 +251,7 @@ const ProcessServerPapersList = ({ scope = 'all', clientId, caseId, title = 'أ�
       {scope === 'all' && selected && <OfficeContext title="الورقة المختارة" icon={Mail} rows={[
         ['نوع الورقة', paperTypeLabel(selected)], ['رقم التسليم', selected.deliveryNumber], ['الطرف', selected.targetName],
       ]}>
-        {selected.status <= 2 && <FollowUpDate id={selected.id} kind="paperFollowUp"/>}
+        {selected.status <= 2 && <FollowUpDate key={selected.id} reminders={reminders} id={selected.id} kind="paperFollowUp"/>}
       </OfficeContext>}
     </div>
     {form && <FormModal isOpen appearance="office" size="3xl" title={form.id ? 'تحديث الحالة' : 'إضافة ورقة'}

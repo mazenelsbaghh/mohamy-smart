@@ -1,0 +1,172 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>مراجعة أسانيد الدفاع والتشريعات المصرية</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:#192f2c;font:16px/1.8 Tahoma,Arial,sans-serif}
+main,header>div{width:min(1080px,92%);margin:auto}header{background:#113f3a;color:#fff;padding:30px 0 40px}
+small{font-size:14px;color:#536963}header small{color:#c2dfd5}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,35px);letter-spacing:-.5px}header p{color:#e6eee6;font-size:15px}
+nav,.bar,.refs,.tagline{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+nav{margin:-20px 0 18px;display:grid;grid-template-columns:repeat(4,1fr)}
+button,input,select{font:inherit;color:inherit;padding:8px 14px;min-width:0;background:white;border:1px solid #d1d9d2;border-radius:10px}
+button,select{cursor:pointer}nav button{text-align:right;padding:12px 18px;box-shadow:0 3px 7px #12251208}button b{display:block;font-size:26px;line-height:1.5}
+button[aria-pressed=true],#more{background:#dbedce;border-color:#71985e;color:#193e27}
+button:hover{border-color:#123c36}label{font-size:14px;display:grid;gap:3px;min-width:0;flex:1 0 125px}label:first-child,label:nth-child(2){flex:2 1 230px}
+.bar{align-items:end}#q{width:100%}#guide{margin:16px 0 8px;border-right:3px solid #bd852a;padding:4px 12px;color:#6b501d}
+.tagline{justify-content:space-between;font-size:15px;margin:16px 0 8px}
+article{padding:20px 24px;margin-bottom:12px;background:#fff;border:1px solid #dbe0d7;border-radius:12px;overflow-wrap:anywhere}
+h2{font-size:20px;line-height:1.65;margin:4px 0}article p{max-width:84ch;white-space:pre-line}
+article small{display:block}bdi{white-space:nowrap;font-variant-numeric:tabular-nums}a{color:#075e55;text-decoration:underline;text-underline-offset:4px}a:hover{color:#8f4c14}.refs{margin-top:10px;gap:5px 18px;font-size:15px}
+#more{margin:16px auto 48px;display:block}#more[hidden]{display:none}footer{margin:16px 0 40px;font-size:14px}
+@media(max-width:640px){nav{grid-template-columns:1fr 1fr}nav button{padding:8px 12px}label:first-child,label:nth-child(2){flex-basis:100%}#statusBox{flex:1 1 70%}label{flex:1 1 100px}article{padding:16px}h2{font-size:18px}}
+</style>
+<header><div><small>مصر　/　نسخة بحثية محلية</small><h1>أسانيد الدفاع والتشريعات</h1>
+<p>تتبّع الطعن إلى أسبابه، وراجع تاريخ العمل بالقانون يوم الواقعة.</p></div></header>
+<main>
+<nav aria-label="المجموعات الرئيسية"></nav>
+<section class="refs" id="round" aria-label="نتيجة المراجعة الأخيرة" style="margin:0 0 16px;font-size:14px">
+<strong>آخر مراجعة</strong>
+<button data-table="date_review">التواريخ المتبقية</button>
+<button data-table="case_review">خارج بطاقات المذكرة</button>
+<button data-table="outcomes">نتائج البطاقات</button>
+</section>
+<section class="bar">
+<label>المجموعة<select id="set"></select></label>
+<label>كلمات البحث<input type="search" id="q" placeholder="مثلاً حجية الحكم أو وقف التقادم"></label>
+<label>الرقم<input id="num" inputmode="numeric"></label>
+<label>السنة<input id="year" inputmode="numeric"></label>
+<label id="statusBox">تصفية<select id="status"></select></label>
+<button id="reset">مسح</button>
+</section>
+<p id="guide"></p><div class="tagline"><strong aria-live="polite" id="total"></strong><a id="selected" hidden download>تنزيل النتائج فقط</a><a id="csv" download>تنزيل الجدول كاملًا</a></div>
+<section id="rows"></section><button id="more">عرض المزيد</button>
+<footer>المراجع الخارجية تحتاج اتصالًا. إن تعذّر فتح رابط، استخدم اسم المصدر ورقم الطعن أو التشريع وتاريخه للرجوع إلى الأصل. لا تُنسخ عناوين الفهرس على أنها أحكام.</footer>
+</main>
+<script id="snapshot" type="application/json">__DATA__</script>
+<script>
+const data=JSON.parse(document.getElementById('snapshot').textContent);
+const cfg={
+ memo:['بطاقات للمذكرة',7,'راجع المصدر وانطباق المبدأ قبل الاستشهاد. النصوص صيغ بحثية، باستثناء ما وُسم كمقتطف مُقابَل.'],
+ reviewed:['سجل الطعون',5,'يشمل كل القيود الأصلية والتكرارات. عنوان الفهرس وسيلة بحث، وقد يخالف الملف.'],
+ conflicts:['خلافات التواريخ',3,'تاريخ البدء العام لا يحسم الاستثناءات أو التعديلات اللاحقة. التواريخ البحثية لا تعتمد عليها دون أصل العدد.'],
+ editions:['أسانيد السريان',-1,'راجع موضع مادة الإصدار والمهل والاستثناءات قبل تطبيقها على واقعة بعينها.'],
+ date_review:['متابعة الـ٤٨ حالة',3,'الترجيح برقم العدد يحتاج صورة العدد الأصلي. راجع بيان الاستثناء قبل الاعتماد على تاريخ عام.'],
+ outcomes:['نتائج الـ٢٦ بطاقة',3,'خلاصات بحثية. فرّق بين وجود منطوق مستقل في النسخة واستنتاج النتيجة من آخر الأسباب.'],
+ case_review:['متابعة بقية الطعون',3,'كل ما كان خارج بطاقات المذكرة قبل هذه الجولة. راجع سبب القرار بجوار المرجع.'],
+ volumes:['مصادر الدرايف الإضافية',-1,'كل مستند نصي وحدة واحدة. في ملفات PDF تُحسب الصفحات، وتشمل الصفحات المقروءة آليًا.'],
+ pending:['بطاقات تنتظر المقابلة',7,'تطابقت بيانات العنوان دون إثباتها كاملة داخل النص. لا تستشهد بهذه البطاقات قبل المقابلة.'],
+ topics:['البحث في الأسباب',3,'أسئلة بحث مرتبطة بألفاظ من النص. قد ترد في دفوع الخصوم. لا تمثّل قاعدة قضت بها المحكمة.'],
+ laws:['مراجعة النسخ المحلية',3,'قد يتكرر القانون في أكثر من نسخة. افصل اللائحة عن القانون وتحقق من النسخة النافذة.'],
+ changes:['التعديلات والإلغاءات',8,'ابحث برقم القانون الأصلي أو المعدِّل. تتكرر العلاقة عند تعدد صفحات الإحالة. تحقق من النص قبل تحديد الأثر.'],
+ inventory:['فهرس التشريعات',3,'بيانات من فهرس الاكتشاف السابق، تشمل عناوين فقط. لم يتم التحقق من جميع هذه التواريخ.'],
+ drive:['ملفات الدرايف',-1,'قائمة الملفات المفحوصة. وجود الملف هنا لا يعتمد محتواه.'],
+ books:['الكتب والموسوعات',-1,'عدد الإشارات يشمل التطابق الرقمي الذي استُبعد لاحقًا.']
+};
+const el=id=>document.getElementById(id),fmt=n=>n.toLocaleString('ar-EG'),norm=s=>s.toString().normalize('NFKC').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\u064b-\u065fـ\u200b-\u200f]/g,'').replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).toLowerCase().trim();
+const put=(e,tag,s)=>{const n=document.createElement(tag);for(const part of String(s).split(/(\d{4}-\d\d-\d\d|\d{1,5}\/\d{4})/)){
+ if(/^\d{4}-\d\d-\d\d$|^\d{1,5}\/\d{4}$/.test(part)){
+ const b=document.createElement('bdi');b.dir='ltr';b.textContent=part;n.appendChild(b)
+ }else n.append(part)
+ }e.appendChild(n);return n};
+let current='',matches=[],shown=0;
+const keyed=new Map(), buttons=new Map();
+for(const [id,[name]] of Object.entries(cfg)){
+ el('set').add(new Option(name,id));
+ if(buttons.size<4){
+ const btn=put(document.querySelector('nav'),'button',name);
+ put(btn,'b',fmt(data[id].length));buttons.set(id,btn);btn.onclick=()=>openSet(id)
+ }
+}
+const accepted={date_review:'سند للبدء',case_review:'للمراجعة بالمذكرة'};
+const remaining=(id,r)=>r[3]!==accepted[id];
+for(const btn of el('round').querySelectorAll('button')){
+ const id=btn.dataset.table;
+ btn.append(' · '+fmt(data[id].filter(r=>remaining(id,r)).length));
+ btn.onclick=()=>openSet(id,Boolean(accepted[id]));
+}
+function downloadCSV(link,id,rows,suffix=''){
+ if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);
+ link.removeAttribute('href');
+ if(!rows.length){link.hidden=true;return}
+ const csv=rows.map(r=>r.map(c=>'"'+c.replaceAll('"','""')+'"').join(','));
+ link.href=URL.createObjectURL(new Blob(['\ufeff'+[...dataHeaders[id],...csv].join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ link.download=id+suffix+'.csv';link.hidden=false
+}
+function openSet(id,onlyOpen=false){
+ current=id;el('set').value=id;
+ for(const [k,btn]of buttons)btn.setAttribute('aria-pressed',String(k===id));
+ const [name,idx,guide]=cfg[id];
+ el('guide').textContent=guide;el('statusBox').style.display=idx<0?'none':'grid';
+ const sel=el('status');sel.replaceChildren(new Option('الكل',''));
+ if(accepted[id])sel.add(new Option(id==='date_review'?'دون بدء مسنود':'خارج البطاقات','open'));
+ if(onlyOpen)sel.value='open';
+ if(idx>=0)for(const t of new Set(data[id].map(x=>x[idx]).filter(Boolean)))sel.add(new Option(t,t));
+ for(const f of ['q','num','year']){el(f).value='';el(f).parentElement.style.display=f!=='q'&&['books','drive','volumes'].includes(id)?'none':'grid'}
+ if(!keyed.has(id))keyed.set(id,data[id].map(r=>norm(r.filter(t=>!t.startsWith('https')&&t.length<850).join(' '))));
+ downloadCSV(el('csv'),id,data[id]);
+ filter()
+}
+function filter(){
+ const n=norm(el('num').value),y=norm(el('year').value),q=norm(el('q').value).split(/\s+/),status=el('status').value;
+ const words=keyed.get(current);
+ matches=data[current].filter((r,i)=>{
+ let ids=current==='changes'?r.slice(0,2).map(t=>t.split('/')):current==='editions'?[r[0].split('/')]:[r];
+ return (status==='open'?remaining(current,r):!status||status===r[cfg[current][1]])&&ids.some(([a,b])=>(!n||norm(a)===n)&&(!y||norm(b)===y))&&q.every(t=>words[i].includes(t))
+ });
+ downloadCSV(el('selected'),current,matches.length<data[current].length?matches:[],'-filtered');
+ for(const btn of el('round').querySelectorAll('button'))btn.setAttribute('aria-pressed',String(btn.dataset.table===current&&(!accepted[current]||status==='open')));
+ shown=0;el('rows').replaceChildren();el('total').textContent=fmt(matches.length)+' نتيجة من '+fmt(data[current].length);
+ if(!matches.length)put(el('rows'),'p','لا توجد نتائج. جرّب حذف أحد شروط البحث.');
+ append()
+}
+function append(){
+ for(const r of matches.slice(shown,shown+20)){
+ const art=put(el('rows'),'article',''),tags=[],refs=[],id=current;
+ let title='',copy='',detail='';
+ const ref=(url,label)=>{if(/^https:\/\//.test(url)&&!refs.some(x=>x[0]===url))refs.push([url,label])};
+ const dated=(p,b)=>[p?'النشر '+p:'',b?'البدء العام '+b:''].filter(Boolean).join(' · ');
+ if(id==='date_review'||id==='case_review'){
+ const law=id==='date_review';
+ tags.push((law?'قانون ':'طعن ')+r[0]+' لسنة '+r[1]+(law?'':' ق'),law?'':'جلسة '+r[2],r[3]);
+ title=r[4];copy=r[5];detail=law?[r[8],dated(r[9],r[10])].filter(Boolean).join(' · '):'التصنيف السابق '+r[8];
+ ref(r[6],'المصدر');ref(r[7],'للمقابلة')
+ }else if(id==='outcomes'){
+ tags.push('طعن '+r[0]+' لسنة '+r[1]+' ق','جلسة '+r[2],r[3]);title=r[4];copy=r[5];detail='نطاق القراءة في النص '+r[8]+'–'+r[9];ref(r[7],r[6])
+ }else if(id==='volumes'){
+ title=r[1];detail=r[3]+' صفحة أو وحدة نصية · منها '+r[4]+' بالقراءة الآلية';ref(r[2],'فتح الملف')
+ }else if(['memo','pending','reviewed','topics'].includes(id)){
+ tags.push('طعن '+r[0]+' لسنة '+r[1]+' ق','جلسة '+r[2]);
+ if(id==='reviewed'){
+ tags.push(r[5]);title=r[4];copy=r[6];detail=r[10];ref(r[7],'المرجع المساند');ref(r[8],'الفهرس');ref(r[9],'ملف الناشر');
+ if(r[11])r[11].split(' ').forEach((u,i)=>ref(u,'الكتاب '+(i+1)))
+ }else if(id==='topics'){
+ tags.push(r[6]);title=r[3];copy=r[5];detail='ابحث في النص عن «'+r[4]+'»';ref(r[7],'قراءة النص')
+ }else{
+ tags.push(r[3],r[7]);title=r[4];copy=r[5];detail=r[13];ref(r[9],r[8]+(r[10]?' · ص '+r[10]:''));ref(r[11],'بيانات الطعن');ref(r[15],r[14])
+ }
+ }else if(['conflicts','laws'].includes(id)){
+ tags.push(r[0]+' لسنة '+r[1],r[3]);title=r[2].split(' · ').at(-1).split('باسم الشعب')[0];
+ copy=[dated(r[4],r[5]),r[6]?'بدء بحثي غير معتمد '+r[6]:'',r[7]].filter(Boolean).join('\n');
+ detail=[r[11]?'عنوان الأرشيف '+r[11]:'',r[12]?'النشر بالفهرس '+r[12]:'',r[13]?'البدء بالفهرس '+r[13]:''].filter(Boolean).join(' · ');
+ ref(r[8],'سند المراجعة');ref(r[9],'النص');ref(r[10],'الفهرس');ref(r[18],'ملف الناشر')
+ }else if(id==='editions'){
+ tags.push('قانون '+r[0],dated(r[1],r[2]));title=r[4];copy=r[3];detail='الموضع في الملف '+r[6];ref(r[5],'الملف');ref(r[8],'مرجع إضافي')
+ }else if(id==='changes'){
+ tags.push(r[8]);title='القانون '+r[0]+' · المعدِّل '+r[1];copy=[r[2],dated(r[3],r[4]),r[9]].filter(Boolean).join('\n');ref(r[6],r[5]+(r[7]?' · ص '+r[7]:''))
+ }else if(id==='inventory'){
+ tags.push(r[0]+' لسنة '+r[1],r[3],r[7]);title=r[2];copy=dated(r[5],r[6]);ref(r[8],'الفهرس');ref(r[9],'الملف')
+ }else if(id==='books'){title=r[0];detail=r[4]+' إشارات أولية';ref(r[1],'الكتاب')}
+ else{title=r[1];detail=[r[3]?r[3]+' صفحة':'',r[5]?'قراءة آلية للصفحات '+r[5]:''].filter(Boolean).join(' · ');ref(r[2],'الملف')}
+ put(art,'small',tags.filter(Boolean).join('　·　'));put(art,'h2',title);if(copy)put(art,'p',copy);if(detail)put(art,'small',detail);
+ const links=put(art,'div','');links.className='refs';
+ for(const [url,label] of refs){const a=put(links,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer'}
+ }
+ shown+=20;el('more').hidden=shown>=matches.length
+}
+const dataHeaders=__HEADERS__;
+el('more').onclick=append;el('reset').onclick=()=>openSet(current);el('set').onchange=e=>openSet(e.target.value);
+for(const id of ['q','num','year','status'])el(id).oninput=filter;
+openSet('memo')
+</script></html>

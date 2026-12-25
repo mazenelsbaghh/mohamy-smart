@@ -26,6 +26,14 @@ namespace Lawyer.Application.Services
             _fileUploadService = fileUploadService;
         }
 
+        // The stored path stays on the server. The page gets the ownership-checked download address.
+        private static ProcessServerPaperDto ToDto(ProcessServerPaper paper)
+        {
+            var dto = paper.Adapt<ProcessServerPaperDto>();
+            dto.AttachmentUrl = string.IsNullOrEmpty(paper.AttachmentUrl) ? null : $"/api/v1/process-server-papers/{paper.Id}/attachment";
+            return dto;
+        }
+
         public async Task<Result<List<ProcessServerPaperDto>>> GetAllAsync(Guid lawyerId, Guid? clientId = null, Guid? caseId = null, ProcessServerPaperStatus? status = null, ProcessServerPaperType? type = null, CancellationToken cancellationToken = default)
         {
             var query = _unitOfWork.Repository<ProcessServerPaper>().AsQueryable()
@@ -50,7 +58,7 @@ namespace Lawyer.Application.Services
             
             var dtos = papers.Select(p => 
             {
-                var dto = p.Adapt<ProcessServerPaperDto>();
+                var dto = ToDto(p);
                 if (p.Client != null) dto.Client = p.Client.Adapt<Lawyer.Application.Dtos.Client.ClientDto>();
                 if (p.Case != null) dto.Case = new { id = p.Case.Id, title = p.Case.Title, number = p.Case.Number };
                 return dto;
@@ -70,7 +78,7 @@ namespace Lawyer.Application.Services
             if (paper == null)
                 return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
 
-            var dto = paper.Adapt<ProcessServerPaperDto>();
+            var dto = ToDto(paper);
             if (paper.Client != null) dto.Client = paper.Client.Adapt<Lawyer.Application.Dtos.Client.ClientDto>();
             if (paper.Case != null) dto.Case = new { id = paper.Case.Id, title = paper.Case.Title, number = paper.Case.Number };
 
@@ -112,6 +120,8 @@ namespace Lawyer.Application.Services
             if (dto.ProcessServerName != null) paper.ProcessServerName = dto.ProcessServerName;
             if (dto.DeliveryNumber != null) paper.DeliveryNumber = dto.DeliveryNumber;
             if (dto.Status.HasValue) paper.Status = dto.Status.Value;
+            if (paper.Status is ProcessServerPaperStatus.Served or ProcessServerPaperStatus.Failed)
+                paper.FollowUpDate = null;
             if (dto.ServedDate.HasValue) paper.ServedDate = dto.ServedDate;
             if (dto.Notes != null) paper.Notes = dto.Notes;
 
@@ -158,6 +168,7 @@ namespace Lawyer.Application.Services
             if (paper == null) return ApiExceptionResponse.NotFound<ProcessServerPaperDto>("الورقة غير موجودة.");
 
             paper.Status = ProcessServerPaperStatus.Served;
+            paper.FollowUpDate = null;
             paper.ServedDate = dto.ServedDate;
             paper.Updated = DateTime.UtcNow;
             paper.UpdatedBy = lawyerId;

@@ -9,19 +9,22 @@ import thunkResetPassword from"./thunk/thunkResetPassword";
 import thunkRequestPhoneVerification from"./thunk/thunkRequestPhoneVerification";
 import thunkVerifyPhoneNumber from"./thunk/thunkVerifyPhoneNumber";
 import thunkAuthMe from"./thunk/thunkAuthMe";
-import thunkLogout from"./thunk/thunkLogout";
+import thunkLogout, { logoutKey } from"./thunk/thunkLogout";
 import thunkDismissGuidance from"./thunk/thunkDismissGuidance";
 
 // T022: auth status drives ProtectedRoute rendering.
 //'unknown' = /auth/me not yet called (app boot / page refresh).
 //'authenticated' = /auth/me returned 200 (valid session cookie).
 //'unauthenticated' = /auth/me returned 401 (no session or session expired after refresh failure).
-type AuthStatus ="unknown" |"authenticated" |"unauthenticated";
+//'unreachable' = /auth/me could not be answered (offline or server error); the session may still be valid.
+type AuthStatus ="unknown" |"authenticated" |"unauthenticated" |"unreachable";
 
 type TInitialState = {
  // T016: token removed — authentication is carried by httpOnly cookie, not Redux state.
  user: TUser | null;
  status: AuthStatus;
+ checkingSession?: boolean;
+ logoutState: 'idle' | 'pending' | 'failed';
  loading: TLoading;
  error: string | null;
  pendingVerificationPhone: string;
@@ -44,6 +47,7 @@ const getSavedUser = (key: string): TUser | null => {
 
 const initialState: TInitialState = {
  user: getSavedUser("user"),
+ logoutState: typeof localStorage !== 'undefined' && localStorage.getItem(logoutKey) ? 'failed' : 'idle',
  status:"unknown", // will be resolved by thunkAuthMe on app boot
  loading:"idle",
  error: null,
@@ -89,27 +93,41 @@ const authSlice = createSlice({
  builder
  // T020: /auth/me — hydrate user from cookie session on app boot / page refresh
  .addCase(thunkAuthMe.pending, (state) => {
+ state.checkingSession = true;
  state.status ="unknown";
  })
  .addCase(thunkAuthMe.fulfilled, (state, action) => {
+ state.checkingSession = false;
  state.status ="authenticated";
  state.user = action.payload;
  localStorage.setItem("user", JSON.stringify(action.payload));
  })
- .addCase(thunkAuthMe.rejected, (state) => {
+ .addCase(thunkAuthMe.rejected, (state, action) => {
+ state.checkingSession = false;
+ if (!action.payload?.signedOut) {
+ state.status ="unreachable";
+ return;
+ }
  state.status ="unauthenticated";
  state.user = null;
  localStorage.removeItem("user");
  })
 
  // T036: thunkLogout — POST /api/auth/logout → clear cookies server-side
+ .addCase(thunkLogout.pending, (state) => {
+ state.logoutState = 'pending';
+ state.user = null;
+ state.status = 'unauthenticated';
+ localStorage.removeItem("user");
+ })
  .addCase(thunkLogout.fulfilled, (state) => {
+ state.logoutState = 'idle';
  state.user = null;
  state.status ="unauthenticated";
  localStorage.removeItem("user");
  })
  .addCase(thunkLogout.rejected, (state) => {
- // Even on failure, treat as unauthenticated locally
+ state.logoutState = 'failed';
  state.user = null;
  state.status ="unauthenticated";
  localStorage.removeItem("user");

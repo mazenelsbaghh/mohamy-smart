@@ -1,3 +1,4 @@
+using Lawyer.Core.Dtos.Analytics;
 using Lawyer.Application.IServices;
 using Lawyer.Controllers.Base;
 using Microsoft.AspNetCore.Authorization;
@@ -18,6 +19,30 @@ namespace Lawyer.Controllers
         {
             _analyticsService = analyticsService;
         }
+
+        [HttpGet("people")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> People(string metric, int page, CancellationToken ct)
+        {
+            if (page < 1 || page > 100000 || metric is not ("revenue" or "refunded" or "monthly" or "new" or "repeat"
+                or "upgrade" or "expired" or "refund" or "today" or "active" or "quiet" or "power"))
+                return BadRequest();
+            return CreateResponse(await _analyticsService.GetPeopleAsync(metric, page, ct));
+        }
+
+        [HttpGet("sales")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> Sales(CancellationToken ct)
+            => CreateResponse(await _analyticsService.GetSalesAsync(ct));
+
+        [HttpGet("overview")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> Overview(CancellationToken ct)
+            => CreateResponse(await _analyticsService.GetOverviewAsync(ct));
+
+        [HttpPost("follow-up")]
+        public async Task<IActionResult> ChangeFollowUp([FromBody] FollowUpChange change, CancellationToken ct)
+            => CreateResponse(await _analyticsService.ChangeFollowUpAsync(change, GetUserId(), ct));
 
         [HttpGet("financial")]
         public async Task<IActionResult> GetFinancialMetrics()

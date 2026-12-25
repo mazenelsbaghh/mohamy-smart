@@ -78,7 +78,7 @@ const AdjustPointsModal = ({
       backdrop="blur"
       size="md"
       classNames={{
-        base: "rounded-3xl mx-4 my-4 backdrop-blur-2xl bg-white/70 dark:bg-[#161616]/70 border border-white/30 dark:border-white/10 shadow-2xl",
+        base: 'office-dialog mx-4 my-4',
         backdrop: "bg-[#1b1b1b]/20 backdrop-blur-sm",
       }}
     >
@@ -111,6 +111,7 @@ const AdjustPointsModal = ({
           </div>
 
           <Input
+            labelPlacement="outside-top"
             type="number"
             label="القيمة (يمكن أن تكون سالبة للخصم)"
             placeholder="مثال: 10 أو -5"
@@ -151,7 +152,7 @@ const AdjustPointsModal = ({
             variant="flat"
             onPress={handleClose}
             isDisabled={isLoading}
-            className="font-bold text-sm bg-white/50 dark:bg-white/10 text-[var(--title-color)] border border-white/40 dark:border-white/10 backdrop-blur-md"
+            className="office-secondary"
           >
             إلغاء
           </Button>
@@ -159,7 +160,7 @@ const AdjustPointsModal = ({
             onPress={handleConfirm}
             isLoading={isLoading}
             isDisabled={isInvalid || !amount || parsedAmount === 0}
-            className="font-bold text-sm text-white bg-[var(--main-color)] hover:opacity-90"
+            className="office-primary"
           >
             تأكيد التعديل
           </Button>

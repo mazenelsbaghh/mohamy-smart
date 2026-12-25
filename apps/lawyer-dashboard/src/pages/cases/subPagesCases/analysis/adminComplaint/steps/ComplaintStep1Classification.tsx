@@ -78,14 +78,14 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
       loadingSubtitle="يقوم النظام بدراسة وقائع الشكوى وتحديد جهة الاختصاص والأساس القانوني."
       steps={ADMIN_COMPLAINT_STEPS}
       currentStepIndex={0}
-      title="تصنيف الشكوى وتحديد الجهة المختصة"
+      title="نوع الشكوى والجهة المختصة"
       sidebar={
         <>
           <AnalysisStageSidebarCard
             label="جهة الاختصاص"
             value={classification?.targetAuthority}
             valueClassName="text-xl"
-            description="تم تحديد نوع الشكوى وجهة الاختصاص. يمكنك الآن الانتقال لاستخراج وصياغة الوقائع."
+            description="تأكد إن الشكوى موجّهة للجهة المختصة."
           />
           <AnalysisStageActionButton
             label="صياغة الوقائع"
@@ -101,7 +101,7 @@ const ComplaintStep1Classification = ({ nextStep, selectedFacts }: TComplaintSte
         </span>
       </AnalysisStageSectionCard>
 
-      <AnalysisStageSectionCard label="الجهة الموجه إليها الشكوى (جهة الاختصاص)">
+      <AnalysisStageSectionCard label="الجهة الموجّه إليها الشكوى">
         <p className="text-lg font-bold text-[var(--title-color)]">
           {classification?.targetAuthority}
         </p>

@@ -1,3 +1,5 @@
+import { OfficeTabs } from '@mohamy/shared-ui/office';
+import { confirmStatusChange } from './confirmStatusChange';
 import { Container } from '@mohamy/shared-ui';
 import { useEffect, useState, type ReactNode } from "react";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
@@ -18,7 +20,7 @@ import fetchLawyerCasesStats, {
 import api from "../../APIs/api";
 import { sileo } from "sileo";
 import SkeletonStatsCards from "../../components/skeleton/SkeletonStatsCards";
-import SkeletonTable from "../../components/skeleton/SkeletonTable";
+
 import AdminFilterToolbar from "../../components/adminFilters/AdminFilterToolbar";
 
 const columns = [
@@ -46,6 +48,13 @@ type LawyersTableRow = { key: string } & Record<string, ReactNode>;
 
 const Lawyers = () => {
   const dispatch = useAppDispatch();
+  const [compact, setCompact] = useState(() => window.innerWidth < 768);
+  useEffect(() => {
+    const update = () => setCompact(window.innerWidth < 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  const [revision, refresh] = useState(0);
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -53,10 +62,10 @@ const Lawyers = () => {
   const [activeTab, setActiveTab] = useState<"accounts" | "stats">("accounts");
   const [isExporting, setIsExporting] = useState(false);
 
-  const { list, isLoading, totalPages, totalCount, isUpdatingStatus } = useAppSelector(
+  const { list, isLoading, totalPages, totalCount, isUpdatingStatus, error: listError } = useAppSelector(
     (state) => state.lawyers
   );
-  const { lawyersReport, lawyerCasesStats, isLoadingLawyerCasesStats } = useAppSelector(
+  const { lawyersReport, lawyerCasesStats, isLoadingLawyerCasesStats, errorLawyerCasesStats, errorLawyers } = useAppSelector(
     (state) => state.reports
   );
   
@@ -142,23 +151,38 @@ const Lawyers = () => {
   useEffect(() => {
     if (activeTab === "accounts") {
       const trimmedSearch = searchQuery.trim();
-      dispatch(fetchLawyers({
+      const task = dispatch(fetchLawyers({
         pageNumber: page,
         search: trimmedSearch || undefined,
         isActive: statusFilter === "active" ? true : statusFilter === "inactive" ? false : undefined,
         subscriptionIsActive: subscriptionFilter === "active" ? true : subscriptionFilter === "inactive" ? false : undefined,
       }));
+      return () => task.abort();
     } else {
-      dispatch(fetchLawyerCasesStats({
+      const task = dispatch(fetchLawyerCasesStats({
         pageNumber: page,
         pageSize: 50,
         search: searchQuery.trim() || undefined,
       }));
+      return () => task.abort();
     }
-  }, [dispatch, page, searchQuery, statusFilter, subscriptionFilter, activeTab]);
+  }, [dispatch, page, searchQuery, statusFilter, subscriptionFilter, activeTab, revision]);
 
-  const handleToggleStatus = (id: string, currentIsActive: boolean) => {
-    dispatch(updateLawyerStatus({ id, isActive: !currentIsActive }));
+  const tableError = activeTab === 'accounts' ? listError : errorLawyerCasesStats;
+
+  useEffect(() => {
+    if (activeTab === 'accounts' && !isLoading && !listError && page > Math.max(1,totalPages)) {
+      setPage(Math.max(1,totalPages));
+    }
+  }, [activeTab, isLoading, listError, page, totalPages]);
+
+  const handleToggleStatus = async (id: string, currentIsActive: boolean, name: string) => {
+    if (!confirmStatusChange(name, currentIsActive)) return;
+    const action = await dispatch(updateLawyerStatus({ id, isActive: !currentIsActive }));
+    if (updateLawyerStatus.fulfilled.match(action)) {
+      refresh(value => value + 1);
+      dispatch(fetchLawyersReport());
+    }
   };
 
   const isFiltering = Boolean(searchQuery.trim() || statusFilter || subscriptionFilter);
@@ -192,7 +216,7 @@ const Lawyers = () => {
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          handleToggleStatus(l.id, l.isActive);
+          void handleToggleStatus(l.id, l.isActive, l.fullName || l.id);
         }}
       >
         {l.isActive ? "إيقاف" : "تنشيط"}
@@ -201,7 +225,7 @@ const Lawyers = () => {
   }));
 
   const statsTableData: LawyersTableRow[] = statsList.map((item) => ({
-    key: item.lawyerId,
+    key: item.userId,
     fullName: item.fullName || "-",
     phoneNumber: item.phoneNumber || "-",
     casesCount: item.casesCount,
@@ -209,96 +233,16 @@ const Lawyers = () => {
     workflowVersionsCount: item.workflowVersionsCount,
   }));
 
-  if (isLoading && lawyersList.length === 0) {
-    return (
-      <section className="lawyers">
-        <Container>
-          <HeadTitle title="إدارة المحامين" />
-          <SkeletonStatsCards />
-          <SkeletonStatsCards />
-          <div className="w-full">
-            <SkeletonTable rows={7} cols={8} />
-          </div>
-        </Container>
-      </section>
-    );
-  }
-
   return (
     <section className="lawyers">
       <Container>
         <HeadTitle title="إدارة المحامين" />
 
-        <StatsCards
-          card1={{
-            icon: <FaUsers />,
-            iconColor: "var(--main-color)",
-            text: "إجمالي المحامين",
-            number: lawyersReport?.totalLawyers ?? 0,
-          }}
-          card2={{
-            icon: <FaUserCheck />,
-            iconColor: "#34BF49",
-            text: "المحامين النشطين",
-            number: lawyersReport?.totalActive ?? 0,
-          }}
-          card3={{
-            icon: <FaUsers />,
-            iconColor: "#06B6D4",
-            text: "المحامين الموقوفين",
-            number: lawyersReport?.totalInactive ?? 0,
-          }}
-        />
-
-        <StatsCards
-          card1={{
-            icon: <FaUsers />,
-            iconColor: "#3B82F6",
-            text: "المشتركين في الباقة التجريبية",
-            number: lawyersReport?.activeTrialSubscribers ?? 0,
-          }}
-          card2={{
-            icon: <FaCrown />,
-            iconColor: "#F59E0B",
-            text: "المشتركين في الباقات المدفوعة",
-            number: lawyersReport?.activePaidSubscribers ?? 0,
-          }}
-          card3={{
-            icon: <FaUserClock />,
-            iconColor: "#EF4444",
-            text: "الاشتراكات المنتهية",
-            number: lawyersReport?.expiredSubscribers ?? 0,
-          }}
-        />
-
-        {/* Tab Sub-Navigation */}
-        <div className="flex gap-4 mb-6 border-b border-[var(--border-color,#1B1B1B15)] pb-3 rtl">
-          <button
-            type="button"
-            className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all duration-300 relative ${
-              activeTab === "accounts"
-                ? "text-[var(--main-color)] bg-[var(--main-color)]/5 border-b-2 border-[var(--main-color)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--main-color)]/5 hover:text-[var(--main-color)]"
-            }`}
-            onClick={() => handleTabChange("accounts")}
-          >
-            إدارة الحسابات
-          </button>
-          <button
-            type="button"
-            className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all duration-300 relative ${
-              activeTab === "stats"
-                ? "text-[var(--main-color)] bg-[var(--main-color)]/5 border-b-2 border-[var(--main-color)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--main-color)]/5 hover:text-[var(--main-color)]"
-            }`}
-            onClick={() => handleTabChange("stats")}
-          >
-            إحصائيات القضايا
-          </button>
-        </div>
+        <OfficeTabs labels={['إدارة الحسابات', 'إحصائيات القضايا']} active={activeTab === 'accounts' ? 0 : 1}
+          onChange={index => handleTabChange(index === 0 ? 'accounts' : 'stats')} />
 
         <SubTitle
-          title="تقارير تفصيلية :"
+          title={activeTab === "accounts" ? "حسابات المحامين" : "تقرير القضايا"}
           components={
             activeTab === "stats" && (
               <Button
@@ -306,8 +250,9 @@ const Lawyers = () => {
                 color="default"
                 radius="full"
                 variant="flat"
-                className="font-bold border border-[var(--border-color,#1B1B1B15)] bg-white shadow-sm"
+                className="font-bold border border-[var(--border-color,#1B1B1B15)] bg-[var(--office-surface)]"
                 isLoading={isExporting}
+                isDisabled={!!tableError || isLoadingLawyerCasesStats || !statsList.length}
                 onClick={handleDownloadReport}
                 startContent={<img src="/images/icons-excel.png" alt="excel" className="w-5 h-5" />}
               >
@@ -366,15 +311,65 @@ const Lawyers = () => {
           }
         />
         
+        <details className="mb-4" open={!compact}>
+          <summary className="cursor-pointer py-3 font-bold">ملخص الحسابات والاشتراكات</summary>
+          {errorLawyers ? <button onClick={() => dispatch(fetchLawyersReport())}>تعذّر تحميل الملخص · إعادة المحاولة</button> : !lawyersReport ? <SkeletonStatsCards /> : <>
+        <StatsCards
+          card1={{
+            icon: <FaUsers />,
+            iconColor: "var(--main-color)",
+            text: "إجمالي المحامين",
+            number: lawyersReport?.totalLawyers ?? "—",
+          }}
+          card2={{
+            icon: <FaUserCheck />,
+            iconColor: "#34BF49",
+            text: "حسابات مفعّلة",
+            number: lawyersReport?.totalActive ?? "—",
+          }}
+          card3={{
+            icon: <FaUsers />,
+            iconColor: "#06B6D4",
+            text: "المحامين الموقوفين",
+            number: lawyersReport?.totalInactive ?? "—",
+          }}
+        />
+
+        <StatsCards
+          card1={{
+            icon: <FaUsers />,
+            iconColor: "#3B82F6",
+            text: "المشتركين في الباقة التجريبية",
+            number: lawyersReport?.activeTrialSubscribers ?? "—",
+          }}
+          card2={{
+            icon: <FaCrown />,
+            iconColor: "#F59E0B",
+            text: "المشتركين في الباقات المدفوعة",
+            number: lawyersReport?.activePaidSubscribers ?? "—",
+          }}
+          card3={{
+            icon: <FaUserClock />,
+            iconColor: "#EF4444",
+            text: "محامون انتهت اشتراكاتهم",
+            number: lawyersReport?.expiredSubscribers ?? "—",
+          }}
+        />
+
+          </>}
+        </details>
         <div className="w-full">
+          {tableError ? <p role="alert">تعذّر تحميل النتائج. <button onClick={() => refresh(value=>value+1)}>إعادة المحاولة</button></p> :
           <ServerPaginationTable
             data={activeTab === "accounts" ? tableData : statsTableData}
-            columns={activeTab === "accounts" ? columns : statsColumns}
+            columns={activeTab === "accounts"
+              ? compact ? columns.filter(col => ['fullName','status','actions'].includes(col.key)) : columns
+              : compact ? statsColumns.filter(col => ['fullName','casesCount'].includes(col.key)) : statsColumns}
             page={page}
             totalPages={activeTab === "accounts" ? totalPages : (lawyerCasesStats?.totalPages ?? 1)}
             onPageChange={setPage}
             isLoading={activeTab === "accounts" ? isLoading : isLoadingLawyerCasesStats}
-          />
+          />}
         </div>
       </Container>
     </section>

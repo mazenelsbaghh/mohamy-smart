@@ -118,11 +118,29 @@ namespace Lawyer.Application.Services
             return Result<AiJobStatusDto>.Success(ToDto(job));
         }
 
-        public async Task<Result<AiJobStatusDto>> SubmitAsync(Guid caseId, SubmitAiJobDto dto, string userId, CancellationToken ct)
+        public Task<Result<AiJobStatusDto>> SubmitAsync(Guid caseId, SubmitAiJobDto dto, string userId, CancellationToken ct)
+            => SubmitCoreAsync(caseId, dto, userId, ct, null);
+
+        internal async Task<Result<AiJobStatusDto>> SubmitCoreAsync(Guid caseId, SubmitAiJobDto dto, string userId,
+            CancellationToken ct, WorkflowExecution? execution, bool parallel = false)
         {
             var accessResult = await ValidateCaseAccessAsync(caseId, userId, ct);
             if (!accessResult.Succeeded)
                 return Result<AiJobStatusDto>.Error(accessResult.StatusCode, accessResult.Message);
+
+            if (dto.StepType == AiStepType.WorkflowReview && execution == null)
+                return Result<AiJobStatusDto>.Error(HttpStatusCode.BadRequest, "ابدأ المراجعة من المسار.");
+            // Network retries replay the same request. A deliberate regeneration gets a new ID.
+            if (dto.RequestId is Guid requestId && requestId != Guid.Empty)
+            {
+                var previous = await _db.AiJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == requestId, ct);
+                if (previous != null)
+                    return previous.CaseId == caseId && previous.StepType == dto.StepType &&
+                           previous.RunId == dto.RunId && previous.WorkflowType == dto.WorkflowType &&
+                           previous.StepNumber == dto.StepNumber
+                        ? Result<AiJobStatusDto>.Success(ToDto(previous), HttpStatusCode.OK.ToString())
+                        : Result<AiJobStatusDto>.Error(HttpStatusCode.Conflict, "معرّف الطلب مستخدم بالفعل");
+            }
 
             string? retryCheckpointJson = null;
             if (dto.RepeatIntent == AiRepeatIntent.RetryAfterFailure)
@@ -143,6 +161,13 @@ namespace Lawyer.Application.Services
             try
             {
                 await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+                if (execution == null && Workflows.WorkflowPlan.ForStep(dto.StepType) is string route &&
+                    await dbContext.Set<WorkflowExecution>().AnyAsync(x => !x.Archived && x.CaseId == caseId &&
+                        x.Workflow == route && (x.State == ExecutionState.Running || x.State == ExecutionState.WaitingForPoints ||
+                        x.State == ExecutionState.Paused ||
+                        (x.State == ExecutionState.Review && x.Step == Workflows.WorkflowReview.BeforeAssembly)), ct))
+                    return Result<AiJobStatusDto>.Error(HttpStatusCode.Conflict, "المسار يعمل على الخادم. ألغِ التشغيل التلقائي قبل التعديل اليدوي.");
 
                 if (!string.IsNullOrEmpty(dto.RunId) && dto.StepNumber.HasValue)
                 {
@@ -169,13 +194,38 @@ namespace Lawyer.Application.Services
                     }
                 }
 
+                // A memo and the steps it is built from must not run together: the result would mix two versions.
+                var clashing = ClashingSteps(dto.StepType);
+                if (execution == null && clashing.Length > 0 && await _db.AiJobs.AnyAsync(j => j.CaseId == caseId &&
+                        clashing.Contains(j.StepType) && (j.Status == AiJobStatus.Queued || j.Status == AiJobStatus.Processing), ct))
+                    return Result<AiJobStatusDto>.Error(HttpStatusCode.Conflict,
+                        "توجد خطوة أخرى من المذكرة قيد التنفيذ. انتظر اكتمالها أو ألغها أولًا.");
+
                 var lawyerId = await GetLawyerIdForCaseAsync(caseId, ct);
+                await AiPointAccountingService.LockBalanceAsync(dbContext, lawyerId, ct);
                 var repeatValidation = ValidateRepeatIntent(dto);
                 if (!repeatValidation.Succeeded)
                     return Result<AiJobStatusDto>.Error(repeatValidation.StatusCode, repeatValidation.Message);
 
                 var job = CreateQueuedJob(caseId, dto.StepType, dto.RunId, dto.WorkflowType, dto.StepNumber);
+                if (dto.RequestId is Guid id && id != Guid.Empty) job.Id = id;
                 job.ResultJson = retryCheckpointJson;
+
+                // Persist the cursor, input for dispatch recovery, job and point hold in one transaction.
+                if (execution != null)
+                {
+                    if (parallel)
+                    {
+                        execution.ParallelJobId = job.Id;
+                        execution.ParallelInput = dto.InputJson;
+                    }
+                    else
+                    {
+                        execution.JobId = job.Id;
+                        execution.PendingInput = dto.InputJson;
+                    }
+                    execution.Transition(ExecutionState.Running, delaySeconds: 3);
+                }
 
                 ApplyPointMetadata(job, dto);
                 _db.AiJobs.Add(job);
@@ -202,6 +252,13 @@ namespace Lawyer.Application.Services
                 throw;
             }
         }
+
+        private static AiStepType[] ClashingSteps(AiStepType step) => step switch
+        {
+            AiStepType.FactAnalysis or AiStepType.GenerateDefenses or AiStepType.FinalRequirements => [AiStepType.DefenseMemoDraft],
+            AiStepType.DefenseMemoDraft => [AiStepType.FactAnalysis, AiStepType.GenerateDefenses, AiStepType.FinalRequirements],
+            _ => []
+        };
 
         public async Task<Result<AiJobStatusDto>> RetryAsync(Guid caseId, AiStepType step, SubmitAiJobDto dto, string userId, CancellationToken ct)
         {
@@ -326,11 +383,13 @@ namespace Lawyer.Application.Services
 
         public async Task CleanupStuckJobsAsync(CancellationToken ct)
         {
-            var cutoffTime = DateTime.UtcNow.AddHours(-1);
+            // StartedAt moves with every saved part of a long memo, so this measures time without progress.
+            var cutoffTime = DateTime.UtcNow.AddMinutes(-15);
+            var queueCutoff = DateTime.UtcNow.AddMinutes(-5);
 
             var stuckJobs = await _db.AiJobs
-                .Where(j => (j.Status == AiJobStatus.Processing || j.Status == AiJobStatus.Queued)
-                            && j.CreatedAt < cutoffTime)
+                .Where(j => (j.Status == AiJobStatus.Processing && (j.StartedAt ?? j.CreatedAt) < cutoffTime) ||
+                            (j.Status == AiJobStatus.Queued && j.CreatedAt < queueCutoff))
                 .ToListAsync(ct);
 
             if (!stuckJobs.Any())
@@ -339,19 +398,23 @@ namespace Lawyer.Application.Services
             foreach (var job in stuckJobs)
             {
                 job.Status = AiJobStatus.Failed;
-                job.ErrorMessage = "Job auto-cancelled due to stuck processing state (timeout).";
+                job.ErrorMessage = "انتهت مهلة الطلب واستُرد الحجز.";
                 job.ErrorCode = "Timeout";
                 job.CompletedAt = DateTime.UtcNow;
                 var lawyerId = await GetLawyerIdForCaseAsync(job.CaseId, ct);
-                await _points.MarkNoChargeAsync(job, lawyerId, AiPointReasonCode.Timeout, "لم يتم خصم أي نقاط لأن الطلب انتهت مهلته قبل اكتماله.", ct);
+                try
+                {
+                    await _points.MarkNoChargeAsync(job, lawyerId, AiPointReasonCode.Timeout, "لم يتم خصم أي نقاط لأن الطلب انتهت مهلته قبل اكتماله.", ct);
+                    Workflows.ActiveWorkflowJobs.Stop(job.Id);
+                    await _notifications.NotifyJobFailedAsync(job);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    ((DbContext)_db).ChangeTracker.Clear();
+                    return;
+                }
             }
 
-            await _db.SaveChangesAsync(ct);
-
-            foreach (var job in stuckJobs)
-            {
-                await _notifications.NotifyJobFailedAsync(job);
-            }
         }
 
         private AiJobStatusDto ToDto(AiJob j) => new(
@@ -362,7 +425,7 @@ namespace Lawyer.Application.Services
 
         private async Task<AiJob?> GetActiveJobAsync(Guid caseId, AiStepType stepType, string? runId, CancellationToken ct)
         {
-            if (stepType == AiStepType.AnalysisDefense && !string.IsNullOrEmpty(runId))
+            if (stepType is AiStepType.AnalysisDefense or AiStepType.WorkflowReview && !string.IsNullOrEmpty(runId))
             {
                 return await _db.AiJobs
                     .Where(j => j.CaseId == caseId && j.StepType == stepType && j.RunId == runId
@@ -386,6 +449,8 @@ namespace Lawyer.Application.Services
                               && job.StepType == submission.StepType
                               && job.Status == AiJobStatus.Failed);
 
+            if (submission.StepType == AiStepType.AnalysisDefense && !string.IsNullOrEmpty(submission.RunId))
+                failedJobs = failedJobs.Where(j => j.RunId == submission.RunId);
             if (!string.IsNullOrWhiteSpace(submission.RunId) && submission.StepNumber.HasValue)
             {
                 failedJobs = failedJobs.Where(job => job.RunId == submission.RunId
@@ -468,7 +533,7 @@ namespace Lawyer.Application.Services
             return Result<bool>.Success(result: true);
         }
 
-        private async Task EnqueueJobAsync(AiJob job, string inputJson, CancellationToken ct)
+        internal async Task EnqueueJobAsync(AiJob job, string inputJson, CancellationToken ct)
         {
             var hangfireId = _hangfire.Enqueue<AiJobWorker>(
                 worker => worker.ProcessAsync(job.Id, inputJson, null));

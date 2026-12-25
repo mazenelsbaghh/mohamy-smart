@@ -1,4 +1,5 @@
 using Lawyer.Application.Dto.Auth;
+using Lawyer.Application.Services;
 using Lawyer.Application.Dtos;
 using Lawyer.Application.IServices;
 using Lawyer.Application.Validators;
@@ -44,7 +45,22 @@ namespace Lawyer.Controllers
 		}
 
 		[Authorize(Roles = "Admin")]
-		[HttpPost("plan")]
+		[HttpGet("office-access/{id:guid}")]
+        public async Task<IActionResult> OfficeStatus(Guid id, [FromServices] OfficeAccess office, CancellationToken ct) =>
+            Ok(new { data = await office.Status(id, ct) });
+
+        [Authorize(Roles = "Admin")]
+        [HttpGet("office-policy")]
+        public async Task<IActionResult> Policy([FromServices] OfficeAccess office, CancellationToken ct) =>
+            Ok(new { required = await office.Required(ct) });
+
+        [Authorize(Roles = "Admin")]
+        [HttpPut("office-policy")]
+        public async Task<IActionResult> Policy([FromServices] OfficeAccess office, [FromBody] bool required, CancellationToken ct) =>
+            await office.Configure(required, ct) ? Ok(new { required }) : BadRequest(new { message = "أنشئ باقة مكتب مدفوعة أولًا." });
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("plan")]
 		public async Task<IActionResult> CreatePlan([FromBody] CreateSubscriptionDto dto , CancellationToken cancellationToken)
 		{
 			var result = await _subscriptionService.CreatePlanAsync(dto, cancellationToken);
@@ -117,21 +133,31 @@ namespace Lawyer.Controllers
 			[FromQuery] Guid? caseId,
 			[FromQuery] string? workflowType,
 			[FromQuery] Lawyer.Core.Enum.AiPointTransactionType? transactionType,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken, [FromQuery] int pageNumber = 1)
 		{
 			var lawyerResult = await ResolveCurrentLawyerIdAsync(cancellationToken);
 			if (!lawyerResult.Succeeded)
 				return CreateResponse(Result<string>.Error(lawyerResult.StatusCode, lawyerResult.Message));
 
-			var result = await _aiPointAccountingService.GetHistoryAsync(lawyerResult.Data, from, to, caseId, workflowType, transactionType, cancellationToken);
+			var result = await _aiPointAccountingService.GetHistoryAsync(lawyerResult.Data, from, to, caseId, workflowType, transactionType, cancellationToken, pageNumber);
 			return CreateResponse(result);
 		}
 
 		[Authorize(Roles = "Admin")]
-		[HttpGet("lawyers")]
-		public async Task<IActionResult> GetLawyersPlan([FromQuery] bool? isActive, [FromQuery] bool? isPaid, CancellationToken cancellationToken)
+		[HttpGet("lawyers/{recordId:guid}")]
+		public async Task<IActionResult> GetSubscriptionRecord(Guid recordId, CancellationToken cancellationToken)
 		{
-			var result = await _subscriptionService.GetLawyersPlanAsync(isActive, isPaid, cancellationToken);
+			var result = await _subscriptionService.GetLawyersPlanAsync(null, null, cancellationToken, recordId);
+			if (!result.Succeeded) return CreateResponse(result);
+			var record = result.Data?.SingleOrDefault();
+			return record == null ? NotFound() : Ok(new { succeeded = true, data = record });
+		}
+
+		[Authorize(Roles = "Admin")]
+		[HttpGet("lawyers")]
+		public async Task<IActionResult> GetLawyersPlan([FromQuery] bool? isActive, [FromQuery] bool? isPaid, CancellationToken cancellationToken, [FromQuery] bool recentOnly = false)
+		{
+			var result = await _subscriptionService.GetLawyersPlanAsync(isActive, isPaid, cancellationToken, recentOnly: recentOnly);
 			return CreateResponse(result);
 		}
 

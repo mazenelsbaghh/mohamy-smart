@@ -26,3 +26,12 @@ Object.defineProperty(import.meta,'env', {
  },
  writable: true,
 });
+
+// jsdom has no layout engine. Responsive behaviour is checked in Chromium.
+if (!window.ResizeObserver) {
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}

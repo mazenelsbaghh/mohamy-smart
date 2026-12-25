@@ -1,3 +1,5 @@
+import { appointmentInstant, officeClock } from './agendaDates';
+import { toAgendaDateTimeLocal } from './agendaFormValues';
 import { describe, expect, it } from 'vitest';
 import { actionSchema, sessionSchema } from './validations';
 
@@ -25,4 +27,11 @@ describe('Agenda time range validation', () => {
       error: { issues: [expect.objectContaining({ path: ['date'] })] },
     });
   });
+});
+
+it('keeps Cairo midnight when saving, editing and displaying appointments', () => {
+  const instant = appointmentInstant('2026-12-13T00:05');
+  expect(instant).toBe('2026-12-12T22:05:00.000Z');
+  expect(toAgendaDateTimeLocal(instant)).toBe('2026-12-13T00:05');
+  expect(officeClock(new Date(instant)).getDate()).toBe(13);
 });

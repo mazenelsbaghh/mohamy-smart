@@ -30,7 +30,7 @@ const AppealStep2Analysis = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'AppealBriefReasoningAnalysis',
- autoSubmit: true,
+ autoSubmit: !analysisData,
  inputJson: buildAnalysisInput((caseId as string) || caseId ||"", selectedFacts || []), 
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 2, result: parsed })),
  });
@@ -49,7 +49,7 @@ const AppealStep2Analysis = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  sidebar={analysisData ? (
  <>
  <AnalysisStageSidebarCard
- label="العيوب المذكورة في النتيجة"
+ label="العيوب المحتملة"
  value={findings.length.toLocaleString('ar-EG')}
  valueClassName="text-xl"
  description={findings.length ? 'راجع الملاحظات قبل الانتقال لأوجه الطعن.' : 'لم ترد عيوب قانونية في نتيجة التحليل.'}
@@ -61,7 +61,7 @@ const AppealStep2Analysis = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  onClick={nextStep}
  />
  <AnalysisStageActionButton
- label="العودة"
+ label="العودة إلى بيانات الحكم"
  icon={IoArrowForwardOutline}
  onClick={prevStep}
  variant="secondary"
@@ -78,7 +78,7 @@ const AppealStep2Analysis = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  </p>
  </AnalysisStageSectionCard>
 
- <AnalysisStageSectionCard label="العيوب القانونية المكتشفة">
+ <AnalysisStageSectionCard label="العيوب القانونية المحتملة">
  <AppealResultList items={findings} emptyText="لم ترد عيوب قانونية في نتيجة التحليل." />
  </AnalysisStageSectionCard>
  </>

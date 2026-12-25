@@ -145,6 +145,14 @@ export const CIVIL_UNKNOWN_FEE_PRESETS: Record<
  },
 };
 
+/**
+ * Partial-court value limit, art 42 of the Procedures Law, as amended by Law 157/2024
+ * (Official Gazette no. 27 bis (d), 10 July 2024), in force on 1 October 2024.
+ * https://www.manshurat.org/content/tdyl-bd-hkm-qnwn-lmrft-lmdny-wltjry-blqnwn-157-lsn-2024
+ */
+export const PARTIAL_COURT_LIMIT = 200000;
+export const PREVIOUS_PARTIAL_COURT_LIMIT = 100000;
+
 export const TREASURY_SUPPLY_OPTIONS: Array<{ id: TreasurySupplyKind; label: string }> = [
  { id: 'family-same', label: 'كلي وأسرة نفس' },
  { id: 'partial', label: 'جزئي' },

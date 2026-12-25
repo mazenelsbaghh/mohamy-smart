@@ -46,7 +46,8 @@ public class DefenseMemoCheckpointTests
             Id = jobId,
             CaseId = caseId,
             StepType = AiStepType.DefenseMemoDraft,
-            Status = AiJobStatus.Processing
+            Status = AiJobStatus.Processing,
+            StartedAt = DateTime.UtcNow.AddMinutes(-14)
         });
         await db.SaveChangesAsync();
 
@@ -92,6 +93,8 @@ public class DefenseMemoCheckpointTests
 
         var firstAttempt = await service.GenerateDefenseMemoDraftAsync(request, lawyerId.ToString(), CancellationToken.None);
         firstAttempt.Succeeded.Should().BeFalse();
+        // Each saved section counts as progress, so a long memo is not timed out and refunded.
+        (await db.AiJobs.AsNoTracking().SingleAsync()).StartedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
 
         var resumedAttempt = await service.GenerateDefenseMemoDraftAsync(request, lawyerId.ToString(), CancellationToken.None);
 

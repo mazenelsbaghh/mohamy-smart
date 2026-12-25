@@ -1,11 +1,15 @@
+import { PointEstimate, benefits } from '@mohamy/shared-ui/pricing';
+import { LoadingState } from '@mohamy/shared-ui';
+import OfficePolicy from './OfficePolicy';
 import { Container } from'@mohamy/shared-ui';
 import { useEffect, useState } from"react";
 import { useAppDispatch, useAppSelector } from"../../redux/hooks";
 import SubscriptionPlanCard from"../../components/pagesComponents/plansAndReview/SubscriptionPlanCard";
 import HeadTitle from"../../components/public/headTitle/HeadTitle";
-import SubTitle from"../../components/public/subTitle/SubTitle";
+import { OfficeButton, OfficeHeading } from '@mohamy/shared-ui/office';
+import { Plus } from 'lucide-react';
 
-import { Spinner, Input, Modal, ModalBody, ModalContent, ModalHeader, Button, Checkbox, Textarea } from"@heroui/react";
+import { Input, Modal, ModalBody, ModalContent, ModalHeader, ModalFooter, Button, Checkbox, Textarea } from"@heroui/react";
 import { useDisclosure } from"@heroui/react";
 import fetchPlans from"../../redux/plans/thunk/fetchPlans";
 import updatePlan from"../../redux/plans/thunk/updatePlan";
@@ -17,94 +21,50 @@ import ConfirmDialog from"../../components/ui/modal/ConfirmDialog";
 import AdminFilterToolbar from"../../components/adminFilters/AdminFilterToolbar";
 import { recordMatchesAdminSearch } from"../../components/adminFilters/adminFilterUtils";
 
-const AI_POINT_COST_PER_STEP = 1;
+import { showErrorToast } from '../../utils/toastHelpers';
 
-type AiPlanPath = {
- label: string;
- steps: number;
-};
+function validTerms(plan: { product: string; price: number; durationDays: number; yearlyPrice: number | null; yearlyDurationDays: number }) {
+  if (plan.product === 'Office' && plan.price <= 0) {
+    showErrorToast('حدّد سعر اشتراك المكتب بالجنيه.');
+    return false;
+  }
+  if (Number.isInteger(plan.durationDays) && plan.durationDays > 0 && plan.price >= 0 &&
+      Number.isInteger(plan.yearlyDurationDays) && plan.yearlyDurationDays > 0 &&
+      (plan.yearlyPrice === null || plan.yearlyPrice > 0)) return true;
+  showErrorToast('أدخل المدة بأيام كاملة أكبر من صفر، وسعرًا غير سالب. اترك السعر السنوي فارغًا لتعطيله أو أدخل قيمة موجبة.');
+  return false;
+}
 
-const AI_PLAN_PATHS: AiPlanPath[] = [
- { label:"التحليل الذكي ومذكرة الدفاع", steps: 12 },
- { label:"إعداد الدعوى", steps: 5 },
- { label:"صحيفة الطعن", steps: 6 },
- { label:"الشكاوى الإدارية", steps: 5 },
- { label:"تحليل الأحكام", steps: 4 },
- { label:"الإنذار الرسمي", steps: 3 },
- { label:"الطلبات التنفيذية", steps: 3 },
- { label:"إنشاء العقود القانونية", steps: 3 },
- { label:"التعرف البصري على المستندات", steps: 1 },
- { label:"المحادثة الذكية", steps: 1 },
- { label:"التحقق التمهيدي من الوقائع", steps: 1 },
-];
+type Terms = { price: number; durationDays: number; yearlyPrice: number | null; yearlyDurationDays: number };
 
-const getPathCost = (path: AiPlanPath) => path.steps * AI_POINT_COST_PER_STEP;
+function PlanTerms({ value, onChange }: { value: Terms; onChange: (changes: Partial<Terms>) => void }) {
+  const fields = { type: 'number', variant: 'bordered', labelPlacement: 'outside', placeholder: ' ' } as const;
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <Input {...fields} label="السعر الأساسي بالجنيه" min={0} step="0.01" value={String(value.price)}
+        onValueChange={price => onChange({ price: Number(price) })} />
+      <Input {...fields} label="مدة الاشتراك (بالأيام)" min={1} value={String(value.durationDays)}
+        onValueChange={days => onChange({ durationDays: Number(days) })} />
+      <Input {...fields} label="السعر السنوي بالجنيه" placeholder="اختياري" min={0.01} step="0.01"
+        description="اتركه فارغًا لتعطيل الاشتراك السنوي" value={value.yearlyPrice === null ? '' : String(value.yearlyPrice)}
+        onValueChange={price => onChange({ yearlyPrice: price === '' ? null : Number(price) })} />
+      <Input {...fields} label="مدة الاشتراك السنوي (بالأيام)" min={1} value={String(value.yearlyDurationDays)}
+        onValueChange={days => onChange({ yearlyDurationDays: Number(days) })} />
+    </div>
+  );
+}
 
-const formatPointLabel = (count: number) => {
- if (count === 1) return"نقطة واحدة";
- if (count === 2) return"نقطتان";
- return `${count} نقاط`;
-};
-
-const buildAiFeatureLines = (aiRequestsLimit: number) => {
- const points = Math.max(0, Math.floor(aiRequestsLimit || 0));
- return AI_PLAN_PATHS.map((path) => {
- const cost = getPathCost(path);
- const availableRuns = cost > 0 ? Math.floor(points / cost) : 0;
- return `${availableRuns} ${path.label} (${formatPointLabel(cost)} لكل مرة)`;
- });
-};
-
-const mergeFeatureLines = (currentFeatures: string, aiRequestsLimit: number) => {
- const existing = currentFeatures
- .split(",")
- .map((feature) => feature.trim())
- .filter(Boolean)
- .filter((feature) => !AI_PLAN_PATHS.some((path) => feature.includes(path.label)));
-
- return [...existing, ...buildAiFeatureLines(aiRequestsLimit)].join(", ");
-};
-
-const AiPointsPlanner = ({
- aiRequestsLimit,
- onApplyFeatures,
-}: {
- aiRequestsLimit: number;
- onApplyFeatures: () => void;
-}) => {
- const points = Math.max(0, Math.floor(aiRequestsLimit || 0));
-
- return (
- <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--second-color)]/60 p-4">
- <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
- <div>
- <p className="text-sm font-bold text-[var(--title-color)]">رصيد الباقة: {formatPointLabel(points)}</p>
- <p className="text-xs app-text-subtle">كل خطوة ذكاء اصطناعي تكلف {formatPointLabel(AI_POINT_COST_PER_STEP)} حسب إعداد الخصم الحالي.</p>
- </div>
- <Button color="primary" variant="flat" size="sm" onPress={onApplyFeatures}>
- إضافة الحسابات للمميزات
- </Button>
- </div>
- <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
- {AI_PLAN_PATHS.map((path) => {
- const cost = getPathCost(path);
- const availableRuns = cost > 0 ? Math.floor(points / cost) : 0;
- return (
- <div key={path.label} className="rounded-xl border border-[var(--border-color)] bg-[var(--white-color)] px-3 py-2">
- <div className="flex items-start justify-between gap-3">
- <p className="text-sm font-semibold text-[var(--title-color)]">{path.label}</p>
- <span className="shrink-0 rounded-full bg-[var(--main-color)]/10 px-2 py-1 text-xs font-bold text-[var(--main-color)]">
- {formatPointLabel(cost)}
- </span>
- </div>
- <p className="mt-1 text-xs app-text-subtle">الباقة تكفي {availableRuns} مرة</p>
- </div>
- );
- })}
- </div>
- </div>
- );
-};
+function Preview({ plan, active }: {plan: Terms & {product:string;name:string;features:string;aiRequestsLimit:number;showOnLanding:boolean};active?:number}) {
+ return <section aria-label="معاينة الباقة" className="office-panel grid gap-2">
+   <h3 className="font-bold">معاينة الباقة · {plan.showOnLanding ? 'على الموقع عند التفعيل' : 'داخل التطبيق فقط'}</h3>
+   <b>{plan.name || 'اسم الباقة'} · {plan.price} ج.م لمدة {plan.durationDays} يوم</b>
+   {plan.yearlyPrice != null && <p>سنوي · {plan.yearlyPrice} ج.م لمدة {plan.yearlyDurationDays} يوم</p>}
+   <p>{plan.product === 'Office' ? 'إدارة المكتب فقط بدون نقاط' : plan.aiRequestsLimit + ' نقطة مشتركة بين أدوات الذكاء الاصطناعي وإدارة المكتب مشمولة مجانًا'}</p>
+   <ul>{benefits(plan.features).map(f => <li key={f}>{f}</li>)}</ul>
+   {active !== undefined && <strong>المشتركون الساري اشتراكهم · {active.toLocaleString('ar-EG')} · {plan.product !== 'Office' && 'تعديل النقاط يؤثر على رصيدهم. '}تغيير السعر يسري على الطلبات الجديدة.</strong>}
+   {plan.product !== 'Office' && <PointEstimate balance={plan.aiRequestsLimit}/>}
+ </section>;
+}
 
 const PlansAndReview = () => {
  const dispatch = useAppDispatch();
@@ -115,10 +75,13 @@ const PlansAndReview = () => {
  const { isOpen: isCreateOpen, onOpen: onCreateOpen, onOpenChange: onCreateOpenChange } = useDisclosure();
  const [archivingPlanId, setArchivingPlanId] = useState<number | null>(null);
  const [restoringPlanId, setRestoringPlanId] = useState<number | null>(null);
+ const [schedule, setSchedule] = useState({day:'', basic:'', yearly:''});
  const [editingPlan, setEditingPlan] = useState<TSubscription | null>(null);
  const [searchQuery, setSearchQuery] = useState("");
+ const [product, setProduct] = useState("");
  const [statusFilter, setStatusFilter] = useState("");
   const [formState, setFormState] = useState({
+  product: "AI",
   name:"",
   price: 0,
   features:"",
@@ -131,6 +94,7 @@ const PlansAndReview = () => {
   yearlyDurationDays: 365,
   });
   const [createFormState, setCreateFormState] = useState({
+  product: "AI",
   name:"",
   price: 0,
   features:"",
@@ -148,7 +112,9 @@ const PlansAndReview = () => {
 
  const handleOpenEdit = (plan: TSubscription) => {
  setEditingPlan(plan);
+ setSchedule({day:plan.priceChangeDay || '', basic:String(plan.nextPrice ?? ''), yearly:String(plan.nextYearlyPrice ?? '')});
   setFormState({
+  product: plan.product ?? "AI",
   name: plan.name,
   price: plan.price,
   features: plan.features,
@@ -164,24 +130,38 @@ const PlansAndReview = () => {
  };
 
  const handleSubmit = () => {
- if (!editingPlan) return;
+ if (!editingPlan || !validTerms(formState)) return;
+ const today = new Intl.DateTimeFormat('sv-SE', { timeZone:'Africa/Cairo' }).format(new Date());
+ if ((schedule.basic || schedule.yearly || schedule.day) && (schedule.day <= today ||
+   (!schedule.basic && !schedule.yearly) || formState.price <= 0 ||
+   (schedule.basic && !(Number(schedule.basic)>0)) ||
+   (schedule.yearly && (!formState.yearlyPrice || !(Number(schedule.yearly)>0))))) {
+   showErrorToast('اختر تاريخًا بعد اليوم وسعرًا موجبًا لمدة متاحة، أو ألغِ الجدولة.');
+   return;
+ }
  dispatch(
  updatePlan({
  id: editingPlan.id,
+ changeSchedule:true,priceChangeDay:schedule.day || null,
+ nextPrice:schedule.basic ? Number(schedule.basic) : null,
+ nextYearlyPrice:schedule.yearly ? Number(schedule.yearly) : null,
  ...formState,
  })
  ).then((result) => {
  if (updatePlan.fulfilled.match(result)) {
+ dispatch(fetchPlans());
  onOpenChange();
  }
  });
  };
 
  const handleCreateSubmit = () => {
+ if (!validTerms(createFormState)) return;
  dispatch(createPlan(createFormState)).then((result) => {
  if (createPlan.fulfilled.match(result)) {
  onCreateOpenChange();
   setCreateFormState({
+  product: "AI",
   name:"",
   price: 0,
   features:"",
@@ -233,17 +213,20 @@ const PlansAndReview = () => {
   plan.durationDays,
   plan.isActive ?"نشطة" :"مؤرشفة",
   ]);
-  return matchesStatus && matchesSearch;
+  return matchesStatus && matchesSearch && (!product || (plan.product ?? "AI") === product);
   });
 
   const planCards = filteredPlans.map((plan) => ({
   id: plan.id,
+  priceChangeDay:plan.priceChangeDay,nextPrice:plan.nextPrice,nextYearlyPrice:plan.nextYearlyPrice,activeSubscribers:plan.activeSubscribers,
+  product: plan.product ?? "AI",
   name: plan.name,
   price: plan.price,
   yearlyPrice: plan.yearlyPrice ?? null,
+  yearlyDurationDays: plan.yearlyDurationDays ?? 365,
   duration: `${plan.durationDays} يوم`,
   aiRequestsLimit: plan.aiRequestsLimit,
-  features: plan.features ? plan.features.split(",").map((f) => f.trim()) : [],
+  features: benefits(plan.features),
   isActive: plan.isActive,
   }));
   const isFiltering = Boolean(searchQuery.trim() || statusFilter);
@@ -252,10 +235,8 @@ const PlansAndReview = () => {
  return (
  <section className="pb-20">
  <Container>
- <HeadTitle title="لوحة التحكم" />
- <div className="flex justify-center items-center min-h-[50vh]">
- <Spinner size="lg" color="primary" />
- </div>
+ <HeadTitle title="الباقات والتقييمات" />
+ <LoadingState variant="cards" />
  </Container>
  </section>
  );
@@ -264,25 +245,24 @@ const PlansAndReview = () => {
  return (
  <section className="pb-20">
  <Container>
- <HeadTitle title="لوحة التحكم" />
- <div className="flex justify-between items-center mb-4">
- <SubTitle title="خطط الاشتراك" />
- <Button color="primary" onPress={onCreateOpen}>
- إنشاء خطة جديدة
- </Button>
- </div>
+ <OfficeHeading title="الباقات والتقييمات" action={
+   <OfficeButton icon={Plus} onClick={onCreateOpen}>إنشاء خطة جديدة</OfficeButton>
+ } />
+ <OfficePolicy ready={plans.some(p => p.product === "Office" && p.isActive && p.price > 0)} />
  <AdminFilterToolbar
  searchValue={searchQuery}
  onSearchChange={setSearchQuery}
  searchPlaceholder="ابحث باسم الخطة أو المميزات..."
  totalCount={plans.length}
  filteredCount={filteredPlans.length}
- isFiltering={isFiltering}
+ isFiltering={isFiltering || !!product}
  onReset={() => {
  setSearchQuery("");
- setStatusFilter("");
+ setStatusFilter(""); setProduct("");
  }}
  filters={[
+ { key:"product",label:"نوع الاشتراك",value:product,onChange:setProduct,options:[
+ {value:"",label:"كل الباقات"},{value:"Office",label:"المكتب فقط"},{value:"AI",label:"الذكاء الاصطناعي"}]},
  {
  key:"status",
  label:"حالة الخطة",
@@ -296,7 +276,7 @@ const PlansAndReview = () => {
  },
  ]}
  />
- <div className="flex flex-wrap mb-20">
+ <div className="admin-plans-grid">
  {error && plans.length === 0 ? (
  <div className="w-full flex flex-col items-center justify-center min-h-[30vh] gap-2">
  <p className="text-lg text-[var(--danger-color)]">حدث خطأ أثناء تحميل الخطط</p>
@@ -316,7 +296,7 @@ const PlansAndReview = () => {
  </div>
  ) : (
  planCards.map((plan) => (
- <div key={plan.id} className="w-full md:w-6/12 lg:w-4/12 p-4">
+ <div key={plan.id} className="admin-plan-item">
   <SubscriptionPlanCard
   plan={plan}
   onEdit={() => handleOpenEdit(plans.find((p) => p.id === plan.id)!)}
@@ -330,61 +310,45 @@ const PlansAndReview = () => {
  </Container>
 
  {/* Edit Plan Modal */}
- <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="lg" backdrop="blur" placement="center" classNames={{ base: "rounded-3xl mx-4 my-4" }}>
+ <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="2xl" scrollBehavior="inside" backdrop="blur" placement="center" classNames={{ base: "office-dialog plan-editor mx-4 my-4" }}>
  <ModalContent>
  <ModalHeader className="flex flex-col gap-1">تعديل الخطة</ModalHeader>
  <ModalBody>
- <div className="flex flex-col gap-4 pb-6">
- <Input
+ <div className="flex flex-col gap-4 pb-2">
+ <strong>{formState.product === 'Office' ? 'إدارة المكتب فقط' : 'ذكاء اصطناعي يشمل إدارة المكتب'}</strong>
+ <Input labelPlacement="outside" placeholder=" " variant="bordered"
  label="اسم الخطة"
  value={formState.name}
  onChange={(e) => setFormState({ ...formState, name: e.target.value })}
  />
- <Input
- type="number"
- label="السعر"
- value={String(formState.price)}
- onChange={(e) => setFormState({ ...formState, price: Number(e.target.value) })}
- />
- <Input
+ <PlanTerms value={formState} onChange={changes => setFormState(current => ({ ...current, ...changes }))} />
+ {(formState.price > 0 || schedule.day) && <fieldset className="grid gap-3">
+   <legend className="font-bold">تغيير السعر في موعد لاحق</legend>
+   <p>اختياري. يبدأ السعر في أول اليوم بتوقيت القاهرة. اترك السعر الذي لن يتغيّر فارغًا.</p>
+   <Input type="date" labelPlacement="outside" variant="bordered" label="تاريخ سريان السعر" value={schedule.day} onValueChange={day=>setSchedule({...schedule,day})}/>
+   <div className="grid gap-4 sm:grid-cols-2">
+     <Input labelPlacement="outside" variant="bordered" placeholder="بدون تغيير" label="السعر الأساسي القادم" type="number" min={0.01} step="0.01" value={schedule.basic} onValueChange={basic=>setSchedule({...schedule,basic})}/>
+     {!!formState.yearlyPrice && <Input labelPlacement="outside" variant="bordered" placeholder="بدون تغيير" label="السعر السنوي القادم" type="number" min={0.01} step="0.01" value={schedule.yearly} onValueChange={yearly=>setSchedule({...schedule,yearly})}/>}
+   </div>
+   {(schedule.day || schedule.basic || schedule.yearly) && <button className="admin-link" type="button" onClick={()=>setSchedule({day:'',basic:'',yearly:''})}>إلغاء الجدولة عند الحفظ</button>}
+ </fieldset>}
+ {formState.product !== "Office" && <>
+ <Input labelPlacement="outside" placeholder=" " variant="bordered"
  type="number"
  label="نقاط الذكاء الاصطناعي في الباقة"
  value={String(formState.aiRequestsLimit)}
  onChange={(e) => setFormState({ ...formState, aiRequestsLimit: Number(e.target.value) })}
  />
- <AiPointsPlanner
- aiRequestsLimit={formState.aiRequestsLimit}
- onApplyFeatures={() => setFormState((current) => ({
- ...current,
- features: mergeFeatureLines(current.features, current.aiRequestsLimit),
- }))}
- />
- <Textarea
+
+ </>}
+ <Textarea labelPlacement="outside" placeholder=" " variant="bordered"
  label="المميزات (مفصولة بفواصل)"
  minRows={3}
  value={formState.features}
  onChange={(e) => setFormState({ ...formState, features: e.target.value })}
  />
-  <Input
-  type="number"
-  label="مدة الاشتراك (بالأيام)"
-  value={String(formState.durationDays)}
-  onChange={(e) => setFormState({ ...formState, durationDays: Number(e.target.value) })}
-  />
-  <Input
-  type="number"
-  label="السعر السنوي"
-  placeholder="اتركه فارغاً لتعطيل الخيار السنوي"
-  value={formState.yearlyPrice !== null ? String(formState.yearlyPrice) : ""}
-  onChange={(e) => setFormState({ ...formState, yearlyPrice: e.target.value === "" ? null : Number(e.target.value) })}
-  />
-  <Input
-  type="number"
-  label="مدة الاشتراك السنوي (بالأيام)"
-  value={String(formState.yearlyDurationDays)}
-  onChange={(e) => setFormState({ ...formState, yearlyDurationDays: Number(e.target.value) })}
-  />
-  <div className="flex flex-col gap-3">
+ <Preview plan={formState} active={editingPlan?.activeSubscribers} />
+  <div className="flex flex-wrap gap-4">
   <Checkbox
   isSelected={formState.isActive}
   onValueChange={(isSelected) => setFormState({ ...formState, isActive: isSelected })}
@@ -395,97 +359,81 @@ const PlansAndReview = () => {
  isSelected={formState.isPopular}
  onValueChange={(isSelected) => setFormState({ ...formState, isPopular: isSelected })}
  >
- الأكثر طلباً (موصى بها)
+ تمييز الباقة كالأكثر طلبًا
  </Checkbox>
  <Checkbox
  isSelected={formState.showOnLanding}
  onValueChange={(isSelected) => setFormState({ ...formState, showOnLanding: isSelected })}
  >
- عرض في صفحة الموقع (Landing Page)
+ عرض الباقة على الموقع
  </Checkbox>
  </div>
- <Button color="primary" onPress={handleSubmit}>
- حفظ التعديلات
- </Button>
  </div>
  </ModalBody>
+ <ModalFooter>
+ <OfficeButton onClick={handleSubmit} disabled={isLoading}>
+ حفظ التعديلات
+ </OfficeButton>
+ </ModalFooter>
  </ModalContent>
  </Modal>
 
  {/* Create Plan Modal */}
- <Modal isOpen={isCreateOpen} onOpenChange={onCreateOpenChange} size="lg" backdrop="blur" placement="center" classNames={{ base: "rounded-3xl mx-4 my-4" }}>
+ <Modal isOpen={isCreateOpen} onOpenChange={onCreateOpenChange} size="2xl" scrollBehavior="inside" backdrop="blur" placement="center" classNames={{ base: "office-dialog plan-editor mx-4 my-4" }}>
  <ModalContent>
  <ModalHeader className="flex flex-col gap-1">إنشاء خطة جديدة</ModalHeader>
  <ModalBody>
- <div className="flex flex-col gap-4 pb-6">
- <Input
+ <div className="flex flex-col gap-4 pb-2">
+ <label className="flex flex-col gap-2 font-bold">نوع الاشتراك
+   <select className="rounded-lg bg-default-100 p-3" value={createFormState.product}
+     onChange={e => setCreateFormState({...createFormState,product:e.target.value,aiRequestsLimit:0})}>
+     <option value="AI">ذكاء اصطناعي يشمل إدارة المكتب</option>
+     <option value="Office">إدارة المكتب فقط</option>
+   </select>
+ </label>
+ <Input labelPlacement="outside" placeholder=" " variant="bordered"
  label="اسم الخطة"
  value={createFormState.name}
  onChange={(e) => setCreateFormState({ ...createFormState, name: e.target.value })}
  />
- <Input
- type="number"
- label="السعر"
- value={String(createFormState.price)}
- onChange={(e) => setCreateFormState({ ...createFormState, price: Number(e.target.value) })}
- />
- <Input
+ <PlanTerms value={createFormState} onChange={changes => setCreateFormState(current => ({ ...current, ...changes }))} />
+ {createFormState.product !== "Office" && <>
+ <Input labelPlacement="outside" placeholder=" " variant="bordered"
  type="number"
  label="نقاط الذكاء الاصطناعي في الباقة"
  value={String(createFormState.aiRequestsLimit)}
  onChange={(e) => setCreateFormState({ ...createFormState, aiRequestsLimit: Number(e.target.value) })}
  />
- <AiPointsPlanner
- aiRequestsLimit={createFormState.aiRequestsLimit}
- onApplyFeatures={() => setCreateFormState((current) => ({
- ...current,
- features: mergeFeatureLines(current.features, current.aiRequestsLimit),
- }))}
- />
- <Textarea
+
+ </>}
+ <Textarea labelPlacement="outside" placeholder=" " variant="bordered"
  label="المميزات (مفصولة بفواصل)"
  minRows={3}
  value={createFormState.features}
  onChange={(e) => setCreateFormState({ ...createFormState, features: e.target.value })}
  />
-  <Input
-  type="number"
-  label="مدة الاشتراك (بالأيام)"
-  value={String(createFormState.durationDays)}
-  onChange={(e) => setCreateFormState({ ...createFormState, durationDays: Number(e.target.value) })}
-  />
-  <Input
-  type="number"
-  label="السعر السنوي"
-  placeholder="اتركه فارغاً لتعطيل الخيار السنوي"
-  value={createFormState.yearlyPrice !== null ? String(createFormState.yearlyPrice) : ""}
-  onChange={(e) => setCreateFormState({ ...createFormState, yearlyPrice: e.target.value === "" ? null : Number(e.target.value) })}
-  />
-  <Input
-  type="number"
-  label="مدة الاشتراك السنوي (بالأيام)"
-  value={String(createFormState.yearlyDurationDays)}
-  onChange={(e) => setCreateFormState({ ...createFormState, yearlyDurationDays: Number(e.target.value) })}
-  />
-  <div className="flex flex-col gap-3">
+ <Preview plan={createFormState} />
+  <div className="flex flex-wrap gap-4">
   <Checkbox
   isSelected={createFormState.isPopular}
   onValueChange={(isSelected) => setCreateFormState({ ...createFormState, isPopular: isSelected })}
   >
- الأكثر طلباً (موصى بها)
+ تمييز الباقة كالأكثر طلبًا
  </Checkbox>
  <Checkbox
  isSelected={createFormState.showOnLanding}
  onValueChange={(isSelected) => setCreateFormState({ ...createFormState, showOnLanding: isSelected })}
  >
- عرض في صفحة الموقع (Landing Page)
+ عرض الباقة على الموقع
  </Checkbox>
  </div>
- <Button color="primary" onPress={handleCreateSubmit} isLoading={isLoading}>
- إنشاء الخطة
- </Button>
  </div>
  </ModalBody>
+ <ModalFooter>
+ <OfficeButton onClick={handleCreateSubmit} disabled={isLoading}>
+ إنشاء الخطة
+ </OfficeButton>
+ </ModalFooter>
  </ModalContent>
  </Modal>
 

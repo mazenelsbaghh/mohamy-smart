@@ -74,14 +74,14 @@ const ComplaintStep3ViolationAnalysis = ({ nextStep, selectedFacts }: TComplaint
       loadingSubtitle="يقوم النظام بربط الوقائع بالأنظمة الإدارية وتحديد المخالفات بشكل مقنن لدعم الشكوى."
       steps={ADMIN_COMPLAINT_STEPS}
       currentStepIndex={2}
-      title="تحليل المخالفات والقصور الإداري"
+      title="المخالفات المحتملة"
       sidebar={
         <>
           <AnalysisStageSidebarCard
             label="إجمالي المخالفات"
             value={violations.length}
             valueClassName="text-5xl"
-            description="تم تكييف الوقائع قانونياً وإدارياً. يمكنك الانتقال الآن لإعداد وتحديد طلبات الشكوى."
+            description="طابق كل مخالفة مع الواقعة اللي بتستند إليها."
           />
           <AnalysisStageActionButton
             label="إعداد طلبات الشكوى"
@@ -94,8 +94,7 @@ const ComplaintStep3ViolationAnalysis = ({ nextStep, selectedFacts }: TComplaint
       {violations.length > 0 ? (
         <div className="flex flex-col gap-4">
           {violations.map((violation, idx) => (
-            <AnalysisStageSectionCard key={idx} label={`مخالفة ${idx + 1}`} className="relative">
-              <div className="absolute top-0 end-0 h-full w-[4px] bg-[var(--main-color)] opacity-60" />
+            <AnalysisStageSectionCard key={idx} label={`مخالفة ${(idx + 1).toLocaleString('ar-EG')}`}>
               <div className="flex justify-between items-start mb-3">
                 <span className="px-3 py-1 text-xs font-bold rounded-full app-surface-soft app-text-muted border app-border-strong dark:app-border-strong">
                   {violation.legalRef}

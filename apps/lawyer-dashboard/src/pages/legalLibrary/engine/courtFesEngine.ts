@@ -3,6 +3,8 @@ import {
  CIVIL_UNKNOWN_FEE_PRESETS,
  JUDGMENT_ANNOUNCEMENT_RATES,
  MARTYR_STAMP,
+ PARTIAL_COURT_LIMIT,
+ PREVIOUS_PARTIAL_COURT_LIMIT,
  POWER_OF_ATTORNEY_FEE,
  TREASURY_SUPPLY_PRESETS,
 } from './courtFeesData';
@@ -30,8 +32,17 @@ const result = (
  };
 };
 
+const isPrimaryCourtClaim = (amount: number): boolean => amount > PARTIAL_COURT_LIMIT;
+
 const claimJurisdiction = (amount: number): string =>
- amount > 100000 ? 'ترفع أمام المحكمة الابتدائية' : 'ترفع أمام محكمة المواد الجزئية';
+ isPrimaryCourtClaim(amount) ? 'ترفع أمام المحكمة الابتدائية' : 'ترفع أمام محكمة المواد الجزئية';
+
+const jurisdictionNotes = (amount: number): string[] => [
+ 'نصاب المحكمة الجزئية ٢٠٠ ألف جنيه وفق القانون ١٥٧ لسنة ٢٠٢٤ (الجريدة الرسمية، العدد ٢٧ مكرر (د) في ١٠ يوليو ٢٠٢٤)، ويسري على الدعاوى المرفوعة من ١ أكتوبر ٢٠٢٤.',
+ 'الدعاوى المرفوعة قبل ١ أكتوبر ٢٠٢٤ تبقى أمام المحكمة المنظورة أمامها بالنصاب السابق، وهو ١٠٠ ألف جنيه.',
+ ...(amount > PREVIOUS_PARTIAL_COURT_LIMIT && amount <= PARTIAL_COURT_LIMIT
+   ? ['لو رُفعت هذه الدعوى قبل ١ أكتوبر ٢٠٢٤ لكانت من اختصاص المحكمة الابتدائية، وتختلف أتعاب المحاماة والضريبة في هذا التقدير تبعًا لذلك.'] : []),
+];
 
 const lawsuitTaxes = (professionTax: number, vat: number): FeeDetail[] => [
  { label: 'ضريبة المهن', amount: professionTax, tone: 'muted' },
@@ -42,8 +53,9 @@ const calculateCivilKnown = (amountInput: number): CourtFeesResult => {
  const amount = positive(amountInput);
  const relativeFee = roundMoney(amount * 0.0275);
  const servicesFee = roundMoney(relativeFee / 2);
- const courtBuildingFee = 1.5;
- const attorneyFee = 50;
+ // The court that hears the claim sets the fixed items, as in its own preset.
+ const court = CIVIL_UNKNOWN_FEE_PRESETS[isPrimaryCourtClaim(amount) ? 'fixed-total' : 'fixed-partial'];
+ const { courtBuildingFee, attorneyFee } = court;
  const martyrStamp = amount > 0 ? MARTYR_STAMP : 0;
  const baseFees: FeeDetail[] = [
  { label: 'نسبي', amount: relativeFee },
@@ -53,12 +65,13 @@ const calculateCivilKnown = (amountInput: number): CourtFeesResult => {
  { label: 'دمغة الشهيد', amount: martyrStamp },
  ];
  const baseTotal = total(baseFees);
- const taxes = lawsuitTaxes(15, 20);
- const taxTotal = 35;
+ const taxes = lawsuitTaxes(court.professionTax, court.vat);
+ const taxTotal = court.professionTax + court.vat;
 
  return result('دعوى مدني معلومة القيمة', [...baseFees, ...taxes], {
  totalPaid: roundMoney(baseTotal + taxTotal),
  jurisdiction: claimJurisdiction(amount),
+ notes: jurisdictionNotes(amount),
  summaries: [
  { label: 'الإجمالي', value: baseTotal.toLocaleString('ar-EG'), tone: 'success' },
  { label: 'إجمالي الضريبة', value: taxTotal.toLocaleString('ar-EG'), tone: 'success' },

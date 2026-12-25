@@ -302,6 +302,7 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  3?: TAnalysisDefenses; // Depending on how the backend mapped it.
  4?: TFinalRequirementsWrapper;
  5?: string; // Defense Memo Draft
+ appliedReview?: string | null;
  approvedAt?: string | null;
 }>({
  name:'smartAnalysis',
@@ -435,6 +436,7 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  if (!result) { state.outputs[5] =''; return; }
  if (typeof result ==='string') { state.outputs[5] = result; return; }
  const r = result as Record<string, unknown>;
+ state.outputs.appliedReview = typeof r.appliedReview === "string" ? r.appliedReview : null;
  if (r.isApproved === true) state.outputs.approvedAt = typeof r.approvedAt === 'string' ? r.approvedAt : state.lastSavedAt;
  state.outputs[5] = readMemoHtml(r);
  },
@@ -479,6 +481,7 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  3?: TAnalysisDefenses;
  4?: TFinalRequirementsWrapper;
  5?: string;
+ appliedReview?: string | null;
  approvedAt?: string | null;
  };
  currentStep?: number;
@@ -508,6 +511,7 @@ export const smartAnalysisSlice = createWorkflowSlice<{
  state.outputs[3] = action.payload.outputs[3] ?? null;
  state.outputs[4] = action.payload.outputs[4] ?? null;
  state.outputs[5] = action.payload.outputs[5] ??'';
+ state.outputs.appliedReview = action.payload.outputs.appliedReview ?? null;
  state.outputs.approvedAt = action.payload.readOnly === false ? null : action.payload.outputs.approvedAt ?? null;
  },
  clearDefenseAnalysis: (state, action: PayloadAction<{ defenseId: string }>) => {

@@ -30,7 +30,7 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'AppealBriefGrounds',
- autoSubmit: true,
+ autoSubmit: !groundsData,
  inputJson: buildAnalysisInput((caseId as string) || caseId ||"", selectedFacts || []), 
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 3, result: parsed })),
  });
@@ -51,7 +51,7 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  label="عدد أوجه الطعن"
  value={grounds.length.toLocaleString('ar-EG')}
  valueClassName="text-xl"
- description={grounds.length ? 'راجع الأوجه المقترحة قبل الانتقال للطلبات.' : 'لم ترد أوجه طعن في هذه النتيجة.'}
+ description={grounds.length ? 'طابق كل وجه مع أسباب الحكم.' : 'لم ترد أوجه طعن في هذه النتيجة.'}
  />
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
@@ -60,7 +60,7 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  onClick={nextStep}
  />
  <AnalysisStageActionButton
- label="العودة"
+ label="العودة إلى تحليل الأسباب"
  icon={IoArrowForwardOutline}
  onClick={prevStep}
  variant="secondary"
@@ -70,7 +70,7 @@ const AppealStep3Grounds = ({ nextStep, prevStep , selectedFacts }: TAppealStep3
  ) : undefined}
  >
  {groundsData && (
- <AnalysisStageSectionCard label="أوجه الطعن الجوهرية المُصاغة">
+ <AnalysisStageSectionCard label="الأوجه المقترحة">
  <AppealResultList items={grounds} emptyText="لم ترد أوجه طعن في هذه النتيجة." />
  </AnalysisStageSectionCard>
  )}

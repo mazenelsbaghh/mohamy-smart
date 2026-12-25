@@ -1,5 +1,6 @@
 import { parseWorkflowJobResult } from"@mohamy/shared-utils";
-import { useParams } from'react-router-dom';
+import WorkflowDraftDownload from '../../../../../../components/analysisWorkflow/WorkflowDraftDownload';
+import { Link, useParams } from'react-router-dom';
 import { IoCheckmarkCircleOutline, IoCloseCircleOutline } from'react-icons/io5';
 import { useAppDispatch, useAppSelector } from'../../../../../../hooks/reduxHooks';
 import { hydrateRulingStep } from'../../../../../../redux/rulingAnalysis/rulingAnalysisWorkflowSlice';
@@ -31,7 +32,7 @@ const RulingStep4AppealViability = ({ selectedFacts }: TRulingStep4Props) => {
  parseResult: parseWorkflowJobResult,
  caseId: caseId as string,
  stepType:'RulingAnalysisFeasibilityReport',
- autoSubmit: Boolean(defectsEvaluation), // Only run if Phase 3 exists
+ autoSubmit: !appealViability && Boolean(defectsEvaluation), // Only run if Phase 3 exists
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 4, result: parsed })),
  });
@@ -45,10 +46,15 @@ const RulingStep4AppealViability = ({ selectedFacts }: TRulingStep4Props) => {
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
- title={appealViability ? "خلاصة وجدوى الطعن" : undefined}
+ title={appealViability ? "خلاصة الطعن" : undefined}
+ actions={appealViability && <>
+   <WorkflowDraftDownload caseId={caseId} name="تقرير تحليل الحكم" label="تنزيل التقرير Word"
+     text={['تقرير تحليل الحكم', assessment, strength, conclusion, ...grounds].filter(Boolean).join('\n\n')} />
+   {caseId && <Link className="office-link" to={'/cases/' + caseId + '/document-selection/appeal-brief'}>فتح صحيفة الاستئناف</Link>}
+ </>}
  sidebar={appealViability ? (
  <AnalysisStageSidebarCard
- label="قوة الطعن الواردة في النتيجة"
+ label="قوة الطعن حسب التحليل"
  value={strength || 'لم ترد في النتيجة'}
  valueClassName={strength ? 'text-5xl' : 'text-xl'}
  />

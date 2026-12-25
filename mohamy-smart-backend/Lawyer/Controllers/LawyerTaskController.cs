@@ -14,7 +14,7 @@ namespace Lawyer.Controllers
 {
 	[Route("api/v1/[controller]")]
 	[ApiController]
-	[Authorize]
+	[Authorize(Roles = "Lawyer,Admin")]
 	public class LawyerTaskController : AppControllerBase
 	{
 		private readonly ILawyerTaskService _service;

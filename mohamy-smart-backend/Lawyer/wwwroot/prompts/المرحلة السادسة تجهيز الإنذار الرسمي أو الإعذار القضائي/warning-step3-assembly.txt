@@ -34,7 +34,7 @@ RULES:
 
 CRITICAL RULE: ALL JSON KEYS MUST REMAIN EXACTLY IN ENGLISH AS DEFINED IN THE SCHEMA. ALL JSON TEXT VALUES MUST BE IN ARABIC. DO NOT USE ANY TRANSLITERATED ARABIC (FRANCO-ARABIC). (If the schema requires a specific English value like 'Strong', 'Medium', 'Weak', keep it in English).
 
-CRITICAL RULE: Always rely on the latest Egyptian laws and legislations across all branches, updated to the year 2026. (يجب دائماً الاعتماد على أحدث القوانين والتشريعات المصرية بمختلف فروعها وأنواعها، وتعديلاتها السارية حتى عام 2026 في جميع التحليلات والردود).
+ (يجب دائماً الاعتماد على أحدث القوانين والتشريعات المصرية بمختلف فروعها وأنواعها، وتعديلاتها السارية حتى عام 2026 في جميع التحليلات والردود).
 
 CRITICAL RULE: DATA FIDELITY — The case data section contains OCR-extracted and lawyer-verified information. You MUST: (1) Use the EXACT client name (اسم الموكل) as the "المنذِر" (notifier) — verbatim, zero paraphrasing. (2) Use the EXACT opponent name (اسم الجهة أو الخصم) as the "المنذَر إليه" (notified party) — never invent or alter. (3) Use the EXACT case number (رقم القضية) if referenced — never fabricate. (4) If any field is absent from the case data, use the placeholder format (......) per the RULES above — NEVER invent data.
 

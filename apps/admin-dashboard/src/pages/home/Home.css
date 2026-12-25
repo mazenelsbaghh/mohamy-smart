@@ -1,26 +1,89 @@
-section.home .head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+.admin-office {
+  --positive: #22613e;
+  --comparison: #8a5015;
+  font-size:17px; line-height:1.55; overflow-wrap:anywhere;
 }
-
-section.home .head h4 {
-    font-size: 1.3rem;
-    font-weight: 500;
-    color: var(--title-color);
+.dark .admin-office { --positive:#a2dda1; --comparison:#f5c37a; }
+.admin-office :is(button,summary){cursor:pointer}
+.admin-office :is(a,button,summary):focus-visible {outline:2px solid var(--office-muted);outline-offset:-3px}
+.admin-office small {color:var(--office-muted);font-size:15px}
+.admin-office h2 {font-size:23px;font-weight:800}
+.admin-office h3 {font-size:18px;font-weight:700}
+.admin-office .office-search {width:min(340px,100%);min-height:46px;border-color:#89958c}
+.admin-office .office-heading {margin-bottom:12px}
+.admin-link {display:inline-flex;align-items:center;gap:8px;min-height:36px;color:var(--positive);font-weight:700}
+.admin-link:hover {text-decoration:underline}
+.admin-panel {border:1px solid var(--office-line);border-radius:16px;background:var(--office-surface);min-width:0;color:var(--office-text);overflow:hidden}
+.admin-panel.empty {padding:32px;text-align:center}
+.queue-head,.queue-foot {display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px}
+.admin-office .office-tabs {margin:0;gap:2px}
+.admin-office .office-tabs button {font-size:16px;padding:9px 13px}
+.queue-counts,.trend-metrics {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+.queue-counts button {display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--office-surface);border-radius:12px;border:1px solid var(--office-line);font-weight:700;text-align:right}
+.queue-counts button[aria-pressed=true] {background:var(--office-dark);color:#fff}
+.queue-counts button:focus-visible {outline-color:var(--office-accent)}
+.queue-counts button:hover {border-color:var(--office-muted)}
+.queue-counts b,.trend-metrics b {font-size:29px;line-height:1.3;font-weight:800}
+.queue-status {min-height:16px;color:var(--positive)}
+.queue-status:not(:empty) {padding-block:12px}
+.queue-grid {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);gap:18px;align-items:start}
+.queue-list>button {display:grid;align-items:center;width:100%;padding:18px 16px;gap:12px;grid-template-columns:1fr 1.55fr auto 20px;text-align:right;border-inline-start:4px solid transparent;border-bottom:1px solid var(--office-line)}
+.queue-list>button:hover,.trend-metrics button:hover {background:var(--office-soft)}
+.queue-list>button[aria-pressed=true] {background:var(--office-soft);border-inline-start-color:var(--positive)}
+.queue-list strong {font-weight:800}
+.queue-foot {padding:13px 16px;margin:0}
+.queue-detail,.queue-sheet {padding:20px 22px}
+.queue-detail {position:sticky;top:12px}
+.queue-sheet {margin:auto auto 0;max-height:90dvh;width:100%;overflow:auto;overscroll-behavior:contain;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.queue-sheet::backdrop {background:#0d211c85}
+body:has(.queue-sheet[open]) {overflow:hidden}
+.queue-sheet>button {float:left;width:44px;height:44px;display:grid;place-items:center}
+.reason {border-top:1px solid var(--office-line);margin-block:10px;padding-top:4px}
+.reason>summary {color:var(--positive)}
+.next-step {background:var(--office-soft);padding:12px 15px;border-radius:11px;margin-block:13px}
+.reason .office-primary {width:100%}
+.admin-office summary {padding-block:9px;font-weight:700}
+.admin-trends {margin-top:26px}
+.trend-metrics {grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+.trend-metrics button {text-align:right;padding:16px 20px;border-inline-end:1px solid var(--office-line);border-bottom:3px solid transparent;font-weight:700}
+.trend-metrics button[aria-pressed=true] {background:var(--office-soft);border-bottom-color:var(--office-accent)}
+.trend-metrics b {display:block;margin-block:4px}
+.trend-metrics small[data-good=true] {color:var(--positive)}
+.trend-body {display:grid;align-items:center;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px;border-block:1px solid var(--office-line);padding:20px}
+.trend-body>div {min-width:0}
+.trend-body p {margin-block:10px}
+.legend {display:flex;gap:12px;font-size:15px;margin-bottom:8px;color:var(--positive);font-weight:700}
+.legend span+span {color:var(--comparison)}
+.admin-trends details {padding:4px 20px 8px;overflow:auto}
+.admin-trends table {width:100%;text-align:right;font-variant-numeric:tabular-nums}
+.admin-trends :is(th,td) {padding:8px;border-bottom:1px solid var(--office-line)}
+.admin-trends>.admin-link {margin-top:14px}
+@media(max-width:1120px){
+  .queue-counts button {padding:10px;gap:7px;font-size:15px}
+  .queue-list>button {grid-template-columns:1fr auto 16px;gap:3px 8px;padding:12px}
+  .queue-list>button span {grid-row:2;grid-column:1/-1}
+  .queue-list>button small {grid-row:1;grid-column:2}
 }
-
-section.home .head a.icon {
-    padding: 12px;
-    background-color: var(--opacity-color);
-    border-radius: 8px;
-    cursor: pointer;
+@media(max-width:900px){
+  .queue-grid,.trend-body {grid-template-columns:1fr}
+  .queue-detail {display:none}
+  .queue-counts {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .trend-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .queue-list>button[aria-pressed=true] {background:transparent;border-inline-start-color:transparent}
 }
-
-section.home .head a.icon svg {
-    color: var(--title-color);
-}
-
-section.home .custom-card{
-    height: 100%;
+@media(max-width:620px){
+  .admin-office {font-size:16px;padding-top:15px}
+  .admin-office .office-heading {gap:12px}
+  .admin-office .office-heading h1 {font-size:29px;letter-spacing:-.6px}
+  .admin-office .office-search {width:100%}
+  .admin-office h2 {font-size:20px}
+  .admin-office .office-tabs button {padding:7px 8px;font-size:15px}
+  .queue-counts {grid-template-columns:1fr 1fr;gap:6px}
+  .queue-counts button {font-size:14px;padding:8px}
+  .queue-counts button:first-child {grid-column:1/-1}
+  .queue-counts b,.trend-metrics b {font-size:23px}
+  .trend-metrics button {padding:10px;font-size:15px}
+  .admin-office small {font-size:14px}
+  .admin-trends details,.trend-body {padding:12px}
+  .admin-trends :is(th,td) {padding:5px;font-size:14px}
 }

@@ -39,6 +39,39 @@ public class OfficeWorkspaceTests
     }
 
     [Fact]
+    public async Task Recent_active_cases_are_filtered_before_pagination()
+    {
+        await using var db = OpenDatabase();
+        var lawyer = Guid.NewGuid();
+        var type = new CaseType { Title = "مدني" };
+        db.AddRange(Enumerable.Range(0,11).Select(i => new Case {
+            LawyerId = lawyer, Title = "ملف " + i, Number = i.ToString(), CaseType = type,
+            Created = DateTime.UtcNow.AddDays(-i), IsActive = i == 10
+        }));
+        await db.SaveChangesAsync();
+        var service = new CaseService(UsingDatabase(db), NullLogger<CaseService>.Instance);
+        var page = await service.GetAllAsync(1,10,lawyer,true,null,default);
+        page.Data!.Data.Should().ContainSingle().Which.Number.Should().Be("10");
+    }
+
+    [Fact]
+    public async Task Roll_returns_only_scheduled_sessions_for_the_Cairo_day()
+    {
+        await using var db = OpenDatabase();
+        var lawyer = new LawyerProfile { ApplicationUser = new ApplicationUser { FullName = "محام" } };
+        var file = new Case { Number = "1", Title = "ملف", Lawyer = lawyer };
+        var midnight = new DateTimeOffset(2026, 12, 12, 22, 0, 0, TimeSpan.Zero);
+        SessionAgendaItem Session(int minute, AgendaStatus status = AgendaStatus.Scheduled) =>
+            new() { Case = file, CourtName = "محكمة", Date = midnight.AddMinutes(minute), Status = status };
+        var first = Session(0);
+        db.AddRange(first, Session(-1), Session(1440), Session(1, AgendaStatus.Completed),
+            Session(2, AgendaStatus.Cancelled), Session(3, AgendaStatus.Postponed));
+        await db.SaveChangesAsync();
+        var result = await new AgendaService(db).GetAgendaRollAsync(new DateTime(2026, 12, 13), lawyer.Id);
+        result.Data.Should().ContainSingle().Which.Id.Should().Be(first.Id);
+    }
+
+    [Fact]
     public async Task Weekly_agenda_returns_case_labels_only_for_the_owning_office()
     {
         await using var db = OpenDatabase();
@@ -155,6 +188,10 @@ public class OfficeWorkspaceTests
         (await cases.AppendFactsAsync(record.Id, "واقعة جديدة", lawyer, default, reviewedPages)).Succeeded.Should().BeTrue();
         var onlyOwned = await service.GetDocumentsAsync(lawyer, record.Id, "", 1, 10, default);
         onlyOwned.Data!.TotalRecords.Should().Be(2);
+        (await service.GetDocumentsAsync(lawyer, record.Id, "", 1, 10, default, "مراجع")).Data!.TotalRecords.Should().Be(1);
+        (await service.GetDocumentsAsync(lawyer, record.Id, "", 1, 10, default, "خطاب")).Data!.TotalRecords.Should().Be(1);
+        (await service.GetDocumentsAsync(other, record.Id, "", 1, 10, default, "مراجع")).Data!.TotalRecords.Should().Be(0);
+        (await service.GetDocumentsAsync(lawyer, Guid.NewGuid(), "", 1, 10, default, "خطاب")).Data!.TotalRecords.Should().Be(0);
         (await service.GetDocumentsAsync(other, record.Id, "", 1, 10, default)).Data!.TotalRecords.Should().Be(0);
         (await service.GetDocumentAsync(other, attached.Data, default)).Should().BeNull();
         (await service.GetDocumentAsync(lawyer, attached.Data, default))!.Content.Should().Equal(attachment);

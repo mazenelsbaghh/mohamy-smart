@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
-const isDate = (value: string) => Number.isFinite(Date.parse(value));
+import { validAppointmentTime as isDate, appointmentInstant } from './agendaDates';
 const startDate = (requiredMessage: string) => z.string().min(1, requiredMessage)
   .refine(value => !value || isDate(value), 'أدخل تاريخ ووقت البداية بشكل صحيح');
 const endDate = z.string().refine(value => !value || isDate(value), 'أدخل تاريخ ووقت النهاية بشكل صحيح').nullable().optional();
 const endIsAfterStart = (data: { date: string; endDate?: string | null }) =>
-  !data.endDate || !isDate(data.date) || !isDate(data.endDate) || Date.parse(data.endDate) >= Date.parse(data.date);
+  !data.endDate || !isDate(data.date) || !isDate(data.endDate) || appointmentInstant(data.endDate) >= appointmentInstant(data.date);
 const dateOrderError = { message: 'وقت النهاية لا يمكن أن يكون قبل البداية', path: ['endDate'] };
 
 export const sessionSchema = z.object({

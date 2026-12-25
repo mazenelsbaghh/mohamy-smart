@@ -31,7 +31,7 @@ const RulingStep3DefectsEvaluation = ({ nextStep, selectedFacts }: TRulingStep3P
  parseResult: parseWorkflowJobResult,
  caseId: caseId as string,
  stepType:'RulingAnalysisDefectEvaluation',
- autoSubmit: Boolean(reasonsAnalysis), // Only run if Phase 2 is done
+ autoSubmit: !defectsEvaluation && Boolean(reasonsAnalysis), // Only run if Phase 2 is done
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 3, result: parsed })),
  });
@@ -45,11 +45,11 @@ const RulingStep3DefectsEvaluation = ({ nextStep, selectedFacts }: TRulingStep3P
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
- title={defectsEvaluation ? "تحليل عيوب ومثالب الحكم" : undefined}
+ title={defectsEvaluation ? "العيوب المحتملة في الحكم" : undefined}
  sidebar={defectsEvaluation ? (
  <>
  <AnalysisStageSidebarCard
- label="العيوب المذكورة في النتيجة"
+ label="عدد العيوب المحتملة"
  value={hasEvaluation ? findings.length.toLocaleString('ar-EG') : 'التقييم غير متاح'}
  valueClassName={hasEvaluation ? 'text-5xl' : 'text-xl'}
  />

@@ -5,6 +5,9 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('../../APIs/api', () => ({ default: http }));
+
 const mockDispatch = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve({ id: 42 }), type: 'mock/dispatch' });
 
 vi.mock('../reduxHooks', () => ({
@@ -80,6 +83,7 @@ function mockRootState() {
     ..._adminComplaintOverrides,
   };
   return {
+    auth: { user: { userId: 'lawyer-1' } },
     cases: { singleCase: null },
     aiJobs: { jobs: {}, submissions: {}, loading: 'idle' as const, error: null, activeRunId: null, ...(_aiJobsOverrides ?? {}) },
     adminComplaint,
@@ -185,6 +189,7 @@ const mockThunks = {
 describe('useWorkflowOrchestrator lifecycle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    http.get.mockResolvedValue({ data: { data: null } });
     mockThunks.saveDraftStep.mockReset();
     mockDispatch.mockReturnValue({ unwrap: () => Promise.resolve({ id: 42 }), type: 'mock/dispatch' });
     _adminComplaintOverrides = null;
@@ -392,114 +397,50 @@ describe('useWorkflowOrchestrator lifecycle', () => {
     });
   });
 
-  it('stopping auto-run cancels a scheduled advance after a job completes', async () => {
-    _adminComplaintOverrides = { workflowId: 10, currentAccessibleStep: 1, runId: 'run-stop', outputs: {} };
-    _aiJobsOverrides = { activeRunId: 'run-stop' };
+  it('pausing a server execution leaves its current job in place and never advances locally', async () => {
+    _adminComplaintOverrides = { caseId: 'case-123', workflowId: 10, runId: 'run-stop' };
     const { useWorkflowOrchestrator } = await import('../useWorkflowOrchestrator');
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <MemoryRouter initialEntries={['/cases/case-123/document-selection/admin-complaint']}>
-        <Routes>
-          <Route path="/cases/:id/document-selection/admin-complaint" element={children} />
-        </Routes>
+        <Routes><Route path="/cases/:id/document-selection/admin-complaint" element={children} /></Routes>
       </MemoryRouter>
     );
-    const resetWorkflow = () => ({ type: 'test/resetWorkflow' });
-    const { result, rerender } = renderHook(() => useWorkflowOrchestrator({
-      sliceSelector,
-      thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
-      restoreSnapshot: vi.fn(),
-      resetWorkflow,
-      workflowPrefix: 'adminComplaint',
-      maxSteps: 2,
-      steps: [{ id: 0, label: 'Facts', icon: null }, { id: 1, label: 'Analysis', icon: null }],
-      autoRunStepMap: { 1: 'GenerateDefenses' },
+    const current = { id: 'execution', state: 'Running', step: 1, pending: true };
+    http.get.mockImplementation(async () => ({ data: { data: { ...current } } }));
+    http.post.mockImplementation(async () => {
+      current.state = 'Paused';
+      return { data: { data: { ...current } } };
+    });
+    const { result } = renderHook(() => useWorkflowOrchestrator({
+      sliceSelector, thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
+      restoreSnapshot: vi.fn(), resetWorkflow: () => ({ type: 'test/resetWorkflow' }),
+      workflowPrefix: 'admin-complaint', maxSteps: 2, steps: [],
     }), { wrapper });
-
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    vi.useFakeTimers();
-    try {
-      act(() => result.current.startAutoRun());
-      _aiJobsOverrides = {
-        activeRunId: 'run-stop',
-        jobs: {
-          GenerateDefenses: { status: 'Completed', resultJson: '{}', caseId: 'case-123', runId: 'run-stop' },
-        },
-      };
-      rerender();
-      expect(result.current.autoRunCompletedSteps).toContain(1);
-      act(() => result.current.stopAutoRun());
-      await act(() => vi.advanceTimersByTimeAsync(300));
-
-      expect(result.current.active).toBe(1);
-      expect(mockThunks.advanceStage).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    await waitFor(() => expect(result.current.server.run?.state).toBe('Running'));
+    await act(() => result.current.server.submit('pause'));
+    expect(result.current.server.run).toMatchObject({ state: 'Paused', pending: true, step: 1 });
+    expect(http.post).toHaveBeenCalledWith('/workflow-executions/execution/pause', {});
+    expect(mockThunks.advanceStage).not.toHaveBeenCalled();
   });
 
-  it('automatic retry resumes auto-run after a failed job starts processing again', async () => {
-    _adminComplaintOverrides = {
-      workflowId: 10,
-      currentAccessibleStep: 1,
-      runId: 'run-retry-1',
-      outputs: {},
-      status: 'InProgress',
-    };
-    const failedJob = {
-      id: 'job-retry-1',
-      caseId: 'case-123',
-      stepType: 'GenerateDefenses',
-      status: 'Failed',
-      resultJson: null,
-      errorMessage: 'Temporary model response failure',
-      createdAt: new Date().toISOString(),
-      completedAt: null,
-      runId: 'run-retry-1',
-    };
-    _aiJobsOverrides = { jobs: { GenerateDefenses: failedJob }, activeRunId: 'run-retry-1' };
-
-    const store = makeStore();
-    const { useWorkflowOrchestrator } = await import('../useWorkflowOrchestrator');
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <Provider store={store}>
-        <MemoryRouter initialEntries={['/workflows/admin-complaint/case-123']}>
-          <Routes>
-            <Route path="/workflows/admin-complaint/:id" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </Provider>
-    );
-
-    const { result, rerender } = renderHook(
-      () => useWorkflowOrchestrator({
-        sliceSelector,
-        thunks: mockThunks as unknown as import('../useWorkflowOrchestrator').IWorkflowThunks,
-        restoreSnapshot: vi.fn(),
-        resetWorkflow: () => ({ type: 'test/resetWorkflow' }),
-        workflowPrefix: 'adminComplaint',
-        maxSteps: 2,
-        steps: [{ id: 1, label: 'Step 1', icon: null }],
-        autoRunStepMap: { 1: 'GenerateDefenses' },
-      }),
-      { wrapper },
-    );
-
-    act(() => {
-      result.current.setActive(1);
-      result.current.startAutoRun(1);
+  it('resumes after failure from the saved server cursor without creating a new execution', async () => {
+    const { useServerWorkflow } = await import('../useServerWorkflow');
+    const current = { id: 'existing', state: 'Failed', step: 3, points: 2, selection: { selectedFacts: ['selected', 'answer'] } };
+    http.get.mockImplementation(async () => ({ data: { data: { ...current } } }));
+    http.post.mockImplementation(async () => {
+      current.state = 'Running';
+      return { data: { data: { ...current } } };
     });
-    await waitFor(() => expect(result.current.autoRunFailedStep).toBe(1));
-
-    _aiJobsOverrides = {
-      jobs: { GenerateDefenses: { ...failedJob, status: 'Processing' } },
-      activeRunId: 'run-retry-1',
-    };
-    rerender();
-
-    await waitFor(() => {
-      expect(result.current.autoRunFailedStep).toBeNull();
-      expect(result.current.isAutoRunning).toBe(true);
-    });
+    const restored = vi.fn();
+    const { result } = renderHook(() => useServerWorkflow({
+      owner: 'lawyer', caseId: 'case', runId: 'version', route: 'admin-complaint', selectedFacts: [],
+      factsReady: true, setSelectedFacts: restored, refresh: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.run?.state).toBe('Failed'));
+    expect(restored).toHaveBeenCalledWith(['selected', 'answer']);
+    await act(() => result.current.submit('resume'));
+    expect(result.current.run).toMatchObject({ state: 'Running', step: 3, points: 2 });
+    expect(http.post).toHaveBeenCalledWith('/workflow-executions/existing/resume', {});
   });
 
   it('resume should hydrate saved stage instead of applying stale cached tabs', async () => {

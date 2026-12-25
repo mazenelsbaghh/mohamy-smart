@@ -4,7 +4,8 @@ using Lawyer.Application.IServices;
 using Lawyer.Core.Enum;
 using Lawyer.Core.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
+using Lawyer.Application.Services.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using Lawyer.Application.Services.Workflows;
@@ -13,20 +14,22 @@ namespace Lawyer.Application.Services
 {
     public class AiModelConfigService : IAiModelConfigService
     {
-        private const string AllConfigsCacheKey = "AllAiModelConfigs";
         private const string Gemini35FlashDocumentationUrl = "https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash";
         private const string Gemini35FlashPricingNotes = "Paid tier: input $1.50/1M tokens, output including thinking tokens $9.00/1M tokens. Context caching $0.15/1M tokens plus $1.00/1M tokens/hour storage. Google Search and Maps grounding: free tier unavailable; paid tier includes 5,000 prompts/month free shared across Gemini 3 then $14/1,000 search queries. Used to improve products: free tier yes, paid tier no.";
         private readonly IApplicationDbContext _db;
-        private readonly IMemoryCache _cache;
+        private readonly OpenAiModelCatalog _catalog;
+        private readonly string _defaultModel;
         private readonly ILogger<AiModelConfigService> _logger;
 
         public AiModelConfigService(
             IApplicationDbContext db,
-            IMemoryCache cache,
+            OpenAiModelCatalog catalog,
+            IConfiguration configuration,
             ILogger<AiModelConfigService> logger)
         {
             _db = db;
-            _cache = cache;
+            _catalog = catalog;
+            _defaultModel = configuration["Gemini:Model"] ?? "gemini-3.5-flash";
             _logger = logger;
         }
 
@@ -34,16 +37,13 @@ namespace Lawyer.Application.Services
         {
             try
             {
-                if (_cache.TryGetValue(AllConfigsCacheKey, out List<AiStageModelConfigDto>? cached) && cached != null)
-                    return Result<List<AiStageModelConfigDto>>.Success(cached);
-
                 var configs = await _db.AiStageModelConfigs.AsNoTracking().ToListAsync(cancellationToken);
                 var configMap = configs.ToDictionary(c => c.StepType);
 
                 var result = PipelineRegistry.GetAllIncludedStages().Select(sd =>
                 {
                     configMap.TryGetValue(sd.StepType, out var config);
-                    var modelIdentifier = config?.ModelIdentifier ?? "gemini-3.5-flash";
+                    var modelIdentifier = config?.ModelIdentifier ?? _defaultModel;
                     return new AiStageModelConfigDto(
                         (int)sd.StepType,
                         sd.StepType.ToString(),
@@ -55,8 +55,6 @@ namespace Lawyer.Application.Services
                         config?.UpdatedBy
                     );
                 }).ToList();
-
-                _cache.Set(AllConfigsCacheKey, result, TimeSpan.FromHours(1));
 
                 return Result<List<AiStageModelConfigDto>>.Success(result);
             }
@@ -70,7 +68,7 @@ namespace Lawyer.Application.Services
         public async Task<Result<List<AiStageModelConfigDto>>> UpdateConfigsAsync(
             UpdateAiModelConfigRequest request, string adminEmail, CancellationToken cancellationToken)
         {
-            var validationError = ValidateUpdateRequest(request);
+            var validationError = await ValidateUpdateRequestAsync(request, cancellationToken);
             if (validationError != null)
                 return Result<List<AiStageModelConfigDto>>.Error(HttpStatusCode.BadRequest, validationError);
 
@@ -106,13 +104,6 @@ namespace Lawyer.Application.Services
                 }
 
                 await _db.SaveChangesAsync(cancellationToken);
-
-                foreach (var item in request.Configs)
-                {
-                    var cacheKey = $"AiModelConfig_{item.StepType}";
-                    _cache.Remove(cacheKey);
-                }
-                _cache.Remove(AllConfigsCacheKey);
 
                 _logger.LogInformation("AI model configurations updated by {Admin}", adminEmail);
 
@@ -151,13 +142,19 @@ namespace Lawyer.Application.Services
             return Result<List<AiStageInfoDto>>.Success(stages);
         }
 
-        private string? ValidateUpdateRequest(UpdateAiModelConfigRequest request)
+        private async Task<string?> ValidateUpdateRequestAsync(UpdateAiModelConfigRequest request, CancellationToken ct)
         {
             if (request.Configs == null || request.Configs.Count == 0)
                 return "قائمة الإعدادات فارغة";
 
-            var validStepTypes = Enum.GetValues<AiStepType>().Cast<int>().ToHashSet();
-            var validModels = AiModelTypeExtensions.ValidModelIdentifiers;
+            var validStepTypes = PipelineRegistry.GetAllIncludedStages().Select(s => (int)s.StepType).ToHashSet();
+            var validModels = AiModelTypeExtensions.ValidModelIdentifiers.ToHashSet(StringComparer.Ordinal);
+            if (request.Configs.Any(c => OpenAiModelCatalog.IsTextModel(c.ModelIdentifier)))
+            {
+                var status = await _catalog.StatusAsync(ct);
+                if (!status.Configured) return "أضف مفتاح OpenAI أولًا.";
+                validModels.UnionWith(status.Models.Where(OpenAiModelCatalog.IsTextModel));
+            }
 
             foreach (var item in request.Configs)
             {
@@ -165,7 +162,7 @@ namespace Lawyer.Application.Services
                     return $"قيمة مرحلة غير صالحة: {item.StepType}";
 
                 if (!validModels.Contains(item.ModelIdentifier))
-                    return $"قيمة نموذج غير صالحة: {item.ModelIdentifier}";
+                    return "النموذج غير متاح. حدّث قائمة النماذج واختر نموذجًا متاحًا.";
             }
 
             var duplicates = request.Configs.GroupBy(c => c.StepType).Where(g => g.Count() > 1).ToList();

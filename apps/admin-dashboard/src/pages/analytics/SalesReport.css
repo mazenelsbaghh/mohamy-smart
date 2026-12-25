@@ -1,0 +1,10 @@
+.sales-report{display:grid;gap:1rem;margin-block:1.25rem;min-width:0;overflow-wrap:anywhere}
+.sales-report header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+.sales-report h3{font-weight:800;font-size:1.15rem;margin-top:.75rem}
+.sales-line{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;padding-top:.75rem;border-top:1px solid var(--office-line)}
+.sales-line strong,.sales-line b{display:block;font-weight:800;color:var(--office-text)}
+.sales-line strong{font-size:1.32rem}
+.sales-line a:hover{text-decoration:underline}
+.sales-report p,.sales-line{color:var(--office-muted);line-height:1.65}
+.sales-report .office-field{width:min(100%,24rem)}
+@media(max-width:600px){.sales-line{grid-template-columns:repeat(2,minmax(0,1fr))}.sales-line strong{font-size:1.1rem}}

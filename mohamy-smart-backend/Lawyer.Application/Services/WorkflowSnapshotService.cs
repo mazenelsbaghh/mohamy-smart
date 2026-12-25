@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -156,16 +157,48 @@ namespace Lawyer.Application.Services
             }
         }
 
-        private static WorkflowSnapshotDto MapToDto(WorkflowSnapshot s) => new()
+        private static WorkflowSnapshotDto MapToDto(WorkflowSnapshot s)
         {
-            Id = s.Id,
-            CaseId = s.CaseId,
-            WorkflowType = s.WorkflowType,
-            OutputsJson = s.OutputsJson,
-            CurrentStep = s.CurrentStep,
-            Label = s.Label,
-            CreatedAt = s.CreatedAt,
-        };
+            var legacy = SmartAnalysis.DefenseSnapshot.ReadLegacy(s.WorkflowType, s.OutputsJson);
+            return new()
+            {
+                Id = s.Id,
+                CaseId = s.CaseId,
+                WorkflowType = SmartAnalysis.DefenseSnapshot.NormalizeType(s.WorkflowType),
+                OutputsJson = legacy?.OutputsJson ?? (s.WorkflowType == Workflows.WorkflowPlan.Statement
+                    ? NormalizeStatement(s.OutputsJson) : s.OutputsJson),
+                CurrentStep = legacy?.CurrentStep ?? s.CurrentStep,
+                Label = s.Label,
+                CreatedAt = DateTime.SpecifyKind(s.CreatedAt, DateTimeKind.Utc),
+            };
+        }
+
+        /// <summary>Server copies used .NET property names and a wrapped draft, which the dashboard cannot read.</summary>
+        private static string NormalizeStatement(string outputsJson)
+        {
+            static JsonNode? CamelCase(JsonNode? node) => node switch
+            {
+                JsonObject item => new JsonObject(item.Select(x =>
+                    KeyValuePair.Create(JsonNamingPolicy.CamelCase.ConvertName(x.Key), CamelCase(x.Value)))),
+                JsonArray items => new JsonArray(items.Select(CamelCase).ToArray()),
+                _ => node?.DeepClone()
+            };
+
+            try
+            {
+                if (JsonNode.Parse(outputsJson) is not JsonObject outputs) return outputsJson;
+                var draft = outputs["7"] as JsonObject;
+                if (draft == null && !outputs.Any(x => x.Value is JsonObject step && step.Any(p => char.IsUpper(p.Key[0]))))
+                    return outputsJson;
+                var result = (JsonObject)CamelCase(outputs)!;
+                if (result["7"]?["draftHtml"] is JsonValue html) result["7"] = html.DeepClone();
+                return result.ToJsonString();
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IndexOutOfRangeException)
+            {
+                return outputsJson;
+            }
+        }
 
         private async Task<HashSet<string>> ResolveSnapshotOwnerIdsAsync(string lawyerId, CancellationToken ct)
         {

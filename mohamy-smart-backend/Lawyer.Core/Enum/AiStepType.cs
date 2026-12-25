@@ -19,6 +19,7 @@ namespace Lawyer.Core.Enum
         Ocr = 20,
         ClarifyFacts = 21,
         DocumentCaseAnalysis = 22,
+        WorkflowReview = 23,
 
         Chat = 30,
 

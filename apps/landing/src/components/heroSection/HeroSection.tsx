@@ -1,90 +1,43 @@
 'use client';
+
 import './HeroSection.css';
 import Image from 'next/image';
-import Container from '../ui/Container';
+import { useRef } from 'react';
+import { IoArrowBackOutline, IoCloseOutline, IoExpandOutline } from 'react-icons/io5';
+import dashboard from '../../../public/images/office-dark.png';
 
-import { Chip } from '@heroui/react';
+const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078';
+const description = 'مثال من مكتب المحامي يعرض مواعيد اليوم وآخر القضايا ببيانات تجريبية';
 
-import { IoArrowBackOutline } from 'react-icons/io5';
-
-import dashboard from '../../../public/images/dashboard.png';
-
-import { motion, useScroll, useTransform, Variants } from "framer-motion";
-
-const containerVariants: Variants = {
-    hidden: { opacity: 0 },
-    visible: {
-        opacity: 1,
-        transition: {
-            staggerChildren: 0.15,
-            delayChildren: 0.1
-        }
-    }
-};
-
-const itemVariants: Variants = {
-    hidden: { opacity: 0, y: 30 },
-    visible: { 
-        opacity: 1, y: 0, 
-        transition: { duration: 0.8, ease: [0.16, 1, 0.3, 1] } // Custom easing for premium feel
-    }
-};
-
-const HeroSection = () => {
-    const { scrollY } = useScroll();
-    // Move the image slightly down as user scrolls down for a subtle parallax effect
-    const imageY = useTransform(scrollY, [0, 800], [0, 120]);
-    const imageOpacity = useTransform(scrollY, [0, 600], [1, 0.8]);
-
+export default function HeroSection() {
+    const preview = useRef<HTMLDialogElement>(null);
     return (
-        <section id='hero-section' className='hero-section py-40 relative flex items-center min-h-[100vh]' aria-label="القسم الرئيسي">
-            <span className='shadow' aria-hidden="true"></span>
-            <span className='shadow' aria-hidden="true"></span>
-            <Container>
-                <motion.div 
-                    className="text-box"
-                    variants={containerVariants}
-                    initial="hidden"
-                    animate="visible"
-                >
-                    <motion.div variants={itemVariants}>
-                        <Chip className='py-4 px-8 bg-[#1B1B1B]' color="warning" variant="bordered">
-                            محامي سمارت
-                        </Chip>
-                    </motion.div>
-                    <motion.h1 variants={itemVariants}>
-                        من مستند القضية إلى مسودة مذكرة دفاع
-                    </motion.h1>
-                    <motion.p variants={itemVariants}>ارفع المستند، راجع الوقائع، وجهّز نسخة Word من ملف القضية.</motion.p>
-
-                    <motion.div className='hero-btns' variants={itemVariants}>
-                        <a href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/sign-up`} className='main-btn'>
-                            سجل معانا
-                            <IoArrowBackOutline aria-hidden="true" />
+        <section id="hero-section" className="hero-section" aria-labelledby="hero-title">
+            <div className="hero-layout">
+                <div className="hero-copy">
+                    <div className="hero-brand">محامي سمارت</div>
+                    <h1 id="hero-title"><span>مكتبك وقضاياك</span> في مكان واحد</h1>
+                    <p>تابع جلساتك وأتعابك، وراجع وقائع القضية من مستنداتك، وجهّز مسودة دفاعك بمساعدة الذكاء الاصطناعي.</p>
+                    <div className="hero-actions">
+                        <a href={dashboardUrl + '/auth/sign-up'} className="main-btn">
+                            إنشاء حساب <IoArrowBackOutline aria-hidden />
                         </a>
-                        <a href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/login`} className='login-btn-hero'>
+                        <a href={dashboardUrl + '/auth/login'} className="hero-login">
                             تسجيل الدخول
                         </a>
-                    </motion.div>
-                </motion.div>
-            </Container>
-            <div className="image-box">
-                <motion.div className="frame"
-                    style={{ y: imageY, opacity: imageOpacity }}
-                    initial={{ rotateX: -20, scale: 0.9, y: 100 }}
-                    animate={{ rotateX: -10, scale: 1, y: 0 }}
-                    whileHover={{ 
-                        rotateX: 0, 
-                        scale: 1.15,
-                        transition: { duration: 0.6, ease: [0.16, 1, 0.3, 1] } 
-                    }}
-                    transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1], delay: 0.2 }}
-                >
-                    <Image src={dashboard} alt='واجهة لوحة تحكم منصة محامي سمارت لإدارة القضايا' priority />
-                </motion.div>
+                    </div>
+                </div>
+                <button type="button" className="hero-preview" aria-label="تكبير صورة مكتب المحامي"
+                    aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
+                    <Image src={dashboard} alt={description} priority />
+                    <span><IoExpandOutline size={22} aria-hidden /></span>
+                </button>
             </div>
+            <dialog ref={preview} aria-label="معاينة مكتب المحامي" className="hero-zoom"
+                onClick={event => { if (event.target === event.currentTarget) preview.current?.close(); }}>
+                <button type="button" onClick={() => preview.current?.close()} aria-label="إغلاق المعاينة"><IoCloseOutline size={30} /></button>
+                <div><Image src={dashboard} alt={description} /></div>
+            </dialog>
         </section>
     );
-};
-
-export default HeroSection;
+}

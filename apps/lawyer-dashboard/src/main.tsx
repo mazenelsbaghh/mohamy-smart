@@ -11,12 +11,16 @@ import { ErrorBoundary } from '@mohamy/shared-ui';
 import { fetchCsrfToken } from './APIs/api';
 
 import * as Sentry from "@sentry/react";
+import { safeBreadcrumb, withoutCaseText } from './utils/sentryPrivacy';
 
 Sentry.init({
   dsn: import.meta.env.VITE_SENTRY_DSN,
   sendDefaultPii: false,
   environment: import.meta.env.VITE_SENTRY_ENVIRONMENT || 'development',
-  tracesSampleRate: 1.0, 
+  tracesSampleRate: 0.1,
+  beforeSend: withoutCaseText,
+  beforeSendTransaction: withoutCaseText,
+  beforeBreadcrumb: safeBreadcrumb,
 });
 
 // CSRF token bootstrap with exponential backoff (max 3 attempts: 0ms, 500ms, 1500ms)

@@ -14,7 +14,7 @@
     "test": "turbo run test"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24.0.0"
   },
   "devDependencies": {
     "openapi-typescript-codegen": "^0.30.0",

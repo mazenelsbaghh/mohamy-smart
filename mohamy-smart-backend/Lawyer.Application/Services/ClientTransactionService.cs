@@ -27,7 +27,7 @@ namespace Lawyer.Application.Services
             {
                 var items = await _unitOfWork.Repository<ClientTransaction>()
                     .AsQueryable()
-                    .Where(t => t.ClientId == clientId)
+                    .Where(t => t.ClientId == clientId && t.IsActive && t.VoidReason == null)
                     .OrderByDescending(t => t.TransactionDate)
                     .Select(t => new ClientTransactionDto
                     {

@@ -1,207 +1,84 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Download } from 'lucide-react';
-import { format, isValid, parseISO } from 'date-fns';
-import { ar } from 'date-fns/locale/ar';
+import { printOffice, statement } from '../../office/officePrint';
+import { useAppSelector } from '../../../hooks/reduxHooks';
+import { CashSummary, type Edit } from '../../office/LedgerTools';
+import { Link } from 'react-router-dom';
+import { Printer, Download } from 'lucide-react';
 import { sileo } from 'sileo';
 import { OfficeButton } from '../../../components/office/OfficeUI';
-import { useAppDispatch, useAppSelector } from '../../../hooks/reduxHooks';
-import {
-  thunkGetClientTransactions,
-  thunkCreateClientTransaction,
-  type TClientTransaction,
-} from '../../../redux/clientTransactions/clientTransactionSlice';
+import { Measures } from '../../office/Measures';
+import { cairoDay, dateLabel } from '../../office/officeQueue';
+import { categories, channels, money, remaining, totals, type Action, type Entry, type Fee } from '../../office/registerData';
 
-type Props = {
-  clientId: string;
-  clientName: string;
-};
+const accounts = ['الإيرادات','المصروفات','صافي الحركة'];
 
-function transactionDateLabel(value: string, pattern: string) {
-  const date = parseISO(value);
-  return isValid(date) ? format(date, pattern, { locale: ar }) : '';
+function receipt(row: Entry, office:string) {
+  printOffice(row.amount<0 ? 'إيصال رد دفعة' : row.income ? 'إيصال قبض' : 'إيصال صرف',
+    office + ' · ' + (row.clientName || 'حركة مكتب'), money(Math.abs(row.amount)) + ' · ' + row.description,
+    [{title:'رقم الحركة · ' + row.id,headers:['التاريخ','طريقة الدفع','التصنيف'],
+      rows:[[dateLabel(row.day),channels[row.channel ?? 'Cash'],categories[row.category ?? 'General']]]}]);
 }
 
-const numberFormat = new Intl.NumberFormat('en-US');
+async function exportRows(rows: Entry[], name: string) {
+  try {
+    const XLSX = await import('xlsx');
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['التاريخ','الموكل','البيان','النوع','المبلغ بالجنيه','رقم الحركة','طريقة الدفع','التصنيف','سبب الإلغاء'],
+      ...rows.map(r => [r.day, r.clientName || 'المكتب', r.description, r.income ? 'إيراد' : 'مصروف', r.amount, r.id,channels[r.channel ?? 'Cash'],categories[r.category ?? 'General'],r.voidReason ?? '']),
+      ...totals(rows).map((v,i) => ['', '', '', accounts[i], v]),
+    ]);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'كشف الحساب');
+    XLSX.writeFile(book, 'كشف_' + name + '_' + cairoDay(new Date()) + '.xlsx');
+  } catch { sileo.error({ title: 'تعذّر تصدير كشف الحساب' }); }
+}
 
-export default function FinancialsTab({ clientId, clientName }: Props) {
-  const dispatch = useAppDispatch();
-  const { transactions, loading, clientId: loadedId } = useAppSelector(state => state.clientTransactions);
-  const [showForm, setShowForm] = useState(false);
-  const [type, setType] = useState<TClientTransaction['type']>('Income');
-  const [amount, setAmount] = useState('');
-  const [description, setDescription] = useState('');
-  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState('');
-  const formId = useId();
-  const formTriggerRef = useRef<HTMLButtonElement>(null);
+function FileLink({ id }: { id?: string }) {
+  return id && <Link className="office-link" to={'/cases/' + id}>فتح القضية ←</Link>;
+}
 
-  useEffect(() => {
-    if (clientId) void dispatch(thunkGetClientTransactions({ clientId }));
-  }, [clientId, dispatch]);
-
-  const totalIncome = transactions.filter(tx => tx.type === 'Income').reduce((sum, tx) => sum + tx.amount, 0);
-  const totalExpense = transactions.filter(tx => tx.type === 'Expense').reduce((sum, tx) => sum + tx.amount, 0);
-  const balance = totalIncome - totalExpense;
-  const loadingTransactions = loadedId !== clientId || loading === 'pending' || loading === 'idle';
-
-  const closeForm = () => {
-    setShowForm(false);
-    setFormError('');
-    requestAnimationFrame(() => formTriggerRef.current?.focus());
-  };
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting) return;
-    const transactionAmount = Number(amount);
-    const transactionDescription = description.trim();
-    if (!transactionDescription || !Number.isFinite(transactionAmount) || transactionAmount <= 0) {
-      setFormError('اكتب وصف المعاملة ومبلغًا أكبر من صفر.');
-      return;
-    }
-
-    setSubmitting(true);
-    setFormError('');
-    try {
-      await dispatch(thunkCreateClientTransaction({
-        clientId,
-        type,
-        amount: transactionAmount,
-        description: transactionDescription,
-        transactionDate: new Date(transactionDate).toISOString(),
-      })).unwrap();
-      sileo.success({ title: 'تمت إضافة المعاملة بنجاح' });
-      setAmount('');
-      setDescription('');
-      closeForm();
-    } catch {
-      setFormError('تعذّر إضافة المعاملة. أعد المحاولة.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const exportToExcel = async () => {
-    try {
-      const XLSX = await import('xlsx');
-      const data = transactions.map(tx => ({
-        'النوع': tx.type === 'Income' ? 'دخل' : 'مصروف',
-        'المبلغ (ج.م)': tx.amount,
-        'الوصف': tx.description,
-        'التاريخ': transactionDateLabel(tx.transactionDate, 'yyyy/MM/dd'),
-      }));
-      const summary = [
-        { 'النوع': '', 'المبلغ (ج.م)': '', 'الوصف': '', 'التاريخ': '' },
-        { 'النوع': 'إجمالي الدخل', 'المبلغ (ج.م)': totalIncome, 'الوصف': '', 'التاريخ': '' },
-        { 'النوع': 'إجمالي المصروفات', 'المبلغ (ج.م)': totalExpense, 'الوصف': '', 'التاريخ': '' },
-        { 'النوع': 'الرصيد', 'المبلغ (ج.م)': balance, 'الوصف': '', 'التاريخ': '' },
-      ];
-      const worksheet = XLSX.utils.json_to_sheet([...data, ...summary]);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'كشف الحساب');
-      XLSX.writeFile(workbook, `كشف_حساب_${clientName}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
-      sileo.success({ title: 'تم تصدير الملف بنجاح' });
-    } catch {
-      sileo.error({ title: 'تعذّر تصدير الملف. أعد المحاولة.' });
-    }
-  };
-
-  return (
-    <section className="office-panel client-financial-panel" dir="rtl">
-      <div className="office-panel-head">
-        <h2>حسابات الموكل</h2>
-        {!loadingTransactions && loading !== 'failed' && (
-          <div className="client-financial-actions">
-            {transactions.length > 0 && <OfficeButton secondary icon={Download} onClick={() => void exportToExcel()}>تصدير</OfficeButton>}
-            <OfficeButton ref={formTriggerRef} aria-expanded={showForm} aria-controls={showForm ? formId : undefined} disabled={submitting}
-              secondary={showForm} onClick={() => showForm ? closeForm() : setShowForm(true)}>
-              {showForm ? 'إغلاق التسجيل' : 'تسجيل معاملة مالية'}
-            </OfficeButton>
-          </div>
-        )}
-      </div>
-      {loadingTransactions ? <p role="status">جارٍ تحميل سجل الموكل…</p> : loading === 'failed' ? (
-        <div className="office-choice-notice">
-          <p role="alert">تعذّر تحميل سجل المعاملات.</p>
-          <OfficeButton secondary onClick={() => dispatch(thunkGetClientTransactions({ clientId }))}>إعادة المحاولة</OfficeButton>
-        </div>
-      ) : (
-        <>
-          <dl className="office-data-pair client-financial-totals">
-            {([
-              ['الرصيد الصافي', balance],
-              ['إجمالي الدخل', totalIncome],
-              ['إجمالي المصروفات', totalExpense],
-            ] as const).map(([label, value]) => <div key={label}>
-              <dt>{label}</dt><dd><bdi>{numberFormat.format(value)}</bdi> ج.م</dd>
-            </div>)}
-          </dl>
-
-          {showForm && (
-            <form id={formId} className="office-reference-fields client-financial-form" aria-label="تسجيل معاملة مالية" onSubmit={handleSubmit}>
-              <div className="client-edit-grid">
-                <div className="office-field">
-                  <label htmlFor={`${formId}-type`}>النوع</label>
-                  <select id={`${formId}-type`} value={type} disabled={submitting}
-                    onChange={event => setType(event.currentTarget.value === 'Expense' ? 'Expense' : 'Income')}>
-                    <option value="Income">دخل</option>
-                    <option value="Expense">مصروف</option>
-                  </select>
-                </div>
-                <label className="office-field">
-                  المبلغ (ج.م)
-                  <input autoFocus type="number" value={amount} min="0.01" step="0.01" dir="ltr" required
-                    disabled={submitting} onChange={event => setAmount(event.currentTarget.value)}/>
-                </label>
-                <label className="office-field">
-                  الوصف
-                  <input value={description} maxLength={500} required disabled={submitting}
-                    onChange={event => setDescription(event.currentTarget.value)}/>
-                </label>
-                <label className="office-field">
-                  التاريخ
-                  <input type="date" value={transactionDate} dir="ltr" required disabled={submitting}
-                    onChange={event => setTransactionDate(event.currentTarget.value)}/>
-                </label>
-              </div>
-              {formError && <p className="client-edit-error" role="alert">{formError}</p>}
-              <div className="office-save-actions">
-                <OfficeButton type="submit" disabled={submitting}>{submitting ? 'جارٍ الحفظ…' : 'حفظ'}</OfficeButton>
-                <OfficeButton secondary onClick={closeForm} disabled={submitting}>إلغاء</OfficeButton>
-              </div>
-            </form>
-          )}
-
-          {transactions.length === 0 ? <p>لا توجد معاملات مالية.</p> : (
-            <div className="office-table-scroll office-records client-records">
-              <table role="table" className="office-table office-record-table" aria-label="سجل المعاملات المالية">
-                <thead role="rowgroup"><tr role="row">
-                  <th role="columnheader" scope="col">الوصف</th>
-                  <th role="columnheader" scope="col">النوع</th>
-                  <th role="columnheader" scope="col">المبلغ</th>
-                  <th role="columnheader" scope="col">التاريخ</th>
-                </tr></thead>
-                <tbody role="rowgroup">{transactions.map(tx => <tr role="row" key={tx.id}>
-                  <td role="cell" className="office-record-name"><strong>{tx.description}</strong></td>
-                  <td role="cell">
-                    <span className="office-record-label" aria-hidden>النوع</span>
-                    {tx.type === 'Income' ? 'دخل' : 'مصروف'}
-                  </td>
-                  <td role="cell">
-                    <span className="office-record-label" aria-hidden>المبلغ</span>
-                    <bdi>{numberFormat.format(tx.amount)}</bdi> ج.م
-                  </td>
-                  <td role="cell">
-                    <span className="office-record-label" aria-hidden>التاريخ</span>
-                    {transactionDateLabel(tx.transactionDate, 'd MMMM yyyy') || '—'}
-                  </td>
-                </tr>)}</tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  );
+export default function Finance({ fees, ledger, create, name, edit, all, revision, readOnly }: { readOnly?:boolean; edit:(e:Edit)=>void; all:boolean; revision:number; fees: Fee[]; ledger: Entry[]; create: (a:Action) => void; name?: string }) {
+  const office = useAppSelector(s => s.auth.user?.fullName) || 'محامي سمارت';
+  const today = cairoDay(new Date());
+  const agreed = fees.reduce((s, f) => s + Math.round(f.amount * 100), 0);
+  const paid = fees.reduce((s, f) => s + Math.round(f.paid * 100), 0);
+  const groups = new Map<string, Fee[]>();
+  for (const fee of fees) {
+    if (!groups.has(fee.agreementId)) groups.set(fee.agreementId, []);
+    groups.get(fee.agreementId)!.push(fee);
+  }
+  return <>
+    {name && (fees.length>0 || ledger.length>0) && <button type="button" className="office-link" onClick={()=>
+      printOffice('كشف حساب · '+name,office,'إجمالي الأتعاب '+money(agreed/100)+' · المدفوع '+money(paid/100)+' · المتبقي '+money((agreed-paid)/100),statement(fees,ledger))}>
+      <Printer size={17}/>طباعة كشف الحساب المعروض</button>}
+    <Measures items={[[ 'المتفق عليه', money(agreed / 100)], ['المحصّل من الأتعاب', money(paid / 100)], ['المتبقي', money((agreed-paid)/100)]]}/>
+    {!fees.length && <p>لا توجد اتفاقات مطابقة. تقدر تربط إيراد سابق بقسط عند التحصيل.</p>}
+    {[...groups.values()].map(group => {
+      const first = group[0];
+      return <article className="reg-agreement" key={first.agreementId}>
+        <header><h3>{first.title} · {first.clientName}</h3><FileLink id={first.caseId}/></header>
+        {group.sort((a,b) => a.due.localeCompare(b.due)).map(f => {
+          const left = remaining(f);
+          return <div key={f.id} className="reg-part" id={'item-' + f.id}>
+            <div><strong>{dateLabel(f.due)}</strong><p>قيمة القسط {money(f.amount)} · المدفوع {money(f.paid)}</p></div>
+            {!readOnly && <button className="office-link" onClick={() => edit({fee:f})}>تعديل القسط</button>}
+            {left > 0 ? <><strong className={f.due < today ? 'ops-warning' : ''}>{f.due < today ? 'متأخر' : 'متبقي'} · {money(left)}</strong>
+              {!readOnly && <OfficeButton secondary onClick={() => create({ kind:'pay', fee:f })}>تحصيل</OfficeButton>}</> : <strong>تم السداد</strong>}
+          </div>;
+        })}
+      </article>;
+    })}
+    <div className="reg-header"><h3>سجل الحركات</h3>
+      {!!ledger.length && <button type="button" className="office-link" onClick={() => void exportRows(ledger, name || 'المكتب')}><Download size={17}/>تصدير Excel</button>}
+    </div>
+    <Measures items={totals(ledger).map((v,i) => [accounts[i], money(v)])}/>
+    {!ledger.length && <p>لا توجد حركات مطابقة.</p>}
+    <CashSummary rows={ledger} office={all} readOnly={readOnly} edit={edit} revision={revision}/>
+    {ledger.map(row => <article className="reg-line" key={row.id}>
+      <div><strong>{row.description}</strong><p>{dateLabel(row.day)} · {row.clientName || 'المكتب'}{row.feeId && ' · مرتبط بقسط'} · {channels[row.channel ?? 'Cash']} · {categories[row.category ?? 'General']}</p></div>
+      <b>{row.amount<0 ? 'رد دفعة' : row.income ? 'قبض' : 'صرف'} · {money(Math.abs(row.amount))}</b>
+      {row.voidReason ? <strong className="ops-warning">ملغاة · {row.voidReason}</strong> :
+        <div className="ops-actions"><button type="button" className="office-link" onClick={() => receipt(row,office)}><Printer size={16}/>إيصال</button>
+        {row.refundId ? <span>تم الرد</span> : !readOnly && row.amount > 0 && <button type="button" onClick={() => edit({row})} className="office-link">تصحيح الحركة</button>}</div>}
+    </article>)}
+  </>;
 }

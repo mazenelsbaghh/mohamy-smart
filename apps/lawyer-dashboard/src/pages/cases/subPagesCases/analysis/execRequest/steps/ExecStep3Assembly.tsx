@@ -26,7 +26,7 @@ const ExecStep3Assembly = ({ selectedFacts, prevStep }: TExecStep3Props) => {
  stepType:'ExecRequestAssembly',
  autoSubmit: Boolean(drafting) && !finalAssembly && !workflow.isReadOnly,
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
- onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 3, result: parsed })),
+ onHydrate: finalAssembly ? undefined : (parsed) => dispatch(hydrateStep({ stepNumber: 3, result: parsed })),
  });
 
  const workflowId = workflow.workflowId;
@@ -40,7 +40,7 @@ const ExecStep3Assembly = ({ selectedFacts, prevStep }: TExecStep3Props) => {
  charge={charge}
  >
   {finalAssembly && (
-   <WorkflowDraftReview
+   <WorkflowDraftReview run={workflow.runId ?? workflow.workflowId ?? caseId}
     key={workflow.snapshotId ?? workflow.runId ?? workflow.workflowId}
     title="المسودة النهائية للطلب التنفيذي"
     name="طلب تنفيذي"

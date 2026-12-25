@@ -1,3 +1,4 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { CustomButton, Container, CustomTable } from'@mohamy/shared-ui';
 import { useEffect, useState } from"react";
 import { useAppDispatch, useAppSelector } from"../../redux/hooks";
@@ -6,9 +7,10 @@ import type { ReactNode } from"react";
 
 import HeadTitle from"../../components/public/headTitle/HeadTitle";
 import StatsCard from"../../components/public/statsCards/StatsCard";
+import WorkflowAnalytics from './WorkflowAnalytics';
 import SubTitle from"../../components/public/subTitle/SubTitle";
 
-import { Spinner } from"@heroui/react";
+import { Pagination } from"@heroui/react";
 import { FaDollarSign, FaRobot, FaFileAlt, FaChartBar, FaCoins } from"react-icons/fa";
 import { setDateRange } from"../../redux/aiUsage/aiUsageSlice";
 import { Input } from"@heroui/react";
@@ -39,38 +41,37 @@ const formatCost = (value: number) => `$${value.toFixed(4)}`;
 const AiUsage = () => {
  const dispatch = useAppDispatch();
  const navigate = useNavigate();
- const { summary, lawyers, modelUsage, dateFrom, dateTo } = useAppSelector(
+ const { summary, lawyers, modelUsage, dateFrom, dateTo, isLoadingLawyers, lawyerPages, lawyerCount, isLoadingModels, isLoadingSummary, error } = useAppSelector(
  (state) => state.aiUsage
  );
  const [localFrom, setLocalFrom] = useState(dateFrom ||"");
  const [localTo, setLocalTo] = useState(dateTo ||"");
- const [initialLoad, setInitialLoad] = useState(true);
+ const [page, setPage] = useState(1);
  const [searchQuery, setSearchQuery] = useState("");
+ const [refresh, setRefresh] = useState(0);
+ const invalidRange = Boolean(localFrom && localTo && localFrom > localTo);
 
  useEffect(() => {
- dispatch(fetchAiUsageSummary({ from: dateFrom || undefined, to: dateTo || undefined }));
- dispatch(fetchModelUsage({ from: dateFrom || undefined, to: dateTo || undefined }));
- dispatch(fetchLawyerUsage({ page: 1, pageSize: 50, from: dateFrom || undefined, to: dateTo || undefined }));
- setInitialLoad(false);
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }, []);
+   const range = { from: dateFrom || undefined, to: dateTo || undefined };
+   const totals = dispatch(fetchAiUsageSummary(range));
+   const models = dispatch(fetchModelUsage(range));
+   return () => { totals.abort(); models.abort(); };
+ }, [dispatch, dateFrom, dateTo, refresh]);
+
+ useEffect(() => {
+   const request = dispatch(fetchLawyerUsage({
+     pageNumber: page, pageSize: 50, from: dateFrom || undefined, to: dateTo || undefined,
+     search: searchQuery.trim() || undefined,
+   }));
+   return () => request.abort();
+ }, [dispatch, dateFrom, dateTo, page, searchQuery, refresh]);
 
  const handleFilter = () => {
- dispatch(setDateRange({ from: localFrom || null, to: localTo || null }));
- dispatch(fetchAiUsageSummary({ from: localFrom || undefined, to: localTo || undefined }));
- dispatch(fetchModelUsage({ from: localFrom || undefined, to: localTo || undefined }));
- dispatch(fetchLawyerUsage({ page: 1, pageSize: 50, from: localFrom || undefined, to: localTo || undefined }));
+   if (invalidRange) return;
+   setPage(1);
+   setRefresh(n => n + 1);
+   dispatch(setDateRange({ from: localFrom || null, to: localTo || null }));
  };
-
- const filteredLawyers = lawyers.filter((l) =>
- recordMatchesAdminSearch(searchQuery, [
- l.lawyerName,
- l.aiCostUsd,
- l.ocrCostUsd,
- l.totalCostUsd,
- l.totalRequests,
- ])
- );
 
  const filteredModelUsage = modelUsage.filter((m) =>
  recordMatchesAdminSearch(searchQuery, [
@@ -81,7 +82,7 @@ const AiUsage = () => {
  ])
  );
 
- const lawyerTableData = filteredLawyers.map((l) => ({
+ const lawyerTableData = lawyers.map((l) => ({
  key: String(l.lawyerId),
  lawyerName: (
  <span
@@ -101,41 +102,15 @@ const AiUsage = () => {
  key: String(m.modelIdentifier || idx),
  displayName: m.displayName || m.modelIdentifier,
  requestCount: m.requestCount,
- totalCostUsd: formatCost(m.totalCostUsd),
+ totalCostUsd: m.requestCount > 0 && m.totalCostUsd === 0 && /^(gpt-|o\d)/.test(m.modelIdentifier)
+   ? 'غير متاح' : formatCost(m.totalCostUsd),
  }));
- const totalBreakdownRows = lawyers.length + modelUsage.length;
- const filteredBreakdownRows = filteredLawyers.length + filteredModelUsage.length;
- const isFiltering = Boolean(searchQuery.trim());
-
- if (initialLoad && !summary) {
- return (
- <section className="ai-usage">
- <Container>
- <HeadTitle title="تكاليف الذكاء الاصطناعي" />
- <div className="flex justify-center items-center min-h-[50vh]">
- <Spinner size="lg" color="primary" />
- </div>
-
- <AdminFilterToolbar
- searchValue={searchQuery}
- onSearchChange={setSearchQuery}
- searchPlaceholder="ابحث باسم المحامي أو النموذج..."
- totalCount={totalBreakdownRows}
- filteredCount={filteredBreakdownRows}
- isFiltering={isFiltering}
- onReset={() => setSearchQuery("")}
- />
- </Container>
- </section>
- );
- }
-
  return (
  <section className="ai-usage">
  <Container>
  <HeadTitle title="تكاليف الذكاء الاصطناعي" />
 
- <div className="flex flex-wrap items-end gap-3 mb-6 p-4 rounded-xl border app-border app-surface-soft shadow-sm">
+ <div className="flex flex-wrap items-end gap-3 mb-6 office-panel">
  <div className="flex-1 min-w-[200px]">
  <Input
  type="date"
@@ -168,13 +143,24 @@ const AiUsage = () => {
  </div>
  </div>
 
+ {invalidRange && <p role="alert">تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.</p>}
+ {error && <p role="alert">{error}</p>}
+ <AdminFilterToolbar
+   searchValue={searchQuery}
+   onSearchChange={query => { setPage(1); setSearchQuery(query); }}
+   searchPlaceholder="ابحث باسم المحامي أو النموذج..."
+   totalCount={lawyerCount + filteredModelUsage.length}
+   isFiltering={Boolean(searchQuery.trim())}
+   onReset={() => { setPage(1); setSearchQuery(""); }}
+ />
+ {isLoadingSummary && <LoadingState />}
  <div className="stats-grid">
  <div className="stats-grid-item">
  <StatsCard
  icon={<FaDollarSign />}
  iconColor="var(--main-color)"
  text="إجمالي التكلفة"
- number={summary?.totalCostUsd ?? 0}
+ number={summary?.totalCostUsd ?? "—"}
  />
  </div>
  <div className="stats-grid-item">
@@ -182,7 +168,7 @@ const AiUsage = () => {
  icon={<FaRobot />}
  iconColor="#34BF49"
  text="تكلفة AI"
- number={summary?.aiCostUsd ?? 0}
+ number={summary?.aiCostUsd ?? "—"}
  />
  </div>
  <div className="stats-grid-item">
@@ -190,7 +176,7 @@ const AiUsage = () => {
  icon={<FaFileAlt />}
  iconColor="#06B6D4"
  text="تكلفة OCR"
- number={summary?.ocrCostUsd ?? 0}
+ number={summary?.ocrCostUsd ?? "—"}
  />
  </div>
  <div className="stats-grid-item">
@@ -198,7 +184,7 @@ const AiUsage = () => {
  icon={<FaChartBar />}
  iconColor="#F59E0B"
  text="إجمالي الطلبات"
- number={summary?.totalRequests ?? 0}
+ number={summary?.totalRequests ?? "—"}
  />
  </div>
  <div className="stats-grid-item">
@@ -206,7 +192,7 @@ const AiUsage = () => {
  icon={<FaCoins />}
  iconColor="#8B5CF6"
  text="النقاط المخصومة"
- number={summary?.chargedPoints ?? 0}
+ number={summary?.chargedPoints ?? "—"}
  />
  </div>
  <div className="stats-grid-item">
@@ -214,14 +200,18 @@ const AiUsage = () => {
  icon={<FaCoins />}
  iconColor="#06B6D4"
  text="محاولات بدون خصم"
- number={summary?.noChargePointTransactions ?? 0}
+ number={summary?.noChargePointTransactions ?? "—"}
  />
  </div>
  </div>
 
+ <WorkflowAnalytics refresh={refresh} />
  <div className="ai-usage-table-section">
- <SubTitle title="تفصيل النماذج :" />
- {modelTableData.length > 0 ? (
+ <SubTitle title="تفصيل النماذج" />
+ {modelUsage.some(m => /^(gpt-|o\d)/.test(m.modelIdentifier)) && (
+   <p className="mb-3">تكلفة OpenAI تقديرية وفق أسعار النصوص القياسية. الإجمالي يستبعد النماذج التي لم يُضف سعرها بعد.</p>
+ )}
+ {isLoadingModels ? <LoadingState variant="table" /> : modelTableData.length > 0 ? (
  <div className="ai-usage-panel">
  <CustomTable data={modelTableData} columns={modelColumns} />
  </div>
@@ -231,10 +221,11 @@ const AiUsage = () => {
  </div>
 
  <div className="ai-usage-table-section">
- <SubTitle title="تكاليف المحامين :" />
- {lawyerTableData.length > 0 ? (
+ <SubTitle title="تكاليف المحامين" />
+ {isLoadingLawyers ? <LoadingState variant="table" /> : lawyerTableData.length > 0 ? (
  <div className="ai-usage-panel">
  <CustomTable data={lawyerTableData} columns={lawyerColumns} />
+ {lawyerPages > 1 && <Pagination className="mt-6" page={page} total={lawyerPages} onChange={setPage} />}
  </div>
  ) : (
  <div className="ai-usage-panel empty-state">لا توجد بيانات للمحامين</div>

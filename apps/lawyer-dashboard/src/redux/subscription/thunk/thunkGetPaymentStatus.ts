@@ -1,16 +1,14 @@
 import { createAsyncThunk } from'@reduxjs/toolkit';
+import type { TPaymentAttempt } from '../../../types/types';
 import api from'../../../APIs/api';
 import { API_ROUTES } from'../../../APIs/routes';
 import { axiosErrorHandler } from"@mohamy/shared-api";
 
 export type TPaymentStatusResponse = {
  paymentId: string;
- amount: number;
- paymentMethod:'card' |'wallet';
- status:'Pending' |'Success' |'Failed' |'Expired';
+ status: TPaymentAttempt['status'];
  subscriptionActivated: boolean;
  activePlanName: string;
- createdAt: string;
 };
 
 const thunkGetPaymentStatus = createAsyncThunk<TPaymentStatusResponse, string, { rejectValue: string }>('subscription/getPaymentStatus',

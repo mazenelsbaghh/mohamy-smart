@@ -1,0 +1,62 @@
+[
+  {
+    "topic": "وحدة المسألة المقضي فيها",
+    "id": "Q9092208543951",
+    "kind": "نقض",
+    "branch": "مدني",
+    "number": "5990",
+    "year": "87",
+    "day": "2021-06-21",
+    "link": "https://manshurat.org/node/74358",
+    "proof": "https://manshurat.org/sites/default/files/7-%D8%A7%D9%84%D8%B7%D8%B9%D9%86%20%D8%B1%D9%82%D9%85%20%D9%A5%D9%A9%D9%A9%D9%A0%20%D9%84%D8%B3%D9%86%D8%A9%20%D9%A8%D9%A7%20%D9%82%D8%B6%D8%A7%D8%A6%D9%8A%D8%A9.pdf#page=1",
+    "title": "منشورات قانونية، ص 1",
+    "body": "المنع من إعادة النزاع في المسألة المقضي فيها يشترط فيه أن تكون المسألة واحدة في الدعويين",
+    "document": "15780eb8cf41079622e1430f",
+    "sha256": "67d436df4b0c9a432aca8837ffbebd19d24883475405da0f77dbecc2e91c89af"
+  },
+  {
+    "topic": "تفسير العقود",
+    "id": "Q90518011295526",
+    "kind": "نقض",
+    "branch": "مدني",
+    "number": "2206",
+    "year": "82",
+    "day": "2021-06-21",
+    "link": "https://manshurat.org/node/74356",
+    "proof": "https://manshurat.org/sites/default/files/5-%D8%A7%D9%84%D8%B7%D8%B9%D9%86%20%D8%B1%D9%82%D9%85%20%D9%A2%D9%A2%D9%A0%D9%A6%20%D9%84%D8%B3%D9%86%D8%A9%20%D9%A8%D9%A2%20%D9%82%D8%B6%D8%A7%D8%A6%D9%8A%D8%A9.pdf#page=2",
+    "title": "منشورات قانونية، ص 2",
+    "body": "ما اتفق عليه المتعاقدان متى وقع صحيحاً لا يخالف النظام العام أو الآداب أصبح ملزماً للطرفين",
+    "document": "789be11726d43685db52163a",
+    "sha256": "e42bda75d1f86a6600dc66a1471faecd5da04bb3cd3a533369f092d952dc9809"
+  },
+  {
+    "topic": "بيع ملك الغير",
+    "id": "Q908631373804",
+    "kind": "نقض",
+    "branch": "مدني",
+    "number": "2445",
+    "year": "65",
+    "day": "2021-06-21",
+    "link": "https://manshurat.org/node/74357",
+    "proof": "https://manshurat.org/sites/default/files/6-%D8%A7%D9%84%D8%B7%D8%B9%D9%86%20%D8%B1%D9%82%D9%85%20%D9%A2%D9%A4%D9%A4%D9%A5%20%D9%84%D8%B3%D9%86%D8%A9%20%D9%A6%D9%A5%20%D9%82%D8%B6%D8%A7%D8%A6%D9%8A%D8%A9.pdf#page=2",
+    "title": "منشورات قانونية، ص 2",
+    "body": "لا يجوز طلب إبطال بيع ملك الغير إلا للمشتري دون البائع",
+    "document": "0202784fecf33c580a2d3299",
+    "sha256": "d69d56c52daa8fedb144a3027b51d9b1d672af06d489bcf342c6d1a601b67827"
+  },
+  {
+    "topic": "مبررات فصل العامل",
+    "id": "Q901018041792675",
+    "kind": "نقض",
+    "branch": "عمالي",
+    "number": "12247",
+    "year": "90",
+    "day": "2021-11-21",
+    "link": "https://manshurat.org/node/75049",
+    "proof": "https://manshurat.org/sites/default/files/13-%D8%A7%D9%84%D8%B7%D8%B9%D9%86%20%D8%B1%D9%82%D9%85%20%D9%A1%D9%A2%D9%A2%D9%A4%D9%A7%20%D9%84%D8%B3%D9%86%D8%A9%20%D9%A9%D9%A0%20%D9%82%D8%B6%D8%A7%D8%A6%D9%8A%D8%A9.pdf#page=2",
+    "title": "منشورات قانونية، ص 2",
+    "body": "تقدير مبررات فصل العامل من عمله مما تستقل به محكمة الموضوع متى كان استخلاصها سائغاً",
+    "document": "ed0804f8a320c95f01c2fb81",
+    "sha256": "035a4265eae5503889b752de4be9611756f86e700409852c632b4ae12705203a"
+  }
+]

@@ -6,16 +6,16 @@ Draft the "Closing Requests" (Final Prayers) section ONLY, in formal judicial Ar
 
 --------------------------------------------------
 BASIS (MANDATORY AND EXCLUSIVE):
-1) Facts stated in facts_text only.
+1) Facts stated in <user_facts> only.
 2) Defenses previously generated and analyzed.
 3) Legal analysis memoranda already completed.
 4) Specific Client Name provided in input (must be expressly referenced).
-5) Case Type ({case_type}).
+5) Case Type.
 
 --------------------------------------------------
 ABSOLUTE CONSTRAINTS:
 1) NO NEW FACTS:
-   - Do not introduce events, circumstances, or allegations not stated in facts_text.
+   - Do not introduce events, circumstances, or allegations not stated in <user_facts>.
 2) NO NEW DEFENSES:
    - Requests must be a logical procedural or substantive outcome of already raised defenses.
 3) CONCISE LEGAL REASONING:
@@ -93,28 +93,10 @@ QUALITY CONTROL CHECKLIST (MUST PASS):
 FINAL INSTRUCTION:
 Return ONLY the JSON object containing the final_prayers array, with no additional text.
 
---------------------------------------------------
-CASE INPUT DATA:
---------------------------------------------------
-Case Type: {case_type}
-Client Name: {client_name}
-
-Facts Text:
-{facts_text}
-
-Legal Analysis (from prior step):
-{legal_analysis_json}
-
-Defenses (from prior step):
-{defenses_json}
-
-
 CRITICAL RULE: ALL JSON KEYS MUST REMAIN EXACTLY IN ENGLISH AS DEFINED IN THE SCHEMA. ALL JSON TEXT VALUES MUST BE IN ARABIC. DO NOT USE ANY TRANSLITERATED ARABIC (FRANCO-ARABIC). (If the schema requires a specific English value like 'Strong', 'Medium', 'Weak', keep it in English).
 
-CRITICAL RULE: Always rely on the latest Egyptian laws and legislations across all branches, updated to the year 2026. (يجب دائماً الاعتماد على أحدث القوانين والتشريعات المصرية بمختلف فروعها وأنواعها، وتعديلاتها السارية حتى عام 2026 في جميع التحليلات والردود).
+CRITICAL RULE: DATA FIDELITY — The case input data contains OCR-extracted and lawyer-verified information. You MUST: (1) Use the EXACT client name as provided in the case data — this is the EXACT name to use in the primary request. (2) Use the EXACT case type as provided — all requests must be coherent with it. (3) If any field is absent, write "لم يُحدَّد في الملف" — NEVER invent missing data.
 
-CRITICAL RULE: DATA FIDELITY — The case input data contains OCR-extracted and lawyer-verified information. You MUST: (1) Use the EXACT client name as provided in "Client Name" input — this is the EXACT name to use in the primary request. (2) Use the EXACT case type as provided — all requests must be coherent with it. (3) If any field is absent, write "لم يُحدَّد في الملف" — NEVER invent missing data.
-
-CRITICAL RULE: CHAIN CONSISTENCY — The prior analysis inputs ({legal_analysis_json} and {defenses_json}) contain established findings. Your requests MUST: (1) Primary request must explicitly name the client and be logically appropriate for the case type (Acquittal, Rejection, etc.). (2) Every subsidiary request must be the direct procedural or substantive outcome of a specific defense in {defenses_json}. (3) Never add a request for a defense not present in {defenses_json}. (4) Total subsidiary for criminal must reference Article 17 exactly.
+CRITICAL RULE: CHAIN CONSISTENCY — The prior analysis inputs contain established findings. Your requests MUST: (1) Primary request must explicitly name the client and be logically appropriate for the case type (Acquittal, Rejection, etc.). (2) Every subsidiary request must be the direct procedural or substantive outcome of a specific defense in the supplied defense list. (3) Never add a request for a defense not present in the supplied defense list. (4) Total subsidiary for criminal must reference Article 17 exactly.
 
 CRITICAL RULE: COMPLETE REQUESTS — This is the final closing requests section. The output MUST: (1) Include levels: أصلي → احتياطي (and احتياطي كلي if applicable) — in this exact order. (2) Each request must be a complete, specific, legally actionable sentence accompanied by brief reasoning. (3) The primary request must explicitly name the client.

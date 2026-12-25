@@ -63,20 +63,20 @@ namespace Lawyer.Application.Services
             Step1Output = w.Step1Output,
             Step2Output = w.Step2Output,
             Step3Output = w.Step3Output,
-            CreatedAt = w.CreatedAt,
-            UpdatedAt = w.UpdatedAt,
+            CreatedAt = DateTime.SpecifyKind(w.CreatedAt, DateTimeKind.Utc),
+            UpdatedAt = DateTime.SpecifyKind(w.UpdatedAt, DateTimeKind.Utc),
             RunId = w.RunId,
             CurrentAccessibleStep = w.CurrentAccessibleStep,
             LastCompletedStep = w.LastCompletedStep,
-            IsReadOnly = w.Status != WorkflowStatus.InProgress
+            IsReadOnly = w.Status == WorkflowStatus.Abandoned
         };
         protected override string BuildPreviousStepsContext(LegalWarningWorkflow workflow, int currentStep)
         {
             var sb = new System.Text.StringBuilder();
             if (currentStep > 1 && !string.IsNullOrWhiteSpace(workflow.Step1Output))
-                sb.AppendLine($"--- ناتج الخطوة 1 (التصنيف) ---\n{workflow.Step1Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 1 (التصنيف) ---\n{AnalysisHelpers.PromptOutput(workflow.Step1Output)}\n");
             if (currentStep > 2 && !string.IsNullOrWhiteSpace(workflow.Step2Output))
-                sb.AppendLine($"--- ناتج الخطوة 2 (مسودة الإنذار) ---\n{workflow.Step2Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 2 (مسودة الإنذار) ---\n{AnalysisHelpers.PromptOutput(workflow.Step2Output)}\n");
             return sb.ToString();
         }
         protected override string GetWorkflowTypeName() => "legal-warning";

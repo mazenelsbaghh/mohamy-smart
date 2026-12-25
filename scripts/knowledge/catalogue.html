@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>دفتر التشريعات المصرية | محامي سمارت</title>
+<!-- @OFL@ -->
+<style>
+@font-face{font-family:Tajawal;src:url(data:font/ttf;base64,@Regular@)}
+@font-face{font-family:Tajawal;font-weight:700;src:url(data:font/ttf;base64,@Bold@)}
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--paper:#faf8f1;--ink:#173b33;--quiet:#50675f;--line:#d5d7c9;--field:#fffef9;--ok:#196749;--gold:#926215}
+@media(prefers-color-scheme:dark){:root{--paper:#11231e;--ink:#f7f5e5;--quiet:#c1cfc4;--line:#47625a;--field:#20382f;--ok:#94dfb7;--gold:#f2cd87}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.65 Tajawal,Tahoma,sans-serif}
+header{background:#103c34;color:#fffaf1;border-bottom:4px solid #cda764}
+main,header>div{max-width:1080px;margin:auto;padding:26px clamp(18px,5vw,56px)}
+h1{font-size:clamp(28px,5vw,39px);line-height:1.25;margin:10px 0}
+header b{color:#f3d8a1} header p{margin:0;max-width:68ch}
+form{display:grid;grid-template-columns:2fr 1.3fr 1fr;gap:14px}
+label:first-child{grid-column:1/-1}
+input,select,button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--field);width:100%;padding:9px 12px;border-radius:6px}
+label{min-width:0;font-weight:bold}input,select{display:block;font-weight:400;margin-top:4px}
+button{cursor:pointer;width:auto;font-weight:bold}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#status,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:22px 0;color:var(--quiet)}
+#reset{border:none;background:none;text-decoration:underline}
+article{border-top:1px solid var(--line);padding:20px 0;overflow-wrap:anywhere}
+small{font-size:15px;color:var(--quiet)}
+h2{font-size:20px;line-height:1.5;margin:6px 0}
+article p{font-size:18px;line-height:1.9;margin:8px 0 12px;white-space:pre-line;max-width:82ch}
+a{color:var(--ok);text-underline-offset:4px;margin-inline-end:20px;display:inline-block}
+strong{color:var(--gold)}
+@media(max-width:655px){form{grid-template-columns:1fr 1fr}label:nth-child(2){grid-column:1/-1}#status{align-items:baseline;font-size:15px}#reset{padding:0;white-space:nowrap}article p{font-size:17px}}
+</style>
+<header><div><b>محامي سمارت　/　مكتبة البحث</b><h1>دفتر التشريعات المصرية</h1>
+<p>البحث على جهازك. راجع أصل النشر والتعديلات وتاريخ التطبيق قبل الاستشهاد. الأرشيف يضم مقاطع قد تبدأ أو تنتهي وسط المادة.</p></div></header>
+<main>
+@REGISTRY@
+<form id="search">
+<label>كلمات من النص أو اسم القانون<input id="query" type="search" placeholder="مثلاً تسليم العين المؤجرة أو قانون رقم ١٣١ لسنة ١٩٤٨" autocomplete="off"></label>
+<label>الإصدار<select id="edition"><option value="">جميع الإصدارات</option></select></label>
+<label>نطاق البحث<select id="scope"><option value="">الكل</option><option value="article">مواد مرقّمة</option><option value="archive">مقاطع الأرشيف</option><option value="matched">اجتازت فحص النص</option></select></label>
+<label>رقم المادة<input id="item" placeholder="مثلاً ٥٦٤" inputmode="numeric"></label>
+<button type="submit" hidden>بحث</button></form>
+<div id="status"><span role="status" id="count">جارٍ فتح الفهرس المحلي…</span><button id="reset">مسح البحث</button></div>
+<section id="results"></section><footer><button id="more" hidden>عرض المزيد</button></footer>
+</main>
+<script type="application/octet-stream" id="file">@DATA@</script>
+<script>
+const el=id=>document.getElementById(id);
+const normalize=s=>s.normalize('NFKC').replace(/[٠-٩]/g,n=>n.charCodeAt(0)-1632)
+ .replace(/[۰-۹]/g,n=>n.charCodeAt(0)-1776).replace(/[أإآ]/g,'ا').replace(/[ىئ]/g,'ي')
+ .replace(/ة/g,'ه').replace(/ؤ/g,'و').replace(/[ـً-ٟ\u200b-\u200f]/g,'').trim();
+const fmt=n=>n.toLocaleString('ar-EG');
+function add(parent,tag,text){
+ const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+}
+function link(parent,text,url){
+ if(/^https:\/\//.test(url))Object.assign(add(parent,'a',text),{href:url,target:'_blank',rel:'noopener noreferrer'});
+}
+async function start(){
+ const raw=atob(el('file').textContent.trim());
+ const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+ const [editions,rows,versions]=await new Response(stream).json();
+ const rules=new Map(versions.map(v=>[v.edition+'-'+v.article+'-'+v.digest,v]));
+ const publications=Object.values(editions);
+ for(const e of publications){
+   e.search=normalize(e.title);
+   el('edition').add(new Option(e.title.slice(0,104),e.id));
+ }
+ const parts=rows.map(([id,item,body,url,digest])=>({
+   id,item,body,url,archive:id.startsWith('mks-'),rule:rules.get(id+'-'+item+'-'+digest),
+   number:normalize(item),search:normalize(body)
+ }));
+ let hits=[],offset=0,timer;
+ function show(){
+   for(const r of hits.slice(offset,offset+20)){
+     const e=editions[r.id], article=add(el('results'),'article','');
+     const line=add(article,'small',e.category+'　·　'+(r.archive?r.item:'المادة '+r.item)+'　·　');
+     if(r.rule)add(line,'strong','اجتازت فحص النص الأولي');
+     else add(line,'span','للبحث فقط');
+     add(article,'h2',e.title.split(' · ')[0]);
+     add(article,'p',r.body);
+     link(article,r.archive?'فتح وثيقة الأرشيف':'المصدر المنقول عنه',r.url);
+     if(r.rule){
+       if(r.id==='labour')add(article,'p','بداية التطبيق في نسخة الإصدار '+r.rule.from+' · راجع التعديلات والاستثناءات.');
+       link(article,'صفحة النسخة الحكومية',r.rule.proof);
+       link(article,'فهرس السريان المساند',r.rule.history);
+     }
+   }
+   offset+=20;el('more').hidden=hits.length<=offset;
+ }
+ function filter(){
+   clearTimeout(timer);
+   const words=normalize(el('query').value).split(/[^ء-ي0-9]+/).filter(Boolean);
+   const id=el('edition').value,scope=el('scope').value,item=normalize(el('item').value);
+   hits=parts.filter(r=>(!id||r.id===id)&&(!item||(!r.archive&&r.number===item))&&
+      (!scope||(scope==='matched'?r.rule:scope==='archive'?r.archive:!r.archive))&&
+      words.every(w=>editions[r.id].search.includes(w)||r.search.includes(w)));
+   if(!scope)hits.sort((a,b)=>Number(Boolean(b.rule))-Number(Boolean(a.rule)));
+   el('count').textContent=hits.length?fmt(hits.length)+' نتيجة في '+fmt(new Set(hits.map(r=>r.id)).size)+' إصدار'+
+     (item&&!id?'، اختَر الإصدار لتحديد المادة':''):'مفيش نتائج بالاختيارات دي. جرّب كلمات أقل أو غيّر الإصدار.';
+   el('results').replaceChildren();offset=0;show();
+ }
+ el('more').onclick=show;
+ el('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,180)};
+ el('search').onsubmit=e=>{e.preventDefault();filter()};
+ el('reset').onclick=()=>{el('search').reset();filter();el('query').focus()};
+ filter();
+}
+start().catch(()=>el('count').textContent='تعذر فتح الفهرس المحلي. افتح الملف في متصفح حديث.');
+</script>
+</html>

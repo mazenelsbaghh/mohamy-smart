@@ -1,9 +1,9 @@
-const NUMBERED_FACT_MARKER = String.raw`(?:\d{1,3}|[٠-٩]{1,3})\s*[-.)]\s+`;
+const NUMBERED_FACT_MARKER = String.raw`(?:\d{1,3}|[٠-٩]{1,3})[ \t]*[-.)][ \t]+`;
 const ORDINAL_FACT_MARKER = String.raw`(?:أولاً|أولا|ثانياً|ثانيا|ثالثاً|ثالثا|رابعاً|رابعا|خامساً|خامسا|سادساً|سادسا|سابعاً|سابعا|ثامناً|ثامنا|تاسعاً|تاسعا|عاشراً|عاشرا)\s*[:：-]\s*`;
 const BULLET_FACT_MARKER = String.raw`[-•*]\s+`;
 export const FACT_CLARIFICATIONS_LABEL = 'توضيحات إضافية من المحامي:';
 
-const INLINE_FACT_MARKER = new RegExp(`\\s+(?=${NUMBERED_FACT_MARKER}|${ORDINAL_FACT_MARKER})`, 'gu');
+const INLINE_FACT_MARKER = new RegExp(`(?<!رقم)[ \\t]+(?=${NUMBERED_FACT_MARKER}|${ORDINAL_FACT_MARKER})`, 'gu');
 const LINE_FACT_MARKER = new RegExp(`(?=(?:^|\\n)\\s*(?:${NUMBERED_FACT_MARKER}|${ORDINAL_FACT_MARKER}|${BULLET_FACT_MARKER}))`, 'gu');
 const CONTINUATION_FRAGMENT = /^(?:[،؛,.]|(?:\d+|[٠-٩]+)(?:[.,٫]\d+|[٫][٠-٩]+)?\s*(?:متر|متراً|مترًا|سهم|قيراط|فدان|سم)|(?:و)?(?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)|(?:و)?(?:ذلك|كما|حيث|إذ|ثم|بذلك|والذي|والتي|وذلك))/u;
 

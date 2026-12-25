@@ -41,6 +41,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
             return await _promptCache.GetAsync(relativePath, ct);
         }
 
+        public static string DefenseContext(Core.Models.Case caseEntity, string caseType, string? selectedFacts) =>
+            AnalysisHelpers.BuildCaseContext(caseEntity, caseType, selectedFacts, SanitizePromptInput);
+
         public static string SanitizePromptInput(string? raw)
         {
             if (string.IsNullOrEmpty(raw))
@@ -50,15 +53,14 @@ namespace Lawyer.Application.Services.SmartAnalysis
             stripped = PlaceholderTokenRegex.Replace(stripped, string.Empty);
             if (stripped.Length > MaxSanitizedPromptInputLength)
                 stripped = stripped[..MaxSanitizedPromptInputLength];
-            return $"<user_facts>\n{stripped}\n</user_facts>";
+            return AnalysisHelpers.AsData("user_facts", stripped);
         }
 
         public static string RedactForLog(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "(empty)";
-            var preview = raw[..Math.Min(500, raw.Length)];
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..16];
-            return $"{preview}... [SHA256:{hash}] (len={raw.Length})";
+            return $"[SHA256:{hash}] (len={raw.Length})";
         }
 
         public static string SnakeToCamel(string key)

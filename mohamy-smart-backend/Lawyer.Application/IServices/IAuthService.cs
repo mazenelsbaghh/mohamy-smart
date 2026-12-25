@@ -18,6 +18,9 @@ namespace Lawyer.Application.IServices
 		Task<Result<string>> ForgetPasswordAsync(ForgetPasswordDto request, CancellationToken cancellationToken);
 		Task<Result<bool>> VerifyOtpAsync(VerifyOtpDto request, CancellationToken cancellationToken);
 		Task<Result<string>> ResetPasswordAsync(ResetPasswordDto request, CancellationToken cancellationToken);
+		Task<Result<TwoFactorSetupDto>> GetAdminTwoFactorAsync(Guid userId);
+		Task<Result<TwoFactorSetupDto>> StartAdminTwoFactorAsync(Guid userId);
+		Task<Result<TwoFactorSetupDto>> SetAdminTwoFactorAsync(Guid userId, bool enable, string code);
 		Task<Result<AuthResponseDto>> RefreshTokenAsync(RefreshTokenRequest request, CancellationToken cancellationToken);
 		Task<Result<bool>> RevokeRefreshTokenAsync(RevokeRefreshTokenRequest request, CancellationToken cancellationToken);
 	}

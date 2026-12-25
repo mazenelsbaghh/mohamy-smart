@@ -72,13 +72,14 @@ public class ClarifyFactsServiceTests
             });
 
         string? providerPrompt = null;
+        string? systemPrompt = null;
         var aiProvider = new Mock<IAIProvider>();
         aiProvider.Setup(x => x.SendChatCompletionAsync(
                 It.IsAny<string>(),
                 It.IsAny<string>(),
                 It.Is<AIRequestOptions>(o => o.MaxTokens == AIRequestOptions.GeminiMaxOutputTokens),
                 It.IsAny<CancellationToken>()))
-            .Callback<string, string, AIRequestOptions, CancellationToken>((prompt, _, _, _) => providerPrompt = prompt)
+            .Callback<string, string, AIRequestOptions, CancellationToken>((system, input, _, _) => (systemPrompt, providerPrompt) = (system, input))
             .ReturnsAsync(Result<AIResponse>.Success(new AIResponse(
                 json,
                 new AIUsageMetadata(10, 20, 30))));
@@ -140,6 +141,10 @@ public class ClarifyFactsServiceTests
             {
                 providerPrompt.Should().Contain(UnselectedFact);
             }
+            // Case text is input and never becomes a system instruction.
+            if (invokesProvider)
+                systemPrompt.Should().StartWith("راجع الوقائع").And.NotContain(SelectedFact).And.NotContain(UnselectedFact)
+                    .And.NotContain("المدعى عليه").And.NotContain("{case_data}");
             pointAccounting.Verify(x => x.ChargeSuccessfulDirectActionAsync(
                 lawyerId,
                 AiStepType.ClarifyFacts,

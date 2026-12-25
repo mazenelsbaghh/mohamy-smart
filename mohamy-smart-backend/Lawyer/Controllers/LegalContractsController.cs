@@ -3,6 +3,7 @@ using Lawyer.Application.IServices;
 using Lawyer.Controllers.Base;
 using Lawyer.Core.Exceptions;
 using Lawyer.Core.IRepositories;
+using Lawyer.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -55,6 +56,7 @@ namespace Lawyer.Controllers
         }
 
         [HttpPost]
+        [CheckAiQuota]
         public async Task<IActionResult> CreateContract([FromBody] CreateLegalContractRequestDto request, CancellationToken cancellationToken)
         {
             var lawyerId = await GetLawyerIdAsync(cancellationToken);

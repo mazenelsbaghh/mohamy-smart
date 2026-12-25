@@ -1,5 +1,5 @@
 import'./plansAndReview.css';
-import { CustomButton, CustomCard } from'@mohamy/shared-ui';
+import { OfficeButton } from '@mohamy/shared-ui/office';
 import { FaStar } from"react-icons/fa";
 import { useDispatch } from"react-redux";
 import type { AppDispatch } from"../../../redux/store";
@@ -14,66 +14,21 @@ const ReviewCard = ({ review }: TReviewCardProps) => {
  const dispatch = useDispatch<AppDispatch>();
 
  return (
- <div>
- <CustomCard>
- <div className="review-card">
- <h4>{review.reviewerName}</h4>
- {review.reviewerRole && <h5>{review.reviewerRole}</h5>}
- <div className="stars">
- {[1, 2, 3, 4, 5].map((star) => (
- <FaStar
- key={star}
- color={star <= review.rating ?"#FFD700" :"#ccc"}
- />
- ))}
- </div>
- <p>{review.comment}</p>
- <p className="text-xs app-text-subtle mt-1">
- بواسطة: {review.lawyerName ||"غير معروف"}
- </p>
- <div className="flex">
- {review.status !=="Approved" && (
- <div className="w-6/12 px-4">
- <CustomButton
- type="button"
- text="قبول"
- size="md"
- radius="md"
- color="primary"
- onClick={() =>
- dispatch(updateReviewStatus({ id: review.id, status:"Approved" }))
- }
- />
- </div>
- )}
- {review.status !=="Rejected" && (
- <div className="w-6/12 px-4">
- <CustomButton
- type="button"
- text="رفض"
- size="md"
- radius="md"
- color="danger"
- onClick={() =>
- dispatch(updateReviewStatus({ id: review.id, status:"Rejected" }))
- }
- />
- </div>
- )}
- {review.status ==="Approved" && (
- <div className="w-full px-4">
- <span className="text-[var(--success-color)] text-sm font-medium">تم القبول</span>
- </div>
- )}
- {review.status ==="Rejected" && (
- <div className="w-full px-4">
- <span className="text-[var(--danger-color)] text-sm font-medium">تم الرفض</span>
- </div>
- )}
- </div>
- </div>
- </CustomCard>
- </div>
+   <article className="office-panel review-card">
+     <h4>{review.reviewerName}</h4>
+     {review.reviewerRole && <h5>{review.reviewerRole}</h5>}
+     <div className="stars" role="img" aria-label={review.rating + " من 5"}>
+       {[1,2,3,4,5].map(star => <FaStar key={star} aria-hidden color={star <= review.rating ? 'currentColor' : 'var(--office-line)'} />)}
+     </div>
+     <p>{review.comment}</p>
+     <small>المحامي · {review.lawyerName || "غير معروف"}</small>
+     <footer>
+       {review.status === 'Approved' ? <strong>تم القبول</strong> :
+         <OfficeButton secondary onClick={() => dispatch(updateReviewStatus({ id: review.id, status: 'Approved' }))}>قبول</OfficeButton>}
+       {review.status === 'Rejected' ? <strong>تم الرفض</strong> :
+         <OfficeButton secondary danger onClick={() => dispatch(updateReviewStatus({ id: review.id, status: 'Rejected' }))}>رفض</OfficeButton>}
+     </footer>
+   </article>
  );
 };
 

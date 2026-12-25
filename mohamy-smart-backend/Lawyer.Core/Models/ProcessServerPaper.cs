@@ -6,6 +6,7 @@ namespace Lawyer.Core.Models
 {
     public class ProcessServerPaper : BaseEntity<Guid>
     {
+        public DateOnly? FollowUpDate { get; set; }
         public Guid ClientId { get; set; }
         [ForeignKey("ClientId")]
         public virtual Client Client { get; set; }

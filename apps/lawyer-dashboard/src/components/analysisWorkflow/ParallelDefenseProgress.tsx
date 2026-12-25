@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { Progress } from '@heroui/react';
 import { IoCheckmark, IoClose } from 'react-icons/io5';
 
@@ -47,8 +47,6 @@ function ParallelDefenseProgress({
   defenseAnalysisJobs,
 }: ParallelDefenseProgressProps) {
   const titleId = useId();
-  const detailsId = useId();
-  const [showDetails, setShowDetails] = useState(true);
   const { totalDefenses, completedCount, failedCount, defenseJobMap, isRunning } = tracking;
   const progressValue = totalDefenses > 0 ? ((completedCount + failedCount) / totalDefenses) * 100 : 0;
   const allDone = totalDefenses > 0 && (completedCount + failedCount) >= totalDefenses;
@@ -64,10 +62,6 @@ function ParallelDefenseProgress({
             تم تحليل {completedCount.toLocaleString('ar-EG')} من {totalDefenses.toLocaleString('ar-EG')}
           </p>
         </div>
-        <button type="button" className="office-link min-h-11" aria-controls={detailsId} aria-expanded={showDetails}
-          onClick={() => setShowDetails(open => !open)}>
-          {showDetails ? 'إخفاء تفاصيل التحليل' : 'عرض تفاصيل التحليل'}
-        </button>
       </div>
 
       {/* Progress Bar */}
@@ -89,7 +83,7 @@ function ParallelDefenseProgress({
       />
 
       {/* Defense List */}
-      <div id={detailsId} className={showDetails ? 'flex flex-col gap-2.5' : 'hidden'}>
+      <div className="flex flex-col gap-2.5">
         {defenseIds.map((defenseId) => {
           const status = getDefenseStatus(defenseId, defenseJobMap, defenseAnalysisJobs);
           const name = defenseNames[defenseId] ?? defenseId;
@@ -125,7 +119,7 @@ function ParallelDefenseProgress({
 
               {/* Defense Name */}
               <span
-                className={`text-sm font-medium truncate ${
+                className={`min-w-0 text-base font-medium [overflow-wrap:anywhere] ${
                   status === 'pending'
                     ? 'app-text-muted dark:text-white/70'
                     : 'text-[var(--title-color)] dark:text-white'

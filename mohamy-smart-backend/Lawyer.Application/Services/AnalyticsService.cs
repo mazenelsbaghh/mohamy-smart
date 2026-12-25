@@ -16,6 +16,22 @@ namespace Lawyer.Application.Services
             _analyticsRepository = analyticsRepository;
         }
 
+        public async Task<Result<MetricPageDto>> GetPeopleAsync(string metric, int page, CancellationToken ct)
+            => Result<MetricPageDto>.Success(await _analyticsRepository.GetPeopleAsync(metric, page, ct));
+
+        public async Task<Result<SalesDto>> GetSalesAsync(CancellationToken ct)
+            => Result<SalesDto>.Success(await _analyticsRepository.GetSalesAsync(ct));
+
+        public async Task<Result<OverviewDto>> GetOverviewAsync(CancellationToken ct)
+            => Result<OverviewDto>.Success(await _analyticsRepository.GetOverviewAsync(ct));
+
+        public async Task<Result<FollowUpChange>> ChangeFollowUpAsync(FollowUpChange change, Guid adminId, CancellationToken ct)
+        {
+            if (!await _analyticsRepository.ChangeFollowUpAsync(change, adminId, ct))
+                return Result<FollowUpChange>.Error(System.Net.HttpStatusCode.Conflict, "تغيرت الحالة. حدّث القائمة قبل المحاولة.");
+            return Result<FollowUpChange>.Success(change);
+        }
+
         public async Task<Result<FinancialMetricsDto>> GetFinancialMetricsAsync()
         {
             var data = await _analyticsRepository.GetFinancialMetricsAsync();

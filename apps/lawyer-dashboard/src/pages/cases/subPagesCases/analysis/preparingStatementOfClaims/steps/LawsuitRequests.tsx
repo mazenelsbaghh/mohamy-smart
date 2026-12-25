@@ -83,7 +83,7 @@ const LawsuitRequests = ({ caseId, nextStep, prevStep, caseType, selectedFacts =
  charge={charge}
  loadingTitle="جاري تنسيق الطلبات الختامية..."
  loadingSubtitle="يقوم النظام الاستدلالي ببناء الطلبات الأصلية والاحتياطية والإجرائية اعتمادًا على الوقائع والأساس القانوني المعتمد."
- title="تنسيق الطلبات الختامية للدعوى"
+ title="طلبات الدعوى"
  actions={
  caseType?.caseMainType && <span className="office-analysis-result-tag">{caseType.caseMainType}</span>
  }
@@ -98,7 +98,7 @@ const LawsuitRequests = ({ caseId, nextStep, prevStep, caseType, selectedFacts =
  <AnalysisStageActionButton
  label={
  normalizedRequests
- ?'الانتقال إلى الصحيفة'
+ ?'انتقل إلى الصحيفة'
  : isLoading
  ?'جاري إعداد المرحلة...'
  :'إعداد الطلبات'

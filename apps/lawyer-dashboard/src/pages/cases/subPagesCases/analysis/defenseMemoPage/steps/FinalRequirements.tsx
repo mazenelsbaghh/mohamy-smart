@@ -1,3 +1,4 @@
+import ReviewList from '../../../../../../components/analysisWorkflow/ReviewList';
 import { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../../../../../hooks/reduxHooks';
@@ -12,6 +13,7 @@ import type { FinalRequirementsDefenseSelection } from '../memoDefenses';
 
 type FinalRequirementsProps = {
   caseId: string;
+  caseFacts: string;
   nextStep: () => void;
   backToDefenses: () => void;
   excludedIds: string[];
@@ -20,7 +22,7 @@ type FinalRequirementsProps = {
   readOnly: boolean;
 };
 
-export default function FinalRequirements({ caseId, nextStep, backToDefenses, excludedIds, selectedDefenses, onToggleRequest, readOnly }: FinalRequirementsProps) {
+export default function FinalRequirements({ caseId, caseFacts, nextStep, backToDefenses, excludedIds, selectedDefenses, onToggleRequest, readOnly }: FinalRequirementsProps) {
   const dispatch = useAppDispatch();
   const output = useAppSelector(state => state.smartAnalysis.outputs[4]);
   const requestJob = useAppSelector(state => state.aiJobs.jobs.FinalRequirements);
@@ -30,7 +32,6 @@ export default function FinalRequirements({ caseId, nextStep, backToDefenses, ex
   const job = !readOnly && requestJob?.caseId === caseId ? requestJob : undefined;
   const finalPrayers = output?.finalPrayers ?? [];
   const selectedCount = finalPrayers.filter(prayer => !excludedIds.includes(prayer.id)).length;
-  const inclusionSummary = `${selectedCount.toLocaleString('ar-EG')} من ${finalPrayers.length.toLocaleString('ar-EG')} في المذكرة`;
   const isLoading = Boolean(submission && !submission.errorMessage) || job?.status === 'Queued' || job?.status === 'Processing';
   const repeatIntent: AiRepeatIntent = job?.status === 'Completed' ? 'RegenerateAfterSuccess' : 'RetryAfterFailure';
   const hasFailed = Boolean(submission?.errorMessage) || job?.status === 'Failed' || job?.status === 'Completed';
@@ -42,7 +43,7 @@ export default function FinalRequirements({ caseId, nextStep, backToDefenses, ex
     void dispatch(thunkSubmitAiJob({
       caseId,
       stepType: 'FinalRequirements',
-      inputJson: JSON.stringify({ caseId, selectedDefenses }),
+      inputJson: JSON.stringify({ caseId, caseFacts, selectedDefenses }),
       ...(job && { repeatIntent, confirmationAcceptedAt: new Date().toISOString() }),
     }));
   };
@@ -58,52 +59,52 @@ export default function FinalRequirements({ caseId, nextStep, backToDefenses, ex
         loadingTitle="جارٍ إعداد الطلبات الختامية…"
         loadingSubtitle="ستظهر الطلبات هنا لاختيار ما تريد تضمينه في المذكرة."
         steps={[]}
+        title="الطلبات الختامية"
+        sidebar={finalPrayers.length ? (
+          <>
+            <div className="review-summary" role="status">
+              <h3>الطلبات في المذكرة</h3>
+              <strong>{selectedCount.toLocaleString('ar-EG')} من {finalPrayers.length.toLocaleString('ar-EG')}</strong>
+            </div>
+            {!readOnly && (needsDefenses ? (
+              <>
+                <p>اختر دفعًا جاهزًا على الأقل لمراجعة المذكرة.</p>
+                <OfficeButton secondary onClick={backToDefenses}>ارجع للدفوع</OfficeButton>
+              </>
+            ) : (
+              <>
+                <p>{selectedCount ? 'راجع الدفوع والطلبات معًا قبل صياغة المذكرة.' : 'اختر طلبًا واحدًا على الأقل للمتابعة.'}</p>
+                <OfficeButton onClick={nextStep} icon={ArrowLeft} disabled={selectedCount === 0}>راجع محتوى المذكرة</OfficeButton>
+              </>
+            ))}
+          </>
+        ) : undefined}
       >
-        <section className="office-panel office-memo-stage">
-          <div className="office-panel-head">
-            <h2>الطلبات الختامية</h2>
-            {finalPrayers.length > 0 && (
-              <span className="office-memo-muted" role="status">
-                {inclusionSummary}
-              </span>
-            )}
-          </div>
-          {finalPrayers.length ? (
-            <div className="office-memo-choices">
-              {finalPrayers.map(prayer => (
-                <div className="office-memo-request-row" key={prayer.id}>
-                  <div>
-                    {prayer.requestLevel && <strong>{prayer.requestLevel}</strong>}
-                    <p>{prayer.requestText}</p>
-                  </div>
-                  <MemoInclusionControl label={`إدراج الطلب ${prayer.requestText} في المذكرة`}
-                    included={!excludedIds.includes(prayer.id)} readOnly={readOnly}
-                    onToggle={() => onToggleRequest(prayer.id)} />
+        {finalPrayers.length ? (
+          <ReviewList items={finalPrayers} column="الطلبات" searchLabel="ابحث في الطلبات"
+            selectedLabel="المختارة" excludedLabel="المستبعدة"
+            isSelected={prayer => !excludedIds.includes(prayer.id)}
+            searchText={(prayer, index) => `${index + 1} ${prayer.requestLevel} ${prayer.requestText}`}>
+            {(prayer, index) => (
+              <div className="office-memo-request-row review-row" key={prayer.id}>
+                <span>{(index + 1).toLocaleString('ar-EG')}</span>
+                <div>
+                  {prayer.requestLevel && <strong>{prayer.requestLevel}</strong>}
+                  <p>{prayer.requestText}</p>
                 </div>
-              ))}
-            </div>
-          ) : (
+                <MemoInclusionControl label={`إدراج الطلب ${prayer.requestText} في المذكرة`}
+                  included={!excludedIds.includes(prayer.id)} readOnly={readOnly}
+                  onToggle={() => onToggleRequest(prayer.id)} />
+              </div>
+            )}
+          </ReviewList>
+        ) : (
+          <div className="office-panel">
+            <h2>الطلبات الختامية</h2>
             <p className="office-memo-muted">{needsDefenses ? 'اختر دفعًا جاهزًا على الأقل لتجهيز الطلبات.' : 'لا توجد طلبات في هذه المذكرة.'}</p>
-          )}
-          {!readOnly && (
-            <div className="office-memo-stage-footer office-memo-choice-actions">
-              {needsDefenses ? (
-                <>
-                  {finalPrayers.length > 0 && <p className="office-memo-muted">اختر دفعًا جاهزًا على الأقل لمراجعة المذكرة.</p>}
-                  <OfficeButton secondary onClick={backToDefenses}>ارجع للدفوع</OfficeButton>
-                </>
-              ) : finalPrayers.length ? (
-                <>
-                  {selectedCount === 0 && <p className="office-memo-muted">اختر طلبًا واحدًا على الأقل للمتابعة.</p>}
-                  {selectedCount > 0 && finalPrayers.length > 3 && (
-                    <span className="office-memo-muted office-memo-footer-count" aria-hidden>{inclusionSummary}</span>
-                  )}
-                  <OfficeButton onClick={nextStep} icon={ArrowLeft} disabled={selectedCount === 0}>راجع محتوى المذكرة</OfficeButton>
-                </>
-              ) : <OfficeButton secondary onClick={backToDefenses}>ارجع للدفوع</OfficeButton>}
-            </div>
-          )}
-        </section>
+            {!readOnly && <OfficeButton secondary onClick={backToDefenses}>ارجع للدفوع</OfficeButton>}
+          </div>
+        )}
       </UnifiedStepShell>
       {confirmRetry && (
         <AiPointConfirmDialog isOpen repeatIntent={repeatIntent} pointCost={job?.charge?.pointCost ?? 1}

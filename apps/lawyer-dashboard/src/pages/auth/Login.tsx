@@ -1,3 +1,4 @@
+import usePageTitle from '../../hooks/usePageTitle';
 import { planSelection } from './planSelection';
 import AccountField from './AccountField';
 import { ArrowLeft, Phone } from 'lucide-react';
@@ -16,6 +17,7 @@ import thunkRequestPhoneVerification from"../../redux/auth/thunk/thunkRequestPho
 import { sileo } from"sileo";
 
 const Login = () => {
+  usePageTitle('تسجيل الدخول');
  const dispatch = useAppDispatch();
  const navigate = useNavigate();
  const location = useLocation();

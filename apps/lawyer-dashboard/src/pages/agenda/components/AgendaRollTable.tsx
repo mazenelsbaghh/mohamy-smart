@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { addDays, format, isValid } from 'date-fns';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect } from 'react';
@@ -5,7 +6,7 @@ import { OfficeButton } from '../../../components/office/OfficeUI';
 import '../../../components/office/OfficeRecordTable.css';
 import { useAppDispatch, useAppSelector } from '../../../hooks/reduxHooks';
 import thunkGetAgendaRoll from '../../../redux/agenda/thunk/thunkGetAgendaRoll';
-import { agendaTimeLabel } from '../agendaDates';
+import { officeClock, agendaTimeLabel } from '../agendaDates';
 
 const rollDateLabel = new Intl.DateTimeFormat('ar-EG', {
   weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
@@ -21,7 +22,7 @@ export function AgendaRollTable({ refreshKey = 0, selectedDate, setSelectedDate 
   const dispatch = useAppDispatch();
   const { rollItems, rollLoading, rollDate } = useAppSelector(state => state.agenda);
   const day = new Date(`${selectedDate}T12:00:00`);
-  const today = format(new Date(), 'yyyy-MM-dd');
+  const today = format(officeClock(), 'yyyy-MM-dd');
   const status = rollDate === selectedDate ? rollLoading : 'pending';
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export function AgendaRollTable({ refreshKey = 0, selectedDate, setSelectedDate 
           <OfficeButton secondary onClick={() => dispatch(thunkGetAgendaRoll({ date: selectedDate }))}>إعادة المحاولة</OfficeButton>
         </div>
       ) : status !== 'succeeded' ? (
-        <p role="status">جارٍ تحميل رول الجلسات…</p>
+        <OfficePlaceholder variant="table" label="جارٍ تحميل رول الجلسات…" />
       ) : rollItems.length === 0 ? (
         <p>لا توجد جلسات لهذا اليوم.</p>
       ) : (
@@ -76,7 +77,7 @@ export function AgendaRollTable({ refreshKey = 0, selectedDate, setSelectedDate 
                 <td role="cell" className="office-record-name">
                   <strong>{item.caseNumber}</strong>
                   <small className="agenda-roll-meta">
-                    {item.sessionDate && isValid(sessionDate) && <><time dateTime={item.sessionDate}>{agendaTimeLabel.format(sessionDate)}</time> · </>}
+                    {item.sessionDate && isValid(sessionDate) && <><time dateTime={item.sessionDate}>{agendaTimeLabel.format(officeClock(sessionDate))}</time> · </>}
                     <span>{item.courtName}</span>
                   </small>
                 </td>

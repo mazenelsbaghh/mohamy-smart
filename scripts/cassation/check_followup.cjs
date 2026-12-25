@@ -1,0 +1,50 @@
+const {chromium}=require('playwright')
+const {join}=require('node:path')
+const {readFileSync,existsSync}=require('node:fs')
+const {pathToFileURL}=require('node:url')
+const assert=require('node:assert/strict')
+const folder=process.argv[2]
+const stats=JSON.parse(readFileSync(join(folder,'counts.json')))
+async function check(browser,width){
+ const p=await browser.newPage({viewport:{width,height:860},offline:true})
+ const errors=[]
+ p.on('pageerror',err=>errors.push(err.message))
+ await p.goto(pathToFileURL(join(folder,'index.html')).href)
+ const fits=async()=>assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)
+ const count=()=>p.locator('article').count()
+ const links=await p.evaluate(()=>rows.flatMap(r=>[r[7],r[12],r[15]]).filter(x=>x&&!x.startsWith('http')))
+ for(const link of links)assert.ok(existsSync(join(folder,link.split('#')[0])),link)
+ assert.equal(await p.evaluate(()=>rows.filter(r=>tabs[0][1].includes(r[5])).length),stats.matched)
+ await fits()
+ await p.fill('#q','٤٣٩٤ / ٨٧')
+ assert.equal(await count(),1)
+ assert.equal(await p.locator('article .file').getAttribute('href'),'pdf/37783.pdf')
+ await p.fill('#q','٨٩٦٠/٨١')
+ assert.equal(await p.locator('article .file').getAttribute('href'),'pdf/34508.pdf#page=5')
+ await p.fill('#q','9380/95')
+ assert.equal(await p.locator('article .file').getAttribute('href'),'pages/9-0993-0994.pdf')
+ await p.locator('summary').click()
+ await fits()
+ await p.selectOption('#branch','مدني')
+ assert.equal(await count(),0)
+ await p.locator('[type=reset]').click()
+ await p.waitForFunction(()=>document.querySelectorAll('article').length===12)
+ await p.locator('#more').click()
+ assert.equal(await count(),36)
+ for(let i=1;i<4;i++){
+  await p.locator('nav button').nth(i).click()
+  assert.equal(await count(),12)
+  await fits()
+ }
+ await p.locator('nav button').nth(1).click()
+ await p.fill('#q','٢٨٥٠/٦٧')
+ assert.equal(await p.locator('article .file').getAttribute('href'),'pages/59-0034-0037.pdf')
+ assert.deepEqual(errors,[])
+ await p.close()
+ console.log('Offline reader OK',width)
+}
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{for(const width of [375,1200])await check(browser,width)}
+ finally{await browser.close()}
+})()

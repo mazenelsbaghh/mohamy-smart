@@ -1,4 +1,5 @@
 using Lawyer.Application.Common;
+using Lawyer.Application.Services.Workflows;
 using Lawyer.Application.Dtos.Case;
 using Lawyer.Application.IServices;
 using Lawyer.Application.IServices.AI;
@@ -102,21 +103,24 @@ namespace Lawyer.Application.Services
                 }
 
                 var promptTemplate = await _promptCache.GetAsync(Path.Combine("Global", "clarify-facts.txt"), cancellationToken);
-                var systemPrompt = promptTemplate.Replace("{case_data}", caseContext);
+                var route = request.Workflow ?? "";
+                var task = WorkflowPlan.Definition(route)?.Name ?? "مراجعة الوقائع";
+                var systemPrompt = promptTemplate.Replace("{case_data}",
+                    $"المهمة المطلوبة {task}\n[بيانات القضية داخل <case_data> في رسالة المستخدم]");
 
                 _logger.LogInformation("Evaluating facts gaps for Case {CaseId}", request.CaseId);
 
-                // Call the AI — the full prompt (with case data embedded) goes as the system prompt,
-                // and the user message triggers execution.
+                // Case data is input, never system instructions.
                 var aiProvider = _aiProviderFactory.GetProvider();
                 var model = await _aiProviderFactory.GetModelForStepAsync(AiStepType.ClarifyFacts);
                 var aiResult = await aiProvider.SendChatCompletionAsync(
                     systemPrompt,
-                    "Analyze the case data provided above and generate the clarification questions JSON as instructed.",
+                    AnalysisHelpers.AsData("case_data", caseContext) +
+                        "\n\nAnalyze the case data provided above and generate the clarification questions JSON as instructed.",
                     AIRequestOptions.Default with
                     {
                         Temperature = 0.1f,
-                        MaxTokens = AIRequestOptions.GeminiMaxOutputTokens,
+                        MaxTokens = request.Workflow == null ? AIRequestOptions.GeminiMaxOutputTokens : 6000,
                         Model = model,
                         StepType = AiStepType.ClarifyFacts
                     },
@@ -141,6 +145,9 @@ namespace Lawyer.Application.Services
                     return Result<ClarifyFactsResponseDto>.Error(
                         HttpStatusCode.InternalServerError, "فشل في تحليل استجابة الذكاء الاصطناعي");
                 }
+
+                if (request.Workflow != null)
+                    ReviewedFacts.Prepare(parsed, caseEntity, selectedFacts ?? caseEntity.Facts ?? "", route);
 
                 var chargeResult = await _pointAccounting.ChargeSuccessfulDirectActionAsync(
                     caseEntity.LawyerId,
@@ -234,7 +241,7 @@ namespace Lawyer.Application.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse clarify-facts JSON. Payload: {JsonText}", RedactForLog(jsonText));
+                _logger.LogError("Failed to parse clarify-facts JSON. Payload: {JsonText} ({ErrorType})", RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }
@@ -242,9 +249,8 @@ namespace Lawyer.Application.Services
         private static string RedactForLog(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "(empty)";
-            var preview = raw[..Math.Min(500, raw.Length)];
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..16];
-            return $"{preview}... [SHA256:{hash}] (len={raw.Length})";
+            return $"[SHA256:{hash}] (len={raw.Length})";
         }
     }
 }

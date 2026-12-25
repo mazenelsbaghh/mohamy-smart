@@ -68,11 +68,11 @@ html, body {
 
 
 :root {
-  --main-color: #EF950A;
-  --main-gradient: linear-gradient(135deg, #FFAD26 0%, #EF950A 50%, #C35900 100%);
+  --main-color: #f2a62b;
+  --main-gradient: linear-gradient(135deg, #FFAD26 0%, #f2a62b 50%, #C35900 100%);
   --main-gradient-hover: linear-gradient(135deg, #ffbd59 0%, #f3a325 50%, #d96300 100%);
   --second-color: #FBFAE8;
-  --bg-color: #f0eee7;
+  --bg-color: #f9f8f5;
   --title-color: #1B1B1B;
   --text-color: #1B1B1BA6;
   --muted-color: #6f6553;
@@ -105,14 +105,14 @@ html, body {
 }
 
 .dark {
-  --main-color: #EF950A;
-  --main-gradient: linear-gradient(135deg, #FFAD26 0%, #EF950A 50%, #C35900 100%);
+  --main-color: #f2a62b;
+  --main-gradient: linear-gradient(135deg, #FFAD26 0%, #f2a62b 50%, #C35900 100%);
   --main-gradient-hover: linear-gradient(135deg, #ffbd59 0%, #f3a325 50%, #d96300 100%);
   --title-color: #FFFFFF;
   --text-color: #FFFFFFA6;
   --muted-color: #c7baa1;
   --white-color: #1D1D1D;
-  --bg-color: #0A0A0A;
+  --bg-color: #0a0a0a;
   --surface-color: #161616;
   --surface-muted: #1d1d1d;
   --surface-soft: #242424;
@@ -246,89 +246,5 @@ a.sub-title-link{
   .admin-filter-toolbar__meta {
     justify-content: space-between;
     white-space: normal;
-  }
-}
-
-/* ==========================
-  main Layout
-============================= */
-main {
-  background-color: var(--bg-color);
-  min-height: 100vh;
-}
-
-main div.sidebar-box {
-  width: 5%;
-  position: fixed;
-  top: 0px;
-  right: 0;
-  z-index: 49;
-  transition: var(--transition);
-}
-
-main div.outlet-box {
-  width: 95%;
-  margin-right: 5%;
-  /* min-height: 100vh; */
-}
-
-@media(max-width:1600px) {
-  main div.sidebar-box {
-    width: 7%;
-  }
-}
-
-@media(max-width:1400px) {
-  main div.sidebar-box {
-    width: 7%;
-  }
-}
-
-@media(max-width:1100px) {
-  main div.sidebar-box {
-    width: 9%;
-  }
-}
-
-/* responsive */
-@media(max-width:991px) {
-  main div.sidebar-box {
-    width: 28%;
-  }
-}
-
-@media(max-width:800px) {
-  main div.sidebar-box {
-    width: 33%;
-  }
-}
-
-@media(max-width:700px) {
-  main div.sidebar-box {
-    width: 40%;
-  }
-}
-
-@media(max-width:550px) {
-  main div.sidebar-box {
-    width: 60%;
-  }
-}
-
-
-@media(max-width:1000px) {
-  main div.sidebar-box {
-    right: -100%;
-    background-color: var(--bg-color);
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
-  }
-
-  main div.sidebar-box.open {
-    right: 0px;
-  }
-
-  main div.outlet-box {
-    width: 100%;
-    margin-right: 0;
   }
 }

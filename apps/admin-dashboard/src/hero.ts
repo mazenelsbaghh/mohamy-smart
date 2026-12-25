@@ -6,7 +6,7 @@ export default heroui(
  light: {
  // ...
  colors: {
- primary:"#EF950A",
+ primary:"#f2a62b",
  danger:"#CA0000",
  // ألوان semantic أخرى إذا تحتاج
  },
@@ -14,7 +14,7 @@ export default heroui(
  dark: {
  // ...
  colors: {
- primary:"#EF950A",
+ primary:"#f2a62b",
  danger:"#CA0000",
  },
  },

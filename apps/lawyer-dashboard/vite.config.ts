@@ -1,11 +1,12 @@
-/// <reference types="vitest" />
-import { defineConfig } from 'vite'
+import { startupSkeleton } from '../../packages/shared-ui/startup'
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react-swc'
 import tailwindcss from '@tailwindcss/vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 export default defineConfig({
   plugins: [
+    startupSkeleton(),
     react(),
     tailwindcss(),
     visualizer({ filename: 'dist/bundle-report.html', gzipSize: true, brotliSize: true }),
@@ -18,7 +19,6 @@ export default defineConfig({
           pdf: ['pdfjs-dist'],
           excel: ['xlsx'],
           motion: ['framer-motion'],
-          calendar: ['@fullcalendar/core', '@fullcalendar/react', '@fullcalendar/daygrid', '@fullcalendar/interaction'],
           redux: ['@reduxjs/toolkit', 'react-redux'],
         },
       },

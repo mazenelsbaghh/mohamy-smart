@@ -1,27 +1,21 @@
+import { LoadingState } from '@mohamy/shared-ui';
 import { Area, AreaChart, CartesianGrid, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from"recharts";
 import { useEffect } from"react";
 import { useDispatch, useSelector } from"react-redux";
 import type { RootState, AppDispatch } from"../../redux/store";
 import fetchRevenueReport from"../../redux/reports/thunk/fetchRevenueReport";
-import { Spinner } from"@heroui/react";
 
 const SubscriptionsChart = () => {
  const dispatch = useDispatch<AppDispatch>();
- const { revenueReport } = useSelector((state: RootState) => state.reports);
+ const { monthlyReport: revenueReport, monthlyError: errorRevenue } = useSelector((state: RootState) => state.reports);
 
  useEffect(() => {
- if (!revenueReport) {
- dispatch(fetchRevenueReport("Monthly"));
- }
- }, [dispatch, revenueReport]);
+   dispatch(fetchRevenueReport('Monthly'));
+ }, [dispatch]);
 
- if (!revenueReport?.dataPoints?.length) {
- return (
- <div className="flex justify-center items-center h-full min-h-[200px]">
- <Spinner size="sm" color="primary" />
- </div>
- );
- }
+ if (errorRevenue) return <button onClick={() => dispatch(fetchRevenueReport('Monthly'))}>تعذّر تحميل الإيرادات · إعادة المحاولة</button>;
+ if (!revenueReport) return <LoadingState />;
+ if (!revenueReport?.dataPoints?.length) return <p>لا توجد مدفوعات ناجحة لعرضها.</p>;
 
  const data = revenueReport.dataPoints.map((point) => ({
  month: point.label,
@@ -43,13 +37,13 @@ const SubscriptionsChart = () => {
  <CartesianGrid strokeDasharray="3 3" stroke="#DFE5EE" />
  <Area
  type="monotone"
- dataKey="subscriptions"
+ name="الإيرادات (ج.م)" dataKey="subscriptions"
  stroke="none"
  fill="url(#colorGradient)"
  />
  <Line
  type="monotone"
- dataKey="subscriptions"
+ name="الإيرادات (ج.م)" dataKey="subscriptions"
  stroke="var(--main-color)"
  strokeWidth={3}
  dot={{ r: 5, strokeWidth: 2, fill:"#fff" }}

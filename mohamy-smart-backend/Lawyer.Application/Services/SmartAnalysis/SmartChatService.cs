@@ -88,7 +88,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     request.InternalRegulationIds ??= new List<Guid>();
                     var selectedRegulations = await LoadSelectedInternalRegulationsAsync(lawyerId, request.InternalRegulationIds, cancellationToken);
                     var selectedRegulationsContext = BuildSelectedInternalRegulationsContext(selectedRegulations);
-                    var caseContext = await BuildCaseContextForChatAsync(lawyerId, request.ContextCaseId, cancellationToken);
+                    var caseContext = await BuildCaseContextForChatAsync(lawyerId, request.ContextCaseId, selectedRegulations, cancellationToken);
 
                     var systemPrompt = $"""
                         أنت المساعد القانوني الذكي الرسمي لمنصة محامي سمارت.
@@ -114,14 +114,14 @@ namespace Lawyer.Application.Services.SmartAnalysis
                         قواعد سياق القضية:
                         - إذا وُجد سياق بعنوان "بيانات القضية الحالية"، فالتزم به في تحديد موكل المكتب والطرف الذي يجب حماية موقفه.
                         - ممنوع تقديم صياغة أو نصيحة تضر بالطرف الذي يجب حماية موقفه في القضية الحالية.
-
-                        {caseContext}
-
-                        {selectedRegulationsContext}
                         """;
+                    // Case text, regulations and earlier turns are input, never system instructions.
+                    var input = string.Join("\n\n", new[] { caseContext, selectedRegulationsContext, BuildHistory(request.History) }
+                        .Where(part => !string.IsNullOrWhiteSpace(part)));
+                    input = input.Length == 0 ? request.Message : $"{input}\n\nرسالة المستخدم الحالية:\n{request.Message}";
                     var aiResult = await aiProvider.SendChatCompletionAsync(
                         systemPrompt,
-                        request.Message,
+                        input,
                         AIRequestOptions.Default with { Model = chatModel, StepType = AiStepType.Chat },
                         cancellationToken);
 
@@ -197,6 +197,25 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
         }
 
+        private const int MaxHistoryItems = 12;
+        private const int MaxHistoryItemLength = 4000;
+
+        internal static string BuildHistory(IEnumerable<ChatHistoryItemDto?>? history)
+        {
+            var turns = (history ?? [])
+                .Where(item => item?.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(item.Content))
+                .TakeLast(MaxHistoryItems)
+                .Select(item =>
+                {
+                    var content = item!.Content!.Trim();
+                    return new { role = item.Role, content = content.Length > MaxHistoryItemLength ? content[..MaxHistoryItemLength] : content };
+                })
+                .ToList();
+            return turns.Count == 0 ? string.Empty
+                : "المحادثة السابقة للرجوع إليها فقط، من الأقدم إلى الأحدث:\n" +
+                  AnalysisHelpers.AsData("conversation_history", AnalysisHelpers.SerializeForPrompt(turns));
+        }
+
         private async Task<int> GetSuccessfulChatReplyCountAsync(Guid lawyerId, CancellationToken cancellationToken)
         {
             return await _unitOfWork.Repository<AiUsageRecord>()
@@ -211,7 +230,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             var outputTokens = usage?.OutputTokens ?? 0;
             var totalTokens = usage?.TotalTokens ?? 0;
             var cost = usage != null
-                ? Lawyer.Application.Services.AiCostCalculator.CalculateGeminiCost(modelIdentifier, inputTokens, outputTokens)
+                ? Lawyer.Application.Services.AiCostCalculator.CalculateModelCost(modelIdentifier, inputTokens, outputTokens)
                 : 0m;
 
             await _unitOfWork.Repository<AiUsageRecord>().AddAsync(new AiUsageRecord
@@ -220,7 +239,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 CaseId = caseId,
                 AiStepType = AiStepType.Chat,
                 ModelIdentifier = modelIdentifier,
-                Provider = "Gemini",
+                Provider = AI.OpenAiModelCatalog.IsTextModel(modelIdentifier) ? "OpenAI" : "Gemini",
                 InputTokens = inputTokens,
                 OutputTokens = outputTokens,
                 TotalTokens = totalTokens,
@@ -340,7 +359,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
             return sb.ToString().Trim();
         }
 
-        private async Task<string> BuildCaseContextForChatAsync(Guid lawyerId, Guid? caseId, CancellationToken cancellationToken)
+        private async Task<string> BuildCaseContextForChatAsync(Guid lawyerId, Guid? caseId,
+            IReadOnlyCollection<InternalRegulation> selectedRegulations, CancellationToken cancellationToken)
         {
             if (caseId == null || caseId == Guid.Empty)
                 return string.Empty;
@@ -356,6 +376,20 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
             if (caseEntity == null)
                 return string.Empty;
+
+            if (selectedRegulations.Count > 0 && !string.IsNullOrWhiteSpace(caseEntity.InternalRegulationsContext))
+            {
+                // The selected copy allows a longer excerpt. Keep unselected case references as well.
+                var selectedIds = selectedRegulations.Select(r => r.Id).ToArray();
+                var remaining = await _unitOfWork.Repository<CaseInternalRegulation>().AsQueryable()
+                    .AsNoTracking()
+                    .Where(link => link.CaseId == caseEntity.Id && link.InternalRegulation.IsActive &&
+                        link.InternalRegulation.LawyerId == caseEntity.LawyerId &&
+                        !selectedIds.Contains(link.InternalRegulationId))
+                    .Select(link => link.InternalRegulation)
+                    .ToListAsync(cancellationToken);
+                caseEntity.InternalRegulationsContext = CaseService.BuildInternalRegulationsContext(remaining);
+            }
 
             return $"بيانات القضية الحالية:\n{AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title)}";
         }

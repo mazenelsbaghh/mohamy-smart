@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { useState, useEffect, useRef, type MouseEvent } from 'react';
 import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import { Pagination,useDisclosure } from '@heroui/react';
@@ -140,7 +141,7 @@ const Clients = () => {
         onClick={event => rememberOpenedClient(event, createdClient.id)}>فتح ملف الموكل</Link>
     </section>}
     {loading==='failed' ? <button type="button" className="office-link" onClick={()=>setRefreshVersion(version=>version+1)}>تعذّر تحميل الموكلين · إعادة المحاولة</button> :
-    loading!=='succeeded' ? <p role="status">جارٍ تحميل الموكلين…</p> : (
+    loading!=='succeeded' ? <OfficePlaceholder variant="table" label="جارٍ تحميل الموكلين…" /> : (
       <div className="office-table-scroll client-directory-table office-records">
         <table role="table" className="office-table client-list-table office-record-table" aria-label="قائمة الموكلين">
           <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">اسم الموكل</th><th role="columnheader" scope="col">رقم الهاتف</th>
@@ -169,6 +170,12 @@ const Clients = () => {
       </div>
     )}
     {totalPages>1 && queryIsCurrent && loading === 'succeeded' && <Pagination page={activePage} total={totalPages} onChange={changePage}/>}</div>
+    {(loading === 'idle' || loading === 'pending') && (
+      <div className="office-context" aria-hidden="true">
+        <span className="context-icon"><ContactRound size={25} strokeWidth={1.65}/></span>
+        <OfficePlaceholder variant="text" />
+      </div>
+    )}
     {selected && loading === 'succeeded' && <OfficeContext icon={ContactRound} title="بيانات التواصل" rows={[['الاسم',selected.clientName],['الهاتف',<ClientPhone phone={selected.phoneNumber}/>],['القضية المرتبطة',<LinkedCase client={selected} prefix="ملف" directorySearch={directorySearch} onOpen={rememberOpenedClient}/>]]}/>}
    </div>
    {isOpen && <AddNewClientForm onClose={onClose} onCreated={handleClientCreated}/>}

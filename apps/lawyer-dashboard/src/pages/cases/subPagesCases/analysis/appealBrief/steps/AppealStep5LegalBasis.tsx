@@ -30,7 +30,7 @@ const AppealStep5LegalBasis = ({ nextStep, prevStep , selectedFacts }: TAppealSt
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'AppealBriefLegalBasis',
- autoSubmit: true,
+ autoSubmit: !legalBasisData,
  inputJson: buildAnalysisInput((caseId as string) || caseId ||"", selectedFacts || []), 
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 5, result: parsed })),
  });
@@ -48,18 +48,18 @@ const AppealStep5LegalBasis = ({ nextStep, prevStep , selectedFacts }: TAppealSt
  sidebar={legalBasisData ? (
  <>
  <AnalysisStageSidebarCard
- label="السند الوارد في النتيجة"
+ label="السند القانوني"
  value={sources.length ? 'بيانات متاحة' : 'لم يرد في النتيجة'}
  valueClassName="text-xl"
  />
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
- label="التجميع النهائي"
+ label="انتقل لصحيفة الاستئناف"
  icon={IoArrowBackOutline}
  onClick={nextStep}
  />
  <AnalysisStageActionButton
- label="العودة"
+ label="العودة إلى الطلبات"
  icon={IoArrowForwardOutline}
  onClick={prevStep}
  variant="secondary"

@@ -9,6 +9,7 @@ namespace Lawyer.Application.Dtos.AiJobs
         string? WorkflowType,
         int? StepNumber,
         AiRepeatIntent? RepeatIntent = null,
-        DateTime? ConfirmationAcceptedAt = null
+        DateTime? ConfirmationAcceptedAt = null,
+        Guid? RequestId = null
     );
 }

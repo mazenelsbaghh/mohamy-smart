@@ -4,12 +4,13 @@ import thunkAuthMe from"./thunk/thunkAuthMe";
 import { showSuccessToast, showErrorToast } from"../../utils/toastHelpers";
 import type { TAdminUser } from"../../types";
 
-type AuthStatus ="unknown" |"authenticated" |"unauthenticated";
+type AuthStatus ="unknown" |"authenticated" |"unauthenticated" |"unreachable";
 
 type TAuthState = {
  user: TAdminUser | null;
  // T017: token and refreshToken removed — stored in httpOnly cookies, not Redux.
  status: AuthStatus;
+ checkingSession?: boolean;
  isLoading: boolean;
  error: string | null;
 };
@@ -51,14 +52,21 @@ const authSlice = createSlice({
  builder
  // T021: /auth/me — hydrate user from cookie session on app boot
  .addCase(thunkAuthMe.pending, (state) => {
+ state.checkingSession = true;
  state.status ="unknown";
  })
  .addCase(thunkAuthMe.fulfilled, (state, action) => {
+ state.checkingSession = false;
  state.status ="authenticated";
  state.user = action.payload as TAdminUser;
  localStorage.setItem("admin_user", JSON.stringify(action.payload));
  })
- .addCase(thunkAuthMe.rejected, (state) => {
+ .addCase(thunkAuthMe.rejected, (state, action) => {
+ state.checkingSession = false;
+ if (action.payload?.signedOut === false) {
+ state.status ="unreachable";
+ return;
+ }
  state.status ="unauthenticated";
  state.user = null;
  localStorage.removeItem("admin_user");
@@ -99,7 +107,8 @@ const authSlice = createSlice({
  state.status ="unauthenticated";
  if (typeof action.payload ==="string") {
  state.error = action.payload;
- showErrorToast(action.payload);
+ // Being asked for the authenticator code is a step, not a failure.
+ if (!(action.meta && "twoFactor" in action.meta && action.meta.twoFactor)) showErrorToast(action.payload);
  }
  });
  },

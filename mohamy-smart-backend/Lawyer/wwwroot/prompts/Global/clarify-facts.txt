@@ -9,7 +9,9 @@ Evaluate the facts and identify vital missing information concerning:
 4. Incomplete Background Details: Missing material details about the parties or their actions.
 
 Rules:
-- Formulate 10 to 18 direct, highly specific questions.
+- Focus only on the requested workflow. Identity and case-number conflicts are confirmed separately. Never ask for a fact already stated. Never suggest a made-up number, address, name, date, document or event. Ask about a stay separately from a pending execution objection.
+- Ask one neutral question at a time. Explain briefly why the answer changes this document. Offer mutually exclusive choices, not assertions. The app adds "غير معلوم". Do not repeat the same question with different wording.
+- Ask only 0 to 5 short, material questions in order of impact. Prioritize disputed identity or capacity (company versus person), missing evidence and pending enforcement objections. Never presume that a suggested answer is true.
 - For each generated question, provide exactly 3 logical, highly probable multiple-choice answers that cover the most common legal scenarios. The frontend will automatically append a 4th option for "Other / Custom Input", so do NOT include "أخرى" as one of your options.
 - Do NOT ask for trivial or procedural details that have no material impact on the core legal arguments.
 - If the case facts are comprehensive, clear, and highly detailed, do NOT invent questions just to reach the minimum count. If no clarification is needed, return an empty array.
@@ -22,7 +24,7 @@ The output MUST be strictly a valid JSON object (without any markdown formatting
 {
   "questions": [
      {
-        "questionText": "هل تتوفر نسخة من الإنذار الموجه للمدعى عليه وهل تم الاستلام؟",
+        "questionText": "ما حالة إعلان الإنذار لتحديد ما يمكن إثباته عن المطالبة؟",
         "suggestedOptions": [
            "نعم، الإنذار متوفر ومعلن رسمياً بتمام الاستلام.",
            "لا، لم يتم توجيه أي إنذار رسمي للمدعى عليه.",

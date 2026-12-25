@@ -6,6 +6,10 @@ import type { TSubscription } from"./fetchPlans";
 import { showSuccessToast } from"../../../utils/toastHelpers";
 
 type TUpdatePlanParams = {
+  priceChangeDay?: string | null;
+  nextPrice?: number | null;
+  nextYearlyPrice?: number | null;
+  changeSchedule?: boolean;
   id: number;
   name?: string;
   features?: string;
@@ -24,6 +28,12 @@ const updatePlan = createAsyncThunk<TSubscription, TUpdatePlanParams, { rejectVa
  const { rejectWithValue } = thunkAPI;
  try {
  const requestBody: Partial<Omit<TUpdatePlanParams,"id">> = {};
+ if (params.changeSchedule) {
+   requestBody.changeSchedule = true;
+   requestBody.priceChangeDay = params.priceChangeDay || null;
+   requestBody.nextPrice = params.nextPrice ?? null;
+   requestBody.nextYearlyPrice = params.nextYearlyPrice ?? null;
+ }
  if (params.name !== undefined) requestBody.name = params.name;
  if (params.features !== undefined) requestBody.features = params.features;
  if (params.price !== undefined) requestBody.price = params.price;

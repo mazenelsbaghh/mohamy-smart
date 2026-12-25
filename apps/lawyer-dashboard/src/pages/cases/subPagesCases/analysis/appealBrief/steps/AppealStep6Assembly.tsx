@@ -24,7 +24,7 @@ const AppealStep6Assembly = ({ selectedFacts, prevStep }: TAppealStep6Props) => 
  stepType:'AppealBriefAssembly',
  autoSubmit: !finalAssemblyData && !workflow.isReadOnly,
  inputJson: buildAnalysisInput(caseId ?? '', selectedFacts || []),
- onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 6, result: parsed })),
+ onHydrate: finalAssemblyData ? undefined : (parsed) => dispatch(hydrateStep({ stepNumber: 6, result: parsed })),
  });
 
  const workflowId = workflow.workflowId;
@@ -38,10 +38,10 @@ const AppealStep6Assembly = ({ selectedFacts, prevStep }: TAppealStep6Props) => 
  charge={charge}
  >
   {finalAssemblyData && (
-   <WorkflowDraftReview
+   <WorkflowDraftReview run={workflow.runId ?? workflow.workflowId ?? caseId}
     key={workflow.snapshotId ?? workflow.runId ?? workflow.workflowId}
     title="المسودة النهائية لصحيفة الطعن"
-    name="صحيفة طعن"
+    name="صحيفة الاستئناف"
     caseId={caseId}
     html={finalAssemblyData.fullAppealText ?? ''}
     lastSavedAt={workflow.lastSavedAt}

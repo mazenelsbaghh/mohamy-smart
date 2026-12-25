@@ -1,3 +1,10 @@
+import { useOfficeAccess } from '../office/useOfficeAccess';
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import CaseRegister from '../office/CaseRegister';
+import CaseTasks from '../office/CaseTasks';
+import TaskDialog from '../office/TaskDialog';
+import CaseFinder from './subPagesCases/CaseFinder';
+import FactDictation from '../../components/forms/FactDictation';
 import { readRecentWorkflow } from '../../hooks/recentWorkflow';
 import { getWorkflowCatalogItem } from './subPagesCases/analysis/workflowCatalog';
 import { OfficeHeader, OfficeButton, OfficeTabs } from '../../components/office/OfficeUI';
@@ -29,6 +36,10 @@ import { caseOriginDestination, caseTabs, readCaseFileOrigin, readCaseFileTab, t
 
 const CaseDetails = () => {
  const { id } = useParams();
+ const { canWrite } = useOfficeAccess();
+ const [addingTask, setAddingTask] = useState(false);
+ const [taskRevision, setTaskRevision] = useState(0);
+ const reloadTasks = () => setTaskRevision(previous => previous + 1);
   usePageTitle('تفاصيل القضية');
  const navigate = useNavigate();
   const userId=useAppSelector(state=>state.auth.user?.userId);
@@ -273,8 +284,8 @@ const CaseDetails = () => {
  {singleCase && loading !=='failed' && id && (
  <div className="office-case-file office-reference-tabs">
    <OfficeHeader title={singleCase.title} trail={<><Link className="office-link" {...originLink}>{originLabel}</Link>
-     <span className="office-reference-divider" aria-hidden>{'　 /　'}</span>ملف {singleCase.number}</>}
-     action={<OfficeButton secondary={Boolean(draft && lastDraft)} icon={FilePlus2} onClick={openDocumentSelection}>إعداد مستند</OfficeButton>}/>
+     <span className="office-reference-divider" aria-hidden>{'　 /　'}</span>ملف {singleCase.number}</>} />
+   {addingTask && <TaskDialog seed={{ file: { id: String(singleCase.id), label: singleCase.title } }} onClose={() => setAddingTask(false)} onSaved={() => { setAddingTask(false); reloadTasks(); }}/>}
    <div className="office-case-strip">
      <span className="office-status" data-status={singleCase.isActive === false ? 'inactive' : undefined}>
        {singleCase.isActive === false ? 'مؤرشفة' : singleCase.status === 0 || singleCase.status === 'Open' ? 'متداولة' : 'منتهية'}
@@ -283,6 +294,15 @@ const CaseDetails = () => {
      {singleCase.clientName && <span><ContactRound size={20} strokeWidth={1.65} aria-hidden/>الموكل {singleCase.clientName}</span>}
    </div>
 
+   <div className="office-case-actions" role="group" aria-label="إجراءات القضية">
+     <OfficeButton className="office-case-prepare" icon={FilePlus2} onClick={openDocumentSelection}>
+       إعداد مستند <ArrowLeft size={20} aria-hidden />
+     </OfficeButton>
+     {canWrite && singleCase.isActive !== false && (
+       <OfficeButton secondary onClick={() => setAddingTask(true)}>إضافة مهمة</OfficeButton>
+     )}
+   </div>
+   <CaseFinder key={id} caseId={id} facts={facts} onOpen={openDocument}/>
    <OfficeTabs labels={caseTabs.map(tab => tab.label)} active={caseTabs.findIndex(tab => tab.key === activeTab)}
      onChange={index => changeTab(caseTabs[index].key)}/>
 
@@ -297,7 +317,7 @@ const CaseDetails = () => {
      <div className="office-home-grid office-case-overview">
        <section className="office-panel">
          <div className="office-panel-head"><h2>آخر مسودة</h2><PenLine size={20} strokeWidth={1.65} aria-hidden/></div>
-         {!draftLookup ? <p role="status">جارٍ تحميل المسودة المحفوظة…</p> : draft && lastDraft ? <>
+         {!draftLookup ? <OfficePlaceholder label="جارٍ تحميل المسودة المحفوظة…" /> : draft && lastDraft ? <>
            <h3 className="office-draft-title">{lastDraft.label.replace(/^إعداد /, '')}</h3>
            <p>آخر خطوة محفوظة · {draft.stepName}</p>
            <OfficeButton icon={ArrowLeft} className="office-case-resume" onClick={() => navigate(draft.href, { state: workflowOrigin })}>
@@ -308,12 +328,13 @@ const CaseDetails = () => {
        <section className="office-panel">
          <div className="office-panel-head"><h2>مستندات القضية</h2><Files size={20} strokeWidth={1.65} aria-hidden/></div>
          {newestDocument && <CaseDocumentRow doc={newestDocument} onOpen={openDocument}/>}
-         {library.loading && <p role="status">جارٍ تحميل المستندات…</p>}
+         {library.loading && <OfficePlaceholder label="جارٍ تحميل المستندات…" />}
          {library.failure && <p>تعذّر تحميل المستندات.</p>}
          {!newestDocument && !library.loading && !library.failure && <p>لا توجد مستندات مرفقة.</p>}
          <button type="button" className="office-link" onClick={openDocuments}>عرض المستندات <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></button>
        </section>
      </div>
+     {singleCase.isActive !== false && <CaseTasks caseId={id} revision={taskRevision} refresh={reloadTasks}/>}
      <section className="office-panel office-case-facts">
        <div className="office-panel-head"><h2>وقائع القضية</h2>
          <button type="button" className="office-link" onClick={openFactForm} disabled={caseUpdateBlocked}>إضافة واقعة <ArrowLeft size={16} strokeWidth={1.65} aria-hidden/></button>
@@ -328,18 +349,19 @@ const CaseDetails = () => {
          </div>;
        }) : <p>لا توجد وقائع مسجّلة.</p>}
      </section>
+     {singleCase.clientId && singleCase.isActive !== false && <CaseRegister key={id} changed={reloadTasks}
+       file={{ id, title: singleCase.title }} client={{ clientId:singleCase.clientId, clientName:singleCase.clientName }}/>}
    </>}
 
    {factsTabOpened && <div hidden={!factsTabActive} data-compact-guidance={factsTabActive || undefined}>
      <CaseDetailsComponent singleCase={singleCase} factsHeadingRef={factsHeadingRef}
        onAddFact={openFactForm} caseUpdateBlocked={caseUpdateBlocked}/>
-     <details className="office-case-tools">
-       <summary className="office-link">أدوات القضية</summary>
+     <section className="office-case-tools">
+       <h3>أدوات القضية</h3>
        <div className="flex flex-wrap gap-3 mt-3">
-         <OfficeButton secondary onClick={openDocumentSelection}>اختيار نوع المستند</OfficeButton>
          <OfficeButton secondary onClick={() => changeTab('summary')}>ملخص القضية الذكي</OfficeButton>
        </div>
-     </details>
+     </section>
    </div>}
    {documentsTabOpened && <div hidden={!documentsTabActive}>
      <CaseDocuments caseId={id} library={library} focusOnOpen={focusDocumentsOnOpen}
@@ -354,6 +376,7 @@ const CaseDetails = () => {
        <label className="office-field">نص الواقعة
          <textarea autoFocus rows={5} required disabled={savingFact} value={factDraft} onChange={event => setFactDraft(event.target.value)}/>
        </label>
+       <FactDictation disabled={savingFact} append={text=>setFactDraft(value=>[value,text].filter(Boolean).join(' '))}/>
        {factError && <p role="alert">{factError}</p>}
        <OfficeButton type="submit" disabled={!factDraft.trim() || savingFact}>{savingFact ? 'جارٍ الحفظ…' : 'حفظ الواقعة'}</OfficeButton>
      </form>

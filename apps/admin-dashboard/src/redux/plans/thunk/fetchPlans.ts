@@ -3,6 +3,11 @@ import { axiosErrorHandler } from"@mohamy/shared-api";
 import api from"../../../APIs/api";
 
 export type TSubscription = {
+  priceChangeDay?: string | null;
+  nextPrice?: number | null;
+  nextYearlyPrice?: number | null;
+  activeSubscribers?: number;
+  product?: string;
   id: number;
   name: string;
   features: string;

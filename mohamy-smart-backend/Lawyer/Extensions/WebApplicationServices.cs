@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Serilog.Core;
@@ -39,6 +40,7 @@ namespace Lawyer.API.Extensions
                 .PersistKeysToFileSystem(new DirectoryInfo(dpKeysPath))
                 .SetApplicationName("MohamySmartApi");
 
+            services.AddSingleton<Lawyer.Application.Services.AI.IOpenAiKeyProtector, OpenAiKeyProtector>();
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
             //services.AddSingleton<ILogEventEnricher, UserIdEnricher>();
 
@@ -221,6 +223,16 @@ namespace Lawyer.API.Extensions
                                     context.Token = cookie;
                             }
                             return Task.CompletedTask;
+                        },
+                        // A signed token is not enough: logout, suspension and password resets must act now,
+                        // not when the token happens to expire.
+                        OnTokenValidated = async context =>
+                        {
+                            var claim = context.Principal?.FindFirst(Lawyer.Application.Common.UserContext.SessionClaim)?.Value;
+                            var database = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                            if (!Guid.TryParse(claim, out var sessionId) || !await database.UserSessions.AnyAsync(
+                                    s => s.Id == sessionId && s.RevokedAt == null && s.User.IsActive, context.HttpContext.RequestAborted))
+                                context.Fail("The session has ended.");
                         }
                     };
                 });

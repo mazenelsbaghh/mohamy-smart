@@ -33,7 +33,7 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'ExecRequestDrafting',
- autoSubmit: Boolean(classification), // Only run if Phase 1 classification is there
+ autoSubmit: !drafting && Boolean(classification), // Only run if Phase 1 classification is there
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 2, result: parsed })),
  });
@@ -45,7 +45,7 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  : null;
 
  const isReadOnly = useAppSelector(s => s.execRequest.isReadOnly);
- const { text, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
+ const { text, recovery, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
    workflowId, drafting?.requestBody, async value => {
      if (!workflowId || !drafting) return;
      await dispatch(execRequestThunks.saveDraftStep({
@@ -64,17 +64,17 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
- title={drafting ? "مسودة موضوع الطلب التنفيذي" : undefined}
+ title={drafting ? "صياغة الطلب ومبرراته" : undefined}
  sidebar={drafting ? (
  <>
  <AnalysisStageSidebarCard
  label={isSaving ? 'جارٍ الحفظ…' : 'المبررات القانونية'}
  value={drafting.keyArguments?.length || 0}
  valueClassName="text-5xl"
- description={lastSaved ? `آخر حفظ ${lastSaved}` :"تم استكمال المبررات ومتن الطلب التنفيذي بنجاح. الخطوة التالية هي دمج المخرجات في مسودة واحدة نهائية."}
+ description={lastSaved ? `آخر حفظ ${lastSaved}` :"راجع المبررات الواردة في نص الطلب."}
  />
  <AnalysisStageActionButton
- label="الطلب النهائي ومرفقاته"
+ label="انتقل للطلب النهائي"
  icon={IoArrowBackOutline}
  onClick={nextStep}
  disabled={!canAdvance}
@@ -84,11 +84,11 @@ const ExecStep2Drafting = ({ nextStep, selectedFacts }: TExecStep2Props) => {
  >
  {drafting && (
  <>
- <AnalysisStageTextEditor label="متن الطلب وموضوعه" value={text} readOnly={isReadOnly || !workflowId}
+ <AnalysisStageTextEditor recovery={recovery} label="متن الطلب وموضوعه" value={text} readOnly={isReadOnly || !workflowId}
    saveFailed={saveFailed} onChange={changeText} retrySave={retrySave} />
 
  {drafting.keyArguments?.length > 0 && (
- <AnalysisStageSectionCard label="المبررات القانونية والعملية لتنفيذ الطلب">
+ <AnalysisStageSectionCard label="مبررات التنفيذ">
  <AnalysisStageNumberedList items={drafting.keyArguments} />
  </AnalysisStageSectionCard>
  )}

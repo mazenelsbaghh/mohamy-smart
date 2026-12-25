@@ -1,0 +1,338 @@
+.office-sidebar {
+    padding: 20px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 20px;
+    height: 100vh;
+    transition: var(--transition);
+    overflow: visible;
+}
+
+.office-sidebar .logo {
+    width: 70px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.office-sidebar .logo img {
+    height: 60px;
+    width: auto;
+    color: var(--main-color);
+    max-width: none;
+}
+
+.office-sidebar nav {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.office-sidebar nav ul,
+.office-sidebar .actions {
+    width: 70px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--main-color) transparent;
+    transition: var(--transition);
+    border-radius: 35px;
+    padding: 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border: 1px solid var(--accent-soft);
+    background-color: color-mix(in srgb, var(--surface-color) 88%, transparent);
+    backdrop-filter: var(--blur);
+    box-shadow: 0 12px 32px rgba(27, 27, 27, 0.06);
+}
+
+.office-sidebar nav ul::-webkit-scrollbar,
+.office-sidebar .actions::-webkit-scrollbar {
+    width: 4px;
+}
+
+.office-sidebar nav ul::-webkit-scrollbar-track,
+.office-sidebar .actions::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.office-sidebar nav ul::-webkit-scrollbar-thumb,
+.office-sidebar .actions::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--main-color) 60%, transparent);
+}
+
+@media (min-width: 1024px) {
+    .office-sidebar nav ul {
+        max-height: calc(100vh - 245px);
+        overscroll-behavior: contain;
+    }
+
+    .office-layout:not(.dark) .office-sidebar :is(nav ul, .actions):not(:hover, :has(:focus-visible)) {
+        background-color: #fdfcf6;
+    }
+
+    .office-sidebar nav ul:is(:hover, :has(:focus-visible)),
+    .office-sidebar .actions:is(:hover, :has(:focus-visible)) {
+        width: 248px;
+    }
+}
+
+.office-sidebar nav ul li a,
+.office-sidebar .actions a,
+.office-sidebar .actions button {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 1.15rem;
+    font-weight: 500;
+    text-wrap: nowrap;
+    padding: 12px 14px;
+    border-radius: 18px;
+    color: var(--title-color);
+    transition: var(--transition);
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+    width: 100%;
+    text-align: inherit;
+}
+
+.office-sidebar nav ul li a.active,
+.office-sidebar nav ul li a:hover {
+    background-color: var(--second-color);
+    color: var(--main-color);
+}
+
+.office-sidebar nav ul li a:focus-visible,
+.office-sidebar .actions a:focus-visible,
+.office-sidebar .actions button:focus-visible {
+    outline: 2px solid var(--main-color);
+    outline-offset: -2px;
+}
+
+.office-sidebar nav ul li a svg {
+    font-size: 1.5rem;
+}
+
+.dark .office-sidebar nav ul,
+.dark .office-sidebar .actions {
+    border-color: rgba(239, 149, 10, 0.22);
+    background-color: color-mix(in srgb, var(--surface-color) 88%, transparent);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+}
+
+.dark .office-sidebar nav ul li a {
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.dark .office-sidebar nav ul li a.active,
+.dark .office-sidebar nav ul li a:hover {
+    background-color: var(--accent-soft-strong);
+    color: #ffd089;
+}
+
+.dark .office-sidebar nav ul li a.active svg,
+.dark .office-sidebar nav ul li a:hover svg {
+    color: var(--main-color);
+}
+
+.office-sidebar .actions a,
+.office-sidebar .actions button {
+    overflow: hidden;
+    background-color: color-mix(in srgb, var(--danger-color) 10%, transparent);
+    color: var(--danger-text);
+}
+
+.office-sidebar .actions a svg,
+.office-sidebar .actions button svg {
+    color: currentColor;
+    transition: var(--transition);
+}
+
+.office-sidebar .actions a:hover,
+.office-sidebar .actions button:hover {
+    background-color: var(--danger-color);
+    color: #fff;
+}
+
+@media (max-width: 1023px) {
+    .office-sidebar {
+        position: fixed;
+        left: 0;
+        top: 0%;
+        width: 100%;
+        height: 100dvh;
+        max-height: 100dvh;
+        background-color: var(--surface-color);
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        border-bottom-start-radius: var(--lg-radius);
+        border-bottom-end-radius: var(--lg-radius);
+        border-bottom: 1px solid var(--border-color);
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.12);
+        padding: 24px 20px;
+        overflow: hidden;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        gap: 16px;
+    }
+
+    .dark .office-sidebar {
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+    }
+
+
+    .office-sidebar .logo {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .office-sidebar .logo img {
+        height: 36px;
+        width: auto;
+    }
+
+    .office-sidebar .mobile-close-btn {
+        background: none;
+        border: none;
+        color: var(--title-color);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+        padding: 6px;
+        border-radius: 50%;
+        transition: background-color 0.2s;
+    }
+
+    .office-sidebar .mobile-close-btn:hover {
+        background-color: var(--surface-soft);
+    }
+
+    .office-sidebar .mobile-close-btn:focus-visible {
+        outline: 2px solid var(--title-color);
+        outline-offset: 2px;
+    }
+
+    .office-sidebar nav {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 0;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: max(16px, env(safe-area-inset-bottom));
+        scrollbar-width: thin;
+        scrollbar-color: var(--main-color) transparent;
+    }
+
+    .office-sidebar nav ul,
+    .office-sidebar nav ul.settings,
+    .office-sidebar .actions {
+        width: 100% !important;
+        border: none !important;
+        background: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border-radius: 0 !important;
+        overflow: visible;
+        backdrop-filter: none !important;
+    }
+
+    .office-sidebar nav::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    .office-sidebar nav::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .office-sidebar nav::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--main-color) 65%, transparent);
+    }
+
+    .office-sidebar nav ul {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+    }
+
+    .office-sidebar nav ul.settings {
+        display: block;
+        margin-top: 4px;
+        padding-top: 16px !important;
+        border-top: 1px solid var(--border-color) !important;
+    }
+
+    .office-sidebar .actions {
+        display: block;
+        margin-top: 4px;
+        padding-top: 16px !important;
+        border-top: 1px solid var(--border-color) !important;
+    }
+
+    .office-sidebar nav ul li a,
+    .office-sidebar .actions button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 0.95rem;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background-color: var(--surface-soft);
+        border: 1px solid var(--border-color);
+        color: var(--title-color);
+        width: 100%;
+        transition: all 0.25s;
+    }
+
+    .office-sidebar nav ul li a.active {
+        background-color: var(--second-color);
+        color: var(--main-color);
+        border-color: var(--main-color);
+    }
+
+    .office-sidebar .actions button {
+        background-color: color-mix(in srgb, var(--danger-color) 8%, transparent);
+        border-color: color-mix(in srgb, var(--danger-color) 15%, transparent);
+        color: var(--danger-text);
+        justify-content: center;
+    }
+
+    .office-sidebar .actions button:hover {
+        border-color: var(--danger-color);
+    }
+}
+
+@media (max-width: 500px) {
+    .office-sidebar {
+        padding: 20px 16px;
+    }
+
+    .office-sidebar nav ul {
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+}

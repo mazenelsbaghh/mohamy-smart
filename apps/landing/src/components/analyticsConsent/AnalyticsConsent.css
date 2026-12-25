@@ -1,0 +1,52 @@
+.analytics-consent {
+    position: fixed;
+    inset-block-end: 16px;
+    inset-inline: 16px;
+    z-index: 50;
+    max-width: 720px;
+    margin-inline: auto;
+    padding: 16px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    border: 1px solid var(--main-color-25);
+    border-radius: var(--sm-radius);
+    background: var(--dark-surface);
+    color: var(--white-color);
+    line-height: 1.6;
+}
+
+.analytics-consent p {
+    flex: 1 1 320px;
+    margin: 0;
+}
+
+.analytics-consent a {
+    text-decoration: underline;
+}
+
+.analytics-consent div {
+    display: flex;
+    gap: 12px;
+}
+
+/* Both answers look the same, so declining is as easy as accepting. */
+.analytics-consent button {
+    min-width: 96px;
+    min-height: 44px;
+    border: 1px solid var(--main-color);
+    border-radius: 12px;
+    color: var(--white-color);
+    cursor: pointer;
+}
+
+.analytics-consent button:hover {
+    background: var(--main-color-25);
+}
+
+.analytics-consent :is(a, button):focus-visible {
+    outline: 2px solid var(--accent-orange);
+    outline-offset: 2px;
+}

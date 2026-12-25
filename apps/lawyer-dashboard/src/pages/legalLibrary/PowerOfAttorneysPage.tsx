@@ -1,6 +1,8 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import { useSearchParams } from 'react-router-dom';
 import { followUpLabel } from '../../components/office/followUpLabel';
 import { FollowUpDate } from '../../components/office/FollowUpDate';
-import { useOfficePreferences } from '../../hooks/useOfficePreferences';
+import { useOfficeReminders } from '../../hooks/useOfficeReminders';
 import { OfficeButton, OfficeContext, OfficeHeader, OfficeSearch, OfficeTabs } from '../../components/office/OfficeUI';
 import { ArrowLeft, Save, Stamp } from 'lucide-react';
 import { OfficeRecordPicker, type OfficeOption } from '../../components/forms/OfficeRecordPicker';
@@ -71,14 +73,15 @@ const POA_TYPES = [
 
 const PowerOfAttorneysPage = () => {
  usePageTitle('توكيلاتي');
- const reminders = useOfficePreferences('poaEnd');
+ const reminders = useOfficeReminders('poaEnd');
  const [items, setItems] = useState<PowerOfAttorney[]>([]);
  const [client, setClient] = useState<OfficeOption | null>(null);
  const [loading, setLoading] = useState(false);
  const [saving, setSaving] = useState(false);
  const [isAdding, setIsAdding] = useState(false);
  const [searchQuery, setSearchQuery] = useState('');
- const [showDetails, setShowDetails] = useState(false);
+ const [query] = useSearchParams();
+ const [showDetails, setShowDetails] = useState(!!query.get('power'));
  const [loadFailed, setLoadFailed] = useState(false);
  const [cancelTarget, setCancelTarget] = useState<PowerOfAttorney | null>(null);
 
@@ -104,7 +107,7 @@ const PowerOfAttorneysPage = () => {
     .some(value => normalizeCaseSearchText(value).includes(q)));
  }, [items, searchQuery]);
 
- const [selection,setSelection]=useState<string | null>(null);
+ const [selection,setSelection]=useState<string | null>(() => query.get('power'));
  const [statusTab,setStatusTab]=useState(0);
  const visibleItems=filteredItems.filter(item=>statusTab===0 || item.isCanceled===(statusTab===2));
  const selected=visibleItems.find(item=>item.id===selection) ?? visibleItems[0];
@@ -167,7 +170,7 @@ const PowerOfAttorneysPage = () => {
  const cancelPowerOfAttorney = async (target: PowerOfAttorney, reason: string) => {
   const response = await api.put<PowerOfAttorney | ApiResult<PowerOfAttorney>>(`/PowerOfAttorney/${target.id}/cancel`, { reason });
   const canceled = unwrapData<PowerOfAttorney>(response.data);
-  if (reminders.saved.has(canceled.id)) reminders.save(canceled.id);
+  if (reminders.saved.has(canceled.id)) reminders.local.save(canceled.id);
   setItems(current => current.map(item => item.id === canceled.id
     ? { ...item, ...canceled, clientName: canceled.clientName ?? item.clientName }
     : item));
@@ -232,7 +235,7 @@ const PowerOfAttorneysPage = () => {
   <OfficeSearch label="ابحث باسم الموكل أو رقم التوكيل" compactPlaceholder="اسم الموكل أو رقم التوكيل" value={searchQuery} onChange={setSearchQuery}/><OfficeTabs labels={['الكل','غير ملغاة','ملغاة']} active={statusTab} onChange={setStatusTab}/>
   <section className="pa-table-section">
   <h2>التوكيلات المسجلة</h2>
-  {loading ? <p role="status">جارٍ تحميل التوكيلات…</p> : loadFailed ? (
+  {loading ? <OfficePlaceholder variant="table" label="جارٍ تحميل التوكيلات…" /> : loadFailed ? (
     <button type="button" className="office-link" onClick={() => void loadItems()}>
       تعذّر تحميل التوكيلات · إعادة المحاولة
     </button>
@@ -279,7 +282,7 @@ const PowerOfAttorneysPage = () => {
   </div>
 
   {selected && <OfficeContext title="التوكيل المختار" icon={Stamp} rows={[['الرقم',selected.number],['صاحب التوكيل',selected.clientName],['الجهة',selected.issuingAuthority]]}/>}</div>
-  {showDetails && selected && <FormModal isOpen appearance="office" title={selected.title} onClose={() => setShowDetails(false)}>
+  {showDetails && selected && selected.id === selection && <FormModal isOpen appearance="office" title={selected.title} onClose={() => setShowDetails(false)}>
     <div dir="rtl" className="office-save-facts">
       <dl className="office-data-pair">
         <div><dt>رقم التوكيل</dt><dd>{selected.number}</dd></div>
@@ -287,7 +290,7 @@ const PowerOfAttorneysPage = () => {
         <div><dt>تاريخ الإصدار</dt><dd>{format(parseISO(selected.issueDate), 'yyyy/MM/dd')}</dd></div>
         <div><dt>النوع</dt><dd>{selected.poaType === 'general' ? 'عام' : 'خاص'}</dd></div>
       </dl>
-      {!selected.isCanceled && <FollowUpDate id={selected.id} kind="poaEnd"/>}
+      {!selected.isCanceled && <FollowUpDate key={selected.id} reminders={reminders} id={selected.id} kind="poaEnd"/>}
       {selected.isCanceled ? <p>ملغى{selected.cancellationReason && ' · ' +
         poaCancellationReasonLabel(selected.cancellationReason)}</p>
         : <OfficeButton secondary onClick={() => {

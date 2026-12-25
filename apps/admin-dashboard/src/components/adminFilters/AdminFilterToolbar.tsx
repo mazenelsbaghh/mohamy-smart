@@ -1,5 +1,6 @@
-import { Button, Input, Select, SelectItem } from "@heroui/react";
-import { FaSearch, FaTimes } from "react-icons/fa";
+import { OfficeSearch } from '@mohamy/shared-ui/office';
+import { Button, Select, SelectItem } from "@heroui/react";
+import { FaTimes } from "react-icons/fa";
 
 export type AdminFilterOption = {
   value: string;
@@ -40,21 +41,7 @@ const AdminFilterToolbar = ({
   return (
     <div className="admin-filter-toolbar" role="search" aria-label="بحث وفلاتر الإدارة">
       <div className="admin-filter-toolbar__search">
-        <Input
-          aria-label={searchPlaceholder}
-          placeholder={searchPlaceholder}
-          value={searchValue}
-          onValueChange={onSearchChange}
-          variant="bordered"
-          radius="lg"
-          startContent={<FaSearch className="text-[var(--muted-color)]" />}
-          isClearable
-          onClear={() => onSearchChange("")}
-          classNames={{
-            inputWrapper: "bg-[var(--surface-color)] border-[var(--border-color)] shadow-none",
-            input: "text-[var(--title-color)] placeholder:text-[var(--text-color)]",
-          }}
-        />
+        <OfficeSearch label={searchPlaceholder} value={searchValue} onChange={onSearchChange} />
       </div>
 
       {filters.length > 0 && (
@@ -89,7 +76,7 @@ const AdminFilterToolbar = ({
 
       <div className="admin-filter-toolbar__meta">
         <span>
-          {isFiltering
+          {isFiltering && filteredCount === undefined ? `${totalCount} نتيجة` : isFiltering
             ? `${visibleCount} نتيجة من ${totalCount}`
             : `${totalCount} سجل`}
         </span>

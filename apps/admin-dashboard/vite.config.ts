@@ -1,11 +1,12 @@
-/// <reference types="vitest" />
-import { defineConfig } from 'vite'
+import { startupSkeleton } from '../../packages/shared-ui/startup'
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 export default defineConfig({
   plugins: [
+    startupSkeleton(true),
     react(),
     tailwindcss(),
     visualizer({ filename: 'dist/bundle-report.html', gzipSize: true, brotliSize: true }),

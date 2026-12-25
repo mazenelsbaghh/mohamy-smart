@@ -5,6 +5,7 @@ import { axiosErrorHandler } from"@mohamy/shared-api";
 
 type TPropsData = {
   planId: number;
+  expectedPrice?: number; expectedDays?: number;
   paymentMethod:'card' |'wallet';
   billingCycle?:'monthly' |'yearly';
 }
@@ -16,11 +17,11 @@ type TInitiatePaymentResponse = {
 };
 
 const thunkAddSubscriptionPlan = createAsyncThunk<TInitiatePaymentResponse, TPropsData, { rejectValue: string }>('subscription/thunkInitiatePayment',
-  async ({ planId, paymentMethod, billingCycle }, thunkAPI) => {
+  async ({ planId, paymentMethod, billingCycle, expectedPrice, expectedDays }, thunkAPI) => {
   try {
   const res = await api.post(API_ROUTES.INITIATE_PAYMENT, null, {
   params: {
-  subscriptionId: planId,
+  subscriptionId: planId, expectedPrice, expectedDays,
   paymentMethod,
   billingCycle: billingCycle || 'monthly',
   }

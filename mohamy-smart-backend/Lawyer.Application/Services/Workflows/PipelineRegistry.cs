@@ -109,7 +109,12 @@ namespace Lawyer.Application.Services.Workflows
 
         public static IEnumerable<(AiStepType StepType, string DisplayName, string Category, int CategoryOrder)> GetAllIncludedStages()
         {
-            return _pipelines.SelectMany(p => p.Steps.Select(s => (s.StepType, s.DisplayName, p.Name, p.CategoryOrder)));
+            // OCR itself uses Google Vision. The subsequent text analysis is configurable.
+            return _pipelines.SelectMany(p => p.Steps.Where(s => s.StepType != AiStepType.Ocr)
+                    .Select(s => (s.StepType, s.DisplayName, p.Name, p.CategoryOrder)))
+                .Append((AiStepType.DocumentCaseAnalysis, "تحليل المستند لإنشاء قضية", "المستندات", 3))
+                .Append((AiStepType.WorkflowReview, "مراجعة الوقائع والطلبات قبل الصياغة", "التحقق التمهيدي", 5))
+                .OrderBy(stage => stage.Item4);
         }
 
         public static int GetStepNumber(AiStepType stepType)

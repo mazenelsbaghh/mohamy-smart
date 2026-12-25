@@ -63,7 +63,7 @@ const LawsuitParties = ({ caseId, nextStep, prevStep, caseType, selectedFacts = 
  charge={charge}
  loadingTitle="جاري إعداد أطراف الدعوى..."
  loadingSubtitle="يقوم المحرك الذكي بتجميع الخصوم، تدقيق صفاتهم القانونية، وربط بياناتهم الأساسية بصياغة الصحيفة."
- title={lawsuitParties ? "مراجعة الخصوم وصفاتهم القانونية" : undefined}
+ title={lawsuitParties ? "أطراف الدعوى وصفاتهم" : undefined}
  actions={lawsuitParties && caseType?.caseMainType && <span className="office-analysis-result-tag">{caseType.caseMainType}</span>}
  sidebar={lawsuitParties ? (
  <>
@@ -75,7 +75,7 @@ const LawsuitParties = ({ caseId, nextStep, prevStep, caseType, selectedFacts = 
  />
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
- label="الانتقال إلى الموضوع"
+ label="موضوع الدعوى ووقائعها"
  icon={IoArrowBackOutline}
  onClick={handleAction}
  disabled={isLoading}
@@ -91,7 +91,7 @@ const LawsuitParties = ({ caseId, nextStep, prevStep, caseType, selectedFacts = 
  {lawsuitParties?.parties.map(party => (
  <AnalysisStageSectionCard key={party.id} label={party.role || 'طرف في الدعوى'}>
    <h4 className="mb-1 text-lg font-bold">{party.name || 'الاسم غير وارد'}</h4>
-   {party.type && <p className="mb-3">{party.type}</p>}
+   {party.type && <p className="mb-3">{({ individual: 'شخص طبيعي', company: 'شركة', organization: 'مؤسسة', entity: 'شخص اعتباري' } as Record<string, string>)[party.type.toLowerCase()] ?? party.type}</p>}
    <AnalysisStageDataList rows={[
      ['الصفة القانونية', party.legalCapacity],
      ['الرقم القومي', party.nationalId],

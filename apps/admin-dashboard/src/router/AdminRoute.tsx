@@ -1,3 +1,6 @@
+import { readOfficeTheme } from '@mohamy/shared-ui/navigation';
+import { LoadingState } from '@mohamy/shared-ui';
+import { OfficeAccount } from '@mohamy/shared-ui/office';
 import { Navigate, Outlet } from"react-router-dom";
 import { useSelector, useDispatch } from"react-redux";
 import type { RootState, AppDispatch } from"../redux/store";
@@ -5,10 +8,8 @@ import { showErrorToast } from"../utils/toastHelpers";
 import { thunkLogOut } from"../redux/auth/authSlice";
 import { useEffect, useRef } from"react";
 import thunkAuthMe from"../redux/auth/thunk/thunkAuthMe";
-import { Spinner } from"@heroui/react";
 
 // T025: AdminRoute now checks cookie-based session via /auth/me on mount.
-// Renders null while status is'unknown' to avoid premature redirect flash.
 const AdminRoute = () => {
  const dispatch = useDispatch<AppDispatch>();
  const { status, user } = useSelector((state: RootState) => state.auth);
@@ -31,9 +32,16 @@ const AdminRoute = () => {
  // Wait for /auth/me to resolve
  if (status ==="unknown") {
  return (
- <div className="flex items-center justify-center min-h-screen">
- <Spinner size="lg" color="primary" />
- </div>
+ <LoadingState variant="office" theme={readOfficeTheme()} />
+ );
+ }
+
+ if (status ==="unreachable") {
+ return (
+ <OfficeAccount variant="login" footer={null}>
+ <p role="alert">تعذّر الاتصال بالخادم. لم يتم تسجيل خروجك.</p>
+ <button type="button" className="cta" onClick={() => dispatch(thunkAuthMe())}>إعادة المحاولة</button>
+ </OfficeAccount>
  );
  }
 

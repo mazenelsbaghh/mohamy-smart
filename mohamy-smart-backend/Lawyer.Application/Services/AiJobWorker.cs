@@ -21,7 +21,6 @@ namespace Lawyer.Application.Services
 {
     public class AiJobWorker : IAiJobWorker
     {
-        private const string UserCancelledMessage = "تم إلغاء التحليل بواسطة المستخدم";
         private const string GenericFailureMessage = "حدث خطأ أثناء معالجة الطلب عبر الذكاء الاصطناعي. يرجى المحاولة مرة أخرى.";
         private const string WorkflowConcurrencyMessage = "تم تحديث سير العمل أثناء تنفيذ التحليل. يرجى إعادة تحميل الصفحة ثم إعادة المحاولة.";
         private readonly IApplicationDbContext _db;
@@ -38,6 +37,7 @@ namespace Lawyer.Application.Services
         private readonly ICaseOcrService _ocrService;
         private readonly IAiJobService _aiJobService;
         private readonly IAiPointAccountingService _points;
+        private readonly WorkflowReview? _review;
         private readonly ILogger<AiJobWorker> _logger;
 
 
@@ -63,7 +63,7 @@ namespace Lawyer.Application.Services
             ICaseOcrService ocrService,
             IAiJobService aiJobService,
             IAiPointAccountingService points,
-            ILogger<AiJobWorker> logger)
+            ILogger<AiJobWorker> logger, WorkflowReview? review = null)
         {
             _db = db;
             _factAnalysisService = factAnalysisService;
@@ -79,6 +79,7 @@ namespace Lawyer.Application.Services
             _ocrService = ocrService;
             _aiJobService = aiJobService;
             _points = points;
+            _review = review;
             _logger = logger;
         }
 
@@ -130,11 +131,17 @@ namespace Lawyer.Application.Services
                 return;
             }
 
-            if (IsCancelledByUser(job))
-            {
-                _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) was cancelled before processing started.", jobId, job.StepType);
-                return;
-            }
+            // Hangfire delivers a job again only after its worker was lost, for example on a restart.
+            var resuming = job.Status == AiJobStatus.Processing;
+            if (resuming && ActiveWorkflowJobs.IsActive(jobId)) return;
+            if (!resuming && job.Status != AiJobStatus.Queued && !(job.Status == AiJobStatus.Failed &&
+                job.ChargeState == AiChargeState.Pending && job.CompletedAt == null && job.ErrorCode != "Timeout" &&
+                job.ErrorMessage != "تم إلغاء التحليل بواسطة المستخدم")) return;
+            var execution = await dbContext.Set<WorkflowExecution>().AsNoTracking()
+                .Where(x => x.JobId == jobId || x.ParallelJobId == jobId).Select(x => new { x.Id, x.Workflow }).SingleOrDefaultAsync(ct);
+            var managed = execution != null;
+            ExecutionUsage.Id.Value = execution?.Id.ToString();
+            ExecutionUsage.Route.Value = execution?.Workflow;
 
             try
             {
@@ -161,17 +168,32 @@ namespace Lawyer.Application.Services
                     return;
                 }
 
-                job.Status = AiJobStatus.Processing;
-                job.StartedAt = DateTime.UtcNow;
-                await _db.SaveChangesAsync(ct);
+                if (resuming)
+                {
+                    if (!await TakeOverAsync(job, ct)) return;
+                    _logger.LogWarning("AiJobWorker: Resuming job {JobId} ({StepType}) after its worker was lost.", jobId, job.StepType);
+                    // A job that keeps taking the server down must not run forever.
+                    if (job.CreatedAt < DateTime.UtcNow - MaxResumeAge)
+                        throw new TimeoutException("The job was interrupted repeatedly.");
+                }
+                else
+                {
+                    job.Status = AiJobStatus.Processing;
+                    job.StartedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync(ct);
+                }
                 await _notifications.NotifyJobStatusChangedAsync(job);
 
-                var resultJson = await ExecuteStepAsync(job, inputJson, systemUserId, ct);
+                using var request = ActiveWorkflowJobs.Track(jobId, ct);
+                var resultJson = job.StepType == AiStepType.WorkflowReview && managed
+                    ? await _review!.CheckAsync(inputJson!, job.CaseId, lawyerId, request.Token)
+                    : await ExecuteStepAsync(job, inputJson, systemUserId, request.Token);
+                var lease = job.StartedAt;
                 await dbContext.Entry(job).ReloadAsync(ct);
 
-                if (IsCancelledByUser(job))
+                if (dbContext.Entry(job).State == EntityState.Detached || job.Status != AiJobStatus.Processing || job.StartedAt != lease)
                 {
-                    _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) was cancelled during processing. Ignoring result.", jobId, job.StepType);
+                    _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) was cancelled, deleted or taken over during processing. Ignoring result.", jobId, job.StepType);
                     return;
                 }
 
@@ -193,6 +215,16 @@ namespace Lawyer.Application.Services
 
                 _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) completed.", jobId, job.StepType);
             }
+            catch (DbUpdateConcurrencyException)
+            {
+                dbContext.ChangeTracker.Clear();
+                var state = await _db.AiJobs.AsNoTracking().Where(x => x.Id == jobId).Select(x => x.Status).SingleOrDefaultAsync(ct);
+                if (state == AiJobStatus.Processing && job.StartedAt != null)
+                {
+                    var start = await _db.AiJobs.AsNoTracking().Where(x => x.Id == jobId).Select(x => x.StartedAt).SingleAsync(ct);
+                    if (start == job.StartedAt) await PersistJobConflictAsync(jobId, WorkflowConcurrencyMessage, ct);
+                }
+            }
             catch (WorkflowConcurrencyException ex)
             {
                 _logger.LogWarning(ex, "AiJobWorker: Job {JobId} ({StepType}) hit a workflow concurrency conflict.", jobId, job.StepType);
@@ -202,12 +234,38 @@ namespace Lawyer.Application.Services
             {
                 _logger.LogError(ex, "AiJobWorker: Job {JobId} ({StepType}) failed.", jobId, job.StepType);
                 await PersistJobFailureAsync(jobId, GenericFailureMessage, ClassifyFailure(ex), ct);
+                // The durable runner owns retries for these jobs. Never race a delayed Hangfire
+                // retry against a new reservation made after a pause or a top-up.
+                if (managed) return;
                 throw;
             }
         }
 
-        private static bool IsCancelledByUser(AiJob job) =>
-            job.Status == AiJobStatus.Failed && string.Equals(job.ErrorMessage, UserCancelledMessage, StringComparison.Ordinal);
+        private static readonly TimeSpan MaxResumeAge = TimeSpan.FromHours(2);
+
+        /// <summary>
+        /// StartedAt is the worker's lease. Only one delivery can replace the value it read, and the previous worker
+        /// drops its result when it finds another lease. The original point hold is kept.
+        /// </summary>
+        private async Task<bool> TakeOverAsync(AiJob job, CancellationToken ct)
+        {
+            var dbContext = (DbContext)_db;
+            var seen = job.StartedAt;
+            var lease = DateTime.UtcNow;
+            if (!dbContext.Database.IsRelational())
+            {
+                job.StartedAt = lease;
+                await _db.SaveChangesAsync(ct);
+                return true;
+            }
+
+            var taken = await _db.AiJobs
+                .Where(x => x.Id == job.Id && x.Status == AiJobStatus.Processing && x.StartedAt == seen)
+                .ExecuteUpdateAsync(x => x.SetProperty(j => j.StartedAt, lease), ct);
+            if (taken == 0) return false;
+            await dbContext.Entry(job).ReloadAsync(ct);
+            return true;
+        }
 
         private async Task<string> ExecuteStepAsync(AiJob job, string? inputJson, string systemUserId, CancellationToken ct)
         {
@@ -488,7 +546,7 @@ namespace Lawyer.Application.Services
                 return;
             }
 
-            if (IsCancelledByUser(job))
+            if (job.Status != AiJobStatus.Processing)
             {
                 _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) was cancelled while failing. Keeping cancelled state.", jobId, job.StepType);
                 return;
@@ -519,7 +577,7 @@ namespace Lawyer.Application.Services
                 return;
             }
 
-            if (IsCancelledByUser(job))
+            if (job.Status != AiJobStatus.Processing)
             {
                 _logger.LogInformation("AiJobWorker: Job {JobId} ({StepType}) was cancelled during conflict. Keeping cancelled state.", jobId, job.StepType);
                 return;
@@ -595,14 +653,19 @@ namespace Lawyer.Application.Services
             }
 
             var exact = await FindWorkflowByRunAsync(job.WorkflowType, job.CaseId, job.RunId, ct);
-            var active = await FindLatestActiveWorkflowAsync(job.WorkflowType, job.CaseId, ct);
+            var active = await FindCurrentWorkflowAsync(job.WorkflowType, job.CaseId, ct);
 
             if (exact == null)
             {
                 return (true, active?.RunId);
             }
 
-            if (exact.Status != WorkflowStatus.InProgress)
+            // A confirmed repeat on the current completed version is a new billable job.
+            // Never reopen a superseded version or let an automatic replay regenerate it.
+            var confirmedRepeat = exact.Status == WorkflowStatus.Completed &&
+                job.RepeatIntent == AiRepeatIntent.RegenerateAfterSuccess &&
+                job.ConfirmationAcceptedAt.HasValue && active?.RunId == job.RunId;
+            if (exact.Status != WorkflowStatus.InProgress && !confirmedRepeat)
             {
                 return (true, active?.RunId);
             }
@@ -628,15 +691,15 @@ namespace Lawyer.Application.Services
             };
         }
 
-        private async Task<WorkflowBase?> FindLatestActiveWorkflowAsync(string workflowType, Guid caseId, CancellationToken ct)
+        private async Task<WorkflowBase?> FindCurrentWorkflowAsync(string workflowType, Guid caseId, CancellationToken ct)
         {
             return workflowType switch
             {
-                "appeal-brief" => await _db.AppealWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && w.Status == WorkflowStatus.InProgress).OrderByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
-                "admin-complaint" => await _db.AdminComplaintWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && w.Status == WorkflowStatus.InProgress).OrderByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
-                "ruling-analysis" => await _db.RulingAnalysisWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && w.Status == WorkflowStatus.InProgress).OrderByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
-                "legal-warning" => await _db.LegalWarningWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && w.Status == WorkflowStatus.InProgress).OrderByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
-                "exec-request" => await _db.ExecRequestWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && w.Status == WorkflowStatus.InProgress).OrderByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
+                "appeal-brief" => await _db.AppealWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && (w.Status == WorkflowStatus.InProgress || w.Status == WorkflowStatus.Completed)).OrderByDescending(w => w.Status == WorkflowStatus.InProgress).ThenByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
+                "admin-complaint" => await _db.AdminComplaintWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && (w.Status == WorkflowStatus.InProgress || w.Status == WorkflowStatus.Completed)).OrderByDescending(w => w.Status == WorkflowStatus.InProgress).ThenByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
+                "ruling-analysis" => await _db.RulingAnalysisWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && (w.Status == WorkflowStatus.InProgress || w.Status == WorkflowStatus.Completed)).OrderByDescending(w => w.Status == WorkflowStatus.InProgress).ThenByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
+                "legal-warning" => await _db.LegalWarningWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && (w.Status == WorkflowStatus.InProgress || w.Status == WorkflowStatus.Completed)).OrderByDescending(w => w.Status == WorkflowStatus.InProgress).ThenByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
+                "exec-request" => await _db.ExecRequestWorkflows.AsNoTracking().Where(w => w.CaseId == caseId && (w.Status == WorkflowStatus.InProgress || w.Status == WorkflowStatus.Completed)).OrderByDescending(w => w.Status == WorkflowStatus.InProgress).ThenByDescending(w => w.UpdatedAt).FirstOrDefaultAsync(ct),
                 _ => null,
             };
         }

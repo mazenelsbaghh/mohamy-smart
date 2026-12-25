@@ -8,6 +8,7 @@ namespace Lawyer.Application.Dtos.Case
     /// </summary>
     public class ClarifyFactsRequestDto
     {
+        public string? Workflow { get; set; }
         public Guid CaseId { get; set; }
         public List<string>? SelectedFacts { get; set; }
     }
@@ -18,6 +19,7 @@ namespace Lawyer.Application.Dtos.Case
     /// </summary>
     public class ClarifyFactsQuestionDto
     {
+        public string? Field { get; set; }
         public string QuestionText { get; set; } = string.Empty;
         public List<string> SuggestedOptions { get; set; } = new();
     }

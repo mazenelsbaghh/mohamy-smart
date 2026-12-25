@@ -53,7 +53,7 @@ public class TokenServiceTests
             FullName = "Test User"
         };
 
-        var jwt = await _service.CreateToken(user, new List<string> { "Lawyer", "Admin" });
+        var jwt = await _service.CreateToken(user, new List<string> { "Lawyer", "Admin" }, Guid.NewGuid());
 
         var parsed = new JwtSecurityTokenHandler().ReadJwtToken(jwt);
         parsed.Issuer.Should().Be("test-issuer");
@@ -70,9 +70,9 @@ public class TokenServiceTests
         var user = new ApplicationUser { Id = Guid.NewGuid(), Email = "a@b.com", UserName = "a@b.com" };
         var handler = new JwtSecurityTokenHandler();
 
-        var jti1 = handler.ReadJwtToken(await _service.CreateToken(user, new List<string>()))
+        var jti1 = handler.ReadJwtToken(await _service.CreateToken(user, new List<string>(), Guid.NewGuid()))
             .Claims.First(c => c.Type == JwtRegisteredClaimNames.Jti).Value;
-        var jti2 = handler.ReadJwtToken(await _service.CreateToken(user, new List<string>()))
+        var jti2 = handler.ReadJwtToken(await _service.CreateToken(user, new List<string>(), Guid.NewGuid()))
             .Claims.First(c => c.Type == JwtRegisteredClaimNames.Jti).Value;
 
         jti1.Should().NotBe(jti2);

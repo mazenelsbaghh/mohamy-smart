@@ -22,6 +22,35 @@ namespace Lawyer.Application.Services
             _logger = logger ?? NullLogger<AiPointAccountingService>.Instance;
         }
 
+        // SQL Server serializes spend decisions for this lawyer across all API and Hangfire workers.
+        // A review may have tracked the subscription before a long provider call. Refresh it under the lock.
+        internal static async Task LockBalanceAsync(DbContext context, Guid lawyerId, CancellationToken ct)
+        {
+            if (context.Database.ProviderName != "Microsoft.EntityFrameworkCore.SqlServer") return;
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT Id FROM LawyerSubscriptions WITH (UPDLOCK, ROWLOCK) WHERE LawyerId = {lawyerId}", ct);
+            foreach (var entry in context.ChangeTracker.Entries<LawyerSubscription>()
+                         .Where(e => e.Entity.LawyerId == lawyerId && e.State == EntityState.Unchanged).ToList())
+                await entry.ReloadAsync(ct);
+        }
+
+        private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginSpendAsync(Guid lawyerId, CancellationToken ct)
+        {
+            var context = (DbContext)_db;
+            if (context.Database.ProviderName != "Microsoft.EntityFrameworkCore.SqlServer") return null;
+            var transaction = context.Database.CurrentTransaction == null ? await context.Database.BeginTransactionAsync(ct) : null;
+            try
+            {
+                await LockBalanceAsync(context, lawyerId, ct);
+                return transaction;
+            }
+            catch
+            {
+                if (transaction != null) await transaction.DisposeAsync();
+                throw;
+            }
+        }
+
         private const int WorkflowPointCost = 1;
 
         public int ResolvePointCost(AiStepType stepType)
@@ -35,6 +64,7 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<AiPointBalanceDto>> GetCurrentBalanceAsync(Guid lawyerId, CancellationToken ct)
         {
+            await using var spend = await BeginSpendAsync(lawyerId, ct);
             var subscription = await GetActiveSubscriptionAsync(lawyerId, ct);
             if (subscription == null)
             {
@@ -47,14 +77,16 @@ namespace Lawyer.Application.Services
             {
                 subscription.IsActive = false;
                 await _db.SaveChangesAsync(ct);
+                if (spend != null) await spend.CommitAsync(ct);
                 return Result<AiPointBalanceDto>.Error(
                     HttpStatusCode.BadRequest,
                     "انتهى الاشتراك الحالي. يرجى تجديد الاشتراك لاستخدام ميزات الذكاء الاصطناعي.");
             }
 
             await SyncUsedRequestsFromTransactionsAsync(subscription, ct);
-
-            return Result<AiPointBalanceDto>.Success(ToBalance(subscription));
+            var balance = await ReadBalanceAsync(subscription, ct);
+            if (spend != null) await spend.CommitAsync(ct);
+            return Result<AiPointBalanceDto>.Success(balance);
         }
 
         public async Task<Result<AiPointBalanceDto>> ValidateCanStartAsync(
@@ -64,9 +96,7 @@ namespace Lawyer.Application.Services
             string? workflowType,
             CancellationToken ct)
         {
-            var cost = await ResolveEffectivePointCostAsync(
-                new PointCostScope(lawyerId, stepType, runId, workflowType, null),
-                ct);
+            var cost = ResolvePointCost(stepType);
 
             var balanceResult = await GetCurrentBalanceAsync(lawyerId, ct);
             if (!balanceResult.Succeeded || balanceResult.Data == null)
@@ -86,25 +116,12 @@ namespace Lawyer.Application.Services
 
         public async Task<Result<AiChargeMetadataDto>> ReserveJobStartAsync(AiJob job, Guid lawyerId, CancellationToken ct)
         {
-            var effectiveCost = await ResolveEffectivePointCostAsync(PointCostScope.ForJob(lawyerId, job), ct);
-            job.PointCost = effectiveCost;
-
-            if (effectiveCost <= 0)
-            {
-                job.ChargeState = AiChargeState.NoCharge;
-                job.ChargedPoints = 0;
-                job.ChargeReason = string.IsNullOrWhiteSpace(job.RunId)
-                    ? "هذا الطلب لا يستهلك نقاطًا."
-                    : "تم احتساب نقطة لهذا المسار من قبل.";
-                await _db.SaveChangesAsync(ct);
-                return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job));
-            }
-
+            // A job is the billable unit, even when several jobs share one workflow run.
             if (job.ChargeState == AiChargeState.Held || job.ChargeState == AiChargeState.Charged)
-            {
                 return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job));
-            }
 
+            var effectiveCost = ResolvePointCost(job.StepType);
+            job.PointCost = effectiveCost;
             var subscription = await GetActiveSubscriptionAsync(lawyerId, ct);
             if (subscription == null)
             {
@@ -141,7 +158,7 @@ namespace Lawyer.Application.Services
             AddHoldTransaction(subscription, job, effectiveCost, before);
 
             await _db.SaveChangesAsync(ct);
-            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, ToBalance(subscription)));
+            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, await ReadBalanceAsync(subscription, ct)));
         }
 
         public async Task<Result<AiPointBalanceDto>> ChargeSuccessfulDirectActionAsync(
@@ -154,6 +171,7 @@ namespace Lawyer.Application.Services
             string messageAr,
             CancellationToken ct)
         {
+            await using var spend = await BeginSpendAsync(lawyerId, ct);
             var subscription = await GetActiveSubscriptionAsync(lawyerId, ct);
             if (subscription == null)
             {
@@ -166,6 +184,7 @@ namespace Lawyer.Application.Services
             {
                 subscription.IsActive = false;
                 await _db.SaveChangesAsync(ct);
+                if (spend != null) await spend.CommitAsync(ct);
                 return Result<AiPointBalanceDto>.Error(
                     HttpStatusCode.BadRequest,
                     "انتهى الاشتراك الحالي. يرجى تجديد الاشتراك لاستخدام ميزات الذكاء الاصطناعي.");
@@ -173,7 +192,7 @@ namespace Lawyer.Application.Services
 
             if (pointCost <= 0)
             {
-                return Result<AiPointBalanceDto>.Success(ToBalance(subscription));
+                return Result<AiPointBalanceDto>.Success(await ReadBalanceAsync(subscription, ct));
             }
 
             var limit = subscription.GetEffectiveAiRequestsLimit();
@@ -187,7 +206,7 @@ namespace Lawyer.Application.Services
             var before = subscription.UsedAiRequests;
             subscription.UsedAiRequests += pointCost;
 
-            _db.AiPointTransactions.Add(new AiPointTransaction
+            var charge = new AiPointTransaction
             {
                 LawyerId = lawyerId,
                 LawyerSubscriptionId = subscription.Id,
@@ -202,12 +221,21 @@ namespace Lawyer.Application.Services
                 BalanceAfter = subscription.UsedAiRequests,
                 ReasonCode = AiPointReasonCode.Success,
                 MessageAr = messageAr
-            });
+            };
+            _db.AiPointTransactions.Add(charge);
 
-            await _db.SaveChangesAsync(ct);
+            try { await _db.SaveChangesAsync(ct); }
+            catch
+            {
+                // The caller may still save its failure on this context. Leave no pending charge behind.
+                _db.AiPointTransactions.Remove(charge);
+                subscription.UsedAiRequests = before;
+                throw;
+            }
+            if (spend != null) await spend.CommitAsync(ct);
             LogPointDeduction(lawyerId, subscription.Id, null, caseId, workflowType, workflowRunId, stepType, pointCost, before, subscription.UsedAiRequests, messageAr);
 
-            return Result<AiPointBalanceDto>.Success(ToBalance(subscription));
+            return Result<AiPointBalanceDto>.Success(await ReadBalanceAsync(subscription, ct));
         }
 
         public async Task<Result<AiPointBalanceDto>> RecordNoChargeDirectActionAsync(
@@ -245,7 +273,7 @@ namespace Lawyer.Application.Services
             });
 
             await _db.SaveChangesAsync(ct);
-            return Result<AiPointBalanceDto>.Success(ToBalance(subscription), messageAr);
+            return Result<AiPointBalanceDto>.Success(await ReadBalanceAsync(subscription, ct), messageAr);
         }
 
         public async Task<Result<AiChargeMetadataDto>> ChargeSuccessfulJobAsync(AiJob job, Guid lawyerId, CancellationToken ct)
@@ -262,24 +290,6 @@ namespace Lawyer.Application.Services
             if (job.ChargeState == AiChargeState.Charged)
             {
                 return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job));
-            }
-
-            if (job.ChargeState == AiChargeState.Pending)
-            {
-                var effectiveCost = await ResolveEffectivePointCostAsync(PointCostScope.ForJob(lawyerId, job), ct);
-                if (effectiveCost <= 0)
-                {
-                    job.ChargeState = AiChargeState.NoCharge;
-                    job.ChargedPoints = 0;
-                    job.ChargeReason = "تم احتساب نقطة لهذا المسار من قبل.";
-                    var subscriptionForNoCharge = await GetActiveSubscriptionAsync(lawyerId, ct);
-                    if (subscriptionForNoCharge != null)
-                    {
-                        await AddTransactionAsync(subscriptionForNoCharge, job, AiPointTransactionType.NoCharge, 0, AiPointReasonCode.Success, job.ChargeReason, ct);
-                    }
-                    await _db.SaveChangesAsync(ct);
-                    return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, subscriptionForNoCharge == null ? null : ToBalance(subscriptionForNoCharge)));
-                }
             }
 
             if (job.ChargeState == AiChargeState.Held)
@@ -302,10 +312,8 @@ namespace Lawyer.Application.Services
                 job.ChargedAt = DateTime.UtcNow;
                 job.ChargeReason = $"تم خصم {FormatPoints(job.PointCost)} بعد اكتمال الطلب بنجاح.";
                 await _db.SaveChangesAsync(ct);
-                return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, heldSubscription == null ? null : ToBalance(heldSubscription)));
+                return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, heldSubscription == null ? null : await ReadBalanceAsync(heldSubscription, ct)));
             }
-
-
 
             var existingCharge = await _db.AiPointTransactions
                 .AsNoTracking()
@@ -366,7 +374,7 @@ namespace Lawyer.Application.Services
 
             await _db.SaveChangesAsync(ct);
             LogPointDeduction(lawyerId, subscription.Id, job.Id, job.CaseId, job.WorkflowType, job.RunId, job.StepType, job.PointCost, before, subscription.UsedAiRequests, job.ChargeReason);
-            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, ToBalance(subscription)));
+            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, await ReadBalanceAsync(subscription, ct)));
         }
 
         public async Task<Result<AiChargeMetadataDto>> MarkNoChargeAsync(AiJob job, Guid lawyerId, AiPointReasonCode reasonCode, string messageAr, CancellationToken ct)
@@ -392,7 +400,7 @@ namespace Lawyer.Application.Services
             }
 
             await _db.SaveChangesAsync(ct);
-            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, subscription == null ? null : ToBalance(subscription)));
+            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, subscription == null ? null : await ReadBalanceAsync(subscription, ct)));
         }
 
         public async Task<Result<AiChargeMetadataDto>> RestoreHoldAsync(AiJob job, Guid lawyerId, AiPointReasonCode reasonCode, string messageAr, CancellationToken ct)
@@ -400,6 +408,7 @@ namespace Lawyer.Application.Services
             if (job.ChargeState != AiChargeState.Held)
                 return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job));
 
+            await using var spend = await BeginSpendAsync(lawyerId, ct);
             var hold = await _db.AiPointTransactions.AsNoTracking()
                 .SingleOrDefaultAsync(t => t.LawyerId == lawyerId && t.AiJobId == job.Id &&
                     t.TransactionType == AiPointTransactionType.Hold, ct);
@@ -421,8 +430,9 @@ namespace Lawyer.Application.Services
                 AddRestoreTransaction(subscription, job, before, reasonCode);
             }
             await _db.SaveChangesAsync(ct);
+            if (spend != null) await spend.CommitAsync(ct);
             var active = await GetActiveSubscriptionAsync(lawyerId, ct);
-            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, active == null ? null : ToBalance(active)));
+            return Result<AiChargeMetadataDto>.Success(BuildChargeMetadata(job, active == null ? null : await ReadBalanceAsync(active, ct)));
         }
 
         public AiChargeMetadataDto BuildChargeMetadata(AiJob job, AiPointBalanceDto? balance = null)
@@ -447,7 +457,7 @@ namespace Lawyer.Application.Services
             Guid? caseId,
             string? workflowType,
             AiPointTransactionType? transactionType,
-            CancellationToken ct)
+            CancellationToken ct, int pageNumber = 1)
         {
             var query = _db.AiPointTransactions
                 .AsNoTracking()
@@ -459,9 +469,14 @@ namespace Lawyer.Application.Services
             if (!string.IsNullOrWhiteSpace(workflowType)) query = query.Where(t => t.WorkflowType == workflowType);
             if (transactionType.HasValue) query = query.Where(t => t.TransactionType == transactionType.Value);
 
+            const int pageSize = 100;
+            if (pageNumber < 1 || pageNumber > int.MaxValue / pageSize)
+                return Result<List<AiPointTransactionDto>>.Error(HttpStatusCode.BadRequest, "رقم الصفحة غير صالح.");
+
             var items = await query
-                .OrderByDescending(t => t.CreatedAt)
-                .Take(100)
+                .OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
+                .Skip((pageNumber - 1) * pageSize)
+                .Take(pageSize + 1)
                 .Select(t => new AiPointTransactionDto(
                     t.Id,
                     t.CreatedAt,
@@ -477,57 +492,19 @@ namespace Lawyer.Application.Services
                     t.MessageAr))
                 .ToListAsync(ct);
 
-            return Result<List<AiPointTransactionDto>>.Success(items);
+            var hasNext = items.Count > pageSize;
+            if (hasNext) items.RemoveAt(pageSize);
+            return Result<List<AiPointTransactionDto>>.Success(items,
+                meta: new Dictionary<string, object> { ["hasNextPage"] = hasNext });
         }
 
         private async Task<LawyerSubscription?> GetActiveSubscriptionAsync(Guid lawyerId, CancellationToken ct)
         {
             return await _db.LawyerSubscriptions
                 .Include(s => s.Subscription)
-                .Where(s => s.LawyerId == lawyerId && s.IsActive)
+                .Where(s => s.LawyerId == lawyerId && s.IsActive && s.Subscription.Product != "Office")
                 .OrderByDescending(s => s.StartDate)
                 .FirstOrDefaultAsync(ct);
-        }
-
-        private async Task<int> ResolveEffectivePointCostAsync(PointCostScope scope, CancellationToken ct)
-        {
-            var cost = ResolvePointCost(scope.StepType);
-            if (cost <= 0 || string.IsNullOrWhiteSpace(scope.RunId))
-            {
-                return cost;
-            }
-
-            var existingRunCharge = _db.AiPointTransactions
-                .AsNoTracking()
-                .Where(t => t.LawyerId == scope.LawyerId
-                            && t.WorkflowRunId == scope.RunId
-                            && (t.TransactionType == AiPointTransactionType.Charge ||
-                                (t.TransactionType == AiPointTransactionType.Hold &&
-                                 !_db.AiPointTransactions.Any(reversal => reversal.AiJobId == t.AiJobId &&
-                                     reversal.AiJobId != null && reversal.TransactionType == AiPointTransactionType.Restore))));
-
-            if (!string.IsNullOrWhiteSpace(scope.WorkflowType))
-            {
-                existingRunCharge = existingRunCharge.Where(t => t.WorkflowType == scope.WorkflowType || t.WorkflowType == null);
-            }
-
-            if (scope.CurrentJobId.HasValue)
-            {
-                existingRunCharge = existingRunCharge.Where(t => t.AiJobId != scope.CurrentJobId.Value);
-            }
-
-            return await existingRunCharge.AnyAsync(ct) ? 0 : cost;
-        }
-
-        private readonly record struct PointCostScope(
-            Guid LawyerId,
-            AiStepType StepType,
-            string? RunId,
-            string? WorkflowType,
-            Guid? CurrentJobId)
-        {
-            public static PointCostScope ForJob(Guid lawyerId, AiJob job) =>
-                new(lawyerId, job.StepType, job.RunId, job.WorkflowType, job.Id);
         }
 
         private async Task AddTransactionAsync(
@@ -605,42 +582,53 @@ namespace Lawyer.Application.Services
             });
         }
 
-        private async Task SyncUsedRequestsFromTransactionsAsync(LawyerSubscription subscription, CancellationToken ct)
+        // The one definition of used points: charged + held - restored. Subscriptions without a ledger are left out.
+        internal static async Task<Dictionary<Guid, int>> ReadUsedPointsAsync(
+            IQueryable<AiPointTransaction> ledger, IReadOnlyCollection<Guid> subscriptionIds, CancellationToken ct)
         {
-            var transactions = await _db.AiPointTransactions
+            if (subscriptionIds.Count == 0) return new Dictionary<Guid, int>();
+            var totals = await ledger
                 .AsNoTracking()
-                .Where(t => t.LawyerSubscriptionId == subscription.Id)
-                .GroupBy(t => t.TransactionType)
-                .Select(g => new { Type = g.Key, Points = g.Sum(t => t.Points) })
+                .Where(t => subscriptionIds.Contains(t.LawyerSubscriptionId))
+                .GroupBy(t => new { t.LawyerSubscriptionId, t.TransactionType })
+                .Select(g => new { g.Key.LawyerSubscriptionId, g.Key.TransactionType, Points = g.Sum(t => t.Points) })
                 .ToListAsync(ct);
 
-            if (transactions.Count == 0)
+            return totals.GroupBy(t => t.LawyerSubscriptionId).ToDictionary(g => g.Key, g => Math.Max(0, g.Sum(t => t.TransactionType switch
             {
-                return;
-            }
-
-            var held = transactions.FirstOrDefault(t => t.Type == AiPointTransactionType.Hold)?.Points ?? 0;
-            var charged = transactions.FirstOrDefault(t => t.Type == AiPointTransactionType.Charge)?.Points ?? 0;
-            var restored = transactions.FirstOrDefault(t => t.Type == AiPointTransactionType.Restore)?.Points ?? 0;
-            var syncedUsed = Math.Max(0, charged + held - restored);
-
-            if (subscription.UsedAiRequests == syncedUsed)
-            {
-                return;
-            }
-
-            subscription.UsedAiRequests = syncedUsed;
-            await _db.SaveChangesAsync(ct);
+                AiPointTransactionType.Charge or AiPointTransactionType.Hold => t.Points,
+                AiPointTransactionType.Restore => -t.Points,
+                _ => 0
+            })));
         }
 
-        private static AiPointBalanceDto ToBalance(LawyerSubscription subscription)
+        private async Task SyncUsedRequestsFromTransactionsAsync(LawyerSubscription subscription, CancellationToken ct)
         {
+            var used = await ReadUsedPointsAsync(_db.AiPointTransactions, new[] { subscription.Id }, ct);
+            if (!used.TryGetValue(subscription.Id, out var syncedUsed)) return;
+
+            if (subscription.UsedAiRequests != syncedUsed)
+            {
+                subscription.UsedAiRequests = syncedUsed;
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+
+        private async Task<AiPointBalanceDto> ReadBalanceAsync(LawyerSubscription subscription, CancellationToken ct)
+        {
+            // Only a restore for the same job releases a hold. Older refunds can be unrelated.
+            var ledger = _db.AiPointTransactions.Where(t => t.LawyerSubscriptionId == subscription.Id);
+            var held = await ledger
+                .Where(t => t.TransactionType == AiPointTransactionType.Hold && t.AiJobId != null &&
+                    !ledger.Any(r => r.TransactionType == AiPointTransactionType.Restore &&
+                        r.AiJobId != null && r.AiJobId == t.AiJobId))
+                .SumAsync(t => t.Points, ct);
             var limit = subscription.GetEffectiveAiRequestsLimit();
             var available = Math.Max(0, limit - subscription.UsedAiRequests);
             return new AiPointBalanceDto(
                 limit,
-                subscription.UsedAiRequests,
-                0,
+                Math.Max(0, subscription.UsedAiRequests - held),
+                held,
                 available,
                 subscription.IsActive && subscription.EndDate >= DateTime.UtcNow,
                 available > 0 ? $"رصيدك الحالي {available} نقطة" : "لا توجد نقاط متاحة",

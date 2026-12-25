@@ -10,6 +10,8 @@ import { FaTiktok } from "react-icons/fa6";
 import { FaFacebook, FaInstagram } from "react-icons/fa";
 import Link from 'next/link';
 
+const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078';
+
 const Footer = () => {
     return (
         <footer className='py-30'>
@@ -32,9 +34,6 @@ const Footer = () => {
                         </li>
                         <li>
                             <a href="#pricing-plans">الباقات</a>
-                        </li>
-                        <li>
-                            <a href="#testimonials-section">اراء العملاء</a>
                         </li>
                         <li>
                             <a href="#contact-section">تواصل معنا</a>
@@ -60,6 +59,7 @@ const Footer = () => {
                             <li><Link href={'/faq'}>الأسئلة الشائعة</Link></li>
                             <li><Link href={'/privacy-policy'}>سياسة الخصوصية</Link></li>
                             <li><Link href={'/refund-policy'}>سياسة الاسترداد والإلغاء</Link></li>
+                            <li><a href={`${dashboardUrl}/terms-conditions`}>الشروط والأحكام</a></li>
                         </ul>
                     </div>
                     {/* <div className="copyright w-full mt-5">

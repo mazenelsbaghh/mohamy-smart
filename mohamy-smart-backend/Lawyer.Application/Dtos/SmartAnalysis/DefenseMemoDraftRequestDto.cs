@@ -8,6 +8,7 @@ namespace Lawyer.Application.Dtos.SmartAnalysis
     {
         [JsonIgnore]
         public Guid JobId { get; set; }
+        public string? ReviewNotes { get; set; }
         public Guid CaseId { get; set; }
         public string? RunId { get; set; }
         public string CaseNumber { get; set; } = string.Empty;

@@ -29,10 +29,14 @@
 .office-library-tool p { font-size:16px; color:var(--office-muted); }
 .office-library-tool:is(:hover,:focus-visible) h3 { text-decoration:underline; text-underline-offset:5px; }
 .office-library-section[data-calculators=true] {
-    background:#213c32; color:#fffaf0; border-color:transparent; --office-line:#50685c; --office-muted:#d0dfd5;
+    background:var(--office-highlight,#213c32); color:#fffaf0; border-color:transparent; --office-line:#50685c; --office-muted:#d0dfd5;
 }
 .office-library-section[data-calculators=true] svg { color:#efbe6e; }
 .office-library-section[data-calculators=true] h2 { color:inherit; }
+.dark .office-library-section[data-calculators=true] {
+    background:var(--office-surface); color:var(--office-text); border-color:var(--office-line);
+    --office-line:inherit; --office-muted:inherit;
+}
 .dark .legal-library { --library-trail:var(--office-muted); --library-search-line:var(--office-line); --library-search-text:var(--office-muted); }
 .dark .office-library-tool > svg:first-child { color:#efbe6e; }
 @media(max-width:820px){ .office-library { grid-template-columns:1fr; } .office-library-tool { padding:15px 0; gap:12px; } }

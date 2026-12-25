@@ -46,8 +46,7 @@ LANDING_PORT        := 3000
         backend backend-rebuild lawyer admin landing \
         db-shell migrate migrate-add \
         install bundle-report \
-        test test-backend test-lawyer test-admin test-mobile \
-        run-web run-chrome run-ios run-android \
+        test test-backend test-lawyer test-admin \
         clean nuke
 
 # ══════════════════════════════════════════════════════════════════
@@ -144,28 +143,21 @@ help: ## Show this help message
 	echo "  migrate-add  Create a new migration (NAME=...)"; \
 	echo ""; \
 	echo "Testing:"; \
-	echo "  test         Run all tests (backend, dashboards, and mobile)"; \
+	echo "  test         Run all tests (backend and dashboards)"; \
 	echo "  test-backend Run backend tests only"; \
 	echo "  test-lawyer  Run lawyer dashboard tests only"; \
 	echo "  test-admin   Run admin dashboard tests only"; \
-	echo "  test-mobile  Run mobile app tests only"; \
 	echo ""; \
 	echo "Cleanup:"; \
 	echo "  clean        Remove containers & images (preserves DB state)"; \
 	echo "  nuke         Remove everything including DB data volumes"; \
 	echo ""; \
 	echo "GitHub:"; \
-	echo "  push         Push all changes to GitHub (requires MSG=...)"; \
+	echo "  push         Push the current branch (commit first)"; \
 	echo ""; \
 	echo "Frontend:"; \
 	echo "  install      Install npm dependencies for all frontend apps"; \
 	echo "  bundle-report Build dashboards and open bundle analysis reports"; \
-	echo ""; \
-	echo "Mobile (Flutter):"; \
-	echo "  run-chrome   Run the mobile application on Chrome (Web)"; \
-	echo "  run-ios      Run the mobile application on iOS Simulator"; \
-	echo "  run-android  Run the mobile application on Android Emulator"; \
-	echo "  test-mobile  Run mobile app tests only"; \
 	echo ""
 
 # ══════════════════════════════════════════════════════════════════
@@ -235,29 +227,23 @@ prod-logs: ## Stream production-oriented stack logs (all services, LOCAL prod st
 	$(REQUIRE_ENV_PROD)
 	docker compose --env-file $(ENV_PROD_FILE) -f $(COMPOSE_PROD_FILE) logs -f
 
+# The live release includes an image override outside the base checkout.
+PROD_SSH_HOST ?= root@46.202.195.215
+PROD_COMPOSE ?= /opt/mohamy-smart-releases/20261214-openai-1439/compose
+PROD_SSH = ssh -o StrictHostKeyChecking=yes -o BatchMode=yes $(PROD_SSH_HOST)
+
 server-logs: ## Stream backend logs from the REMOTE production server
-	@echo "Streaming backend logs from production server..."
-	ssh -o StrictHostKeyChecking=no root@91.108.121.110 \
-		'cd /opt/mohamy-smart && docker compose --env-file .env.docker.prod -f docker-compose.prod.yml logs -f --tail=300 backend'
+	$(PROD_SSH) '$(PROD_COMPOSE) logs -f --tail=300 backend'
 
 server-logs-all: ## Stream ALL service logs from the REMOTE production server
-	@echo "Streaming all logs from production server..."
-	ssh -o StrictHostKeyChecking=no root@91.108.121.110 \
-		'cd /opt/mohamy-smart && docker compose --env-file .env.docker.prod -f docker-compose.prod.yml logs -f --tail=200'
+	$(PROD_SSH) '$(PROD_COMPOSE) logs -f --tail=200'
 
 prod-build: ## Rebuild production-oriented images
 	$(REQUIRE_ENV_PROD)
 	docker compose --env-file $(ENV_PROD_FILE) -f $(COMPOSE_PROD_FILE) build
 
-server-migrate: ## Apply EF Core migrations only on the REMOTE production server
-	@echo "Applying EF Core migrations on production server (91.108.121.110)..."
-	ssh -o StrictHostKeyChecking=no root@91.108.121.110 'set -e; \
-		cd /opt/mohamy-smart; \
-		NETWORK=$$(docker inspect $$(docker compose --env-file .env.docker.prod -f docker-compose.prod.yml ps -q sqlserver) --format "{{range \$$name, \$$network := .NetworkSettings.Networks}}{{\$$name}}{{end}}"); \
-		docker run --rm --env-file .env.docker.prod --network "$$NETWORK" \
-			-v "$$(pwd)/mohamy-smart-backend:/src" -w /src \
-			mcr.microsoft.com/dotnet/sdk:9.0 \
-			bash -lc "dotnet tool install --global dotnet-ef --version 9.* >/dev/null 2>&1 || true; export PATH=\"\$$PATH:/root/.dotnet/tools\"; dotnet restore Lawyer/Lawyer.csproj; dotnet ef database update --project Lawyer.Infrastructure --startup-project Lawyer"'
+server-migrate: ## Apply migrations from the deployed production image
+	$(PROD_SSH) '$(PROD_COMPOSE) run --no-deps --pull never -T --rm backend --migrate-only'
 
 # ══════════════════════════════════════════════════════════════════
 #  Service-Scoped Startup
@@ -333,7 +319,7 @@ migrate-add: ## Create a new migration (NAME=...)
 #  Testing
 # ══════════════════════════════════════════════════════════════════
 
-test: test-backend test-lawyer test-admin test-mobile ## Run all tests
+test: test-backend test-lawyer test-admin ## Run all tests
 
 test-backend: ## Run backend tests only
 	cd $(BACKEND_DIR) && $(DOTNET) test
@@ -343,9 +329,6 @@ test-lawyer: ## Run lawyer dashboard tests only
 
 test-admin: ## Run admin dashboard tests only
 	cd $(ADMIN_DIR) && npm run test -- --run
-
-test-mobile: ## Run mobile app tests only
-	cd apps/mohamy_smart_mobile && flutter test
 
 # ══════════════════════════════════════════════════════════════════
 #  Frontend Utilities
@@ -407,31 +390,11 @@ nuke: ## Remove everything including DB data volumes (requires confirmation)
 
 MSG ?= Latest update
 
-push: ## Push all changes to GitHub (uses MSG="Latest update" by default)
+push: ## Push the current branch. Commit first; main is updated through a pull request.
 	@BRANCH=$$(git rev-parse --abbrev-ref HEAD); \
-	git add .; \
-	git commit -m "$(MSG)" || true; \
-	if [ "$$BRANCH" != "main" ]; then \
-		echo "Merging $$BRANCH into main..."; \
-		git checkout main && \
-		git merge $$BRANCH && \
-		git push origin main; \
-		git checkout $$BRANCH; \
-	else \
-		git push origin main; \
-	fi
-
-# ══════════════════════════════════════════════════════════════════
-#  Mobile (Flutter) Workflows
-# ══════════════════════════════════════════════════════════════════
-
-run-web run-chrome: ## Run mobile app on Chrome (Web)
-	cd apps/mohamy_smart_mobile && flutter run -d chrome --web-port 8978 --web-browser-flag "--disable-web-security"
-
-run-ios: ## Run mobile app on iOS Simulator
-	cd apps/mohamy_smart_mobile && flutter run -d ios
-
-run-android: ## Run mobile app on Android Emulator
-	cd apps/mohamy_smart_mobile && flutter run -d android
+	if [ "$$BRANCH" = "main" ]; then \
+		echo "Create a branch first: main is updated through a pull request."; exit 1; \
+	fi; \
+	git push -u origin "$$BRANCH"
 
 # docker system prune -a

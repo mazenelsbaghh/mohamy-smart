@@ -73,27 +73,27 @@ namespace Lawyer.Application.Services
             Step4Output = w.Step4Output,
             Step5Output = w.Step5Output,
             Step6Output = w.Step6Output,
-            CreatedAt = w.CreatedAt,
-            UpdatedAt = w.UpdatedAt,
+            CreatedAt = DateTime.SpecifyKind(w.CreatedAt, DateTimeKind.Utc),
+            UpdatedAt = DateTime.SpecifyKind(w.UpdatedAt, DateTimeKind.Utc),
             RunId = w.RunId,
             CurrentAccessibleStep = w.CurrentAccessibleStep,
             LastCompletedStep = w.LastCompletedStep,
-            IsReadOnly = w.Status != WorkflowStatus.InProgress
+            IsReadOnly = w.Status == WorkflowStatus.Abandoned
         };
 
         protected override string BuildPreviousStepsContext(AppealWorkflow workflow, int currentStep)
         {
             var sb = new System.Text.StringBuilder();
             if (currentStep > 1 && !string.IsNullOrWhiteSpace(workflow.Step1Output))
-                sb.AppendLine($"--- ناتج الخطوة 1 (بيانات الحكم المطعون فيه ومواعيد الطعن) ---\n{workflow.Step1Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 1 (بيانات الحكم المطعون فيه ومواعيد الطعن) ---\n{AnalysisHelpers.PromptOutput(workflow.Step1Output)}\n");
             if (currentStep > 2 && !string.IsNullOrWhiteSpace(workflow.Step2Output))
-                sb.AppendLine($"--- ناتج الخطوة 2 (تحليل أسباب الحكم — المنطق القضائي والأدلة) ---\n{workflow.Step2Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 2 (تحليل أسباب الحكم — المنطق القضائي والأدلة) ---\n{AnalysisHelpers.PromptOutput(workflow.Step2Output)}\n");
             if (currentStep > 3 && !string.IsNullOrWhiteSpace(workflow.Step3Output))
-                sb.AppendLine($"--- ناتج الخطوة 3 (أوجه الطعن المحددة) ---\n{workflow.Step3Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 3 (أوجه الطعن المحددة) ---\n{AnalysisHelpers.PromptOutput(workflow.Step3Output)}\n");
             if (currentStep > 4 && !string.IsNullOrWhiteSpace(workflow.Step4Output))
-                sb.AppendLine($"--- ناتج الخطوة 4 (الطلبات المحددة في صحيفة الطعن) ---\n{workflow.Step4Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 4 (الطلبات المحددة في صحيفة الطعن) ---\n{AnalysisHelpers.PromptOutput(workflow.Step4Output)}\n");
             if (currentStep > 5 && !string.IsNullOrWhiteSpace(workflow.Step5Output))
-                sb.AppendLine($"--- ناتج الخطوة 5 (الأساس القانوني — النصوص والأحكام القضائية) ---\n{workflow.Step5Output}\n");
+                sb.AppendLine($"--- ناتج الخطوة 5 (الأساس القانوني — النصوص والأحكام القضائية) ---\n{AnalysisHelpers.PromptOutput(workflow.Step5Output)}\n");
             return sb.ToString();
         }
 
@@ -101,61 +101,11 @@ namespace Lawyer.Application.Services
 
         protected override string BuildStepSpecificUserPrompt(AppealWorkflow workflow, Case caseEntity, int stepNumber, string? input)
         {
-            // Always include full case context so the AI is aware of all case data (OCR, facts, law, etc.)
-            var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title);
+            var (facts, additional) = AnalysisHelpers.ReadWorkflowInput(input);
+            var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title, facts);
             var previousSteps = BuildPreviousStepsContext(workflow, stepNumber);
 
-            string stepSpecificContent;
-            if (stepNumber == 1)
-            {
-                stepSpecificContent = ExtractAdditionalInput(input);
-            }
-            else if (stepNumber == 5)
-            {
-                stepSpecificContent = $"أوجه الطعن:\n{workflow.Step3Output}\n\nالطلبات:\n{workflow.Step4Output}";
-            }
-            else if (stepNumber == 6)
-            {
-                var dict = new Dictionary<string, string?>
-                {
-                    { "step1", workflow.Step1Output },
-                    { "step2", workflow.Step2Output },
-                    { "step3", workflow.Step3Output },
-                    { "step4", workflow.Step4Output },
-                    { "step5", workflow.Step5Output }
-                };
-                stepSpecificContent = JsonSerializer.Serialize(dict, Common.JsonOptions.Serialize);
-            }
-            else
-            {
-                stepSpecificContent = workflow.GetStepOutput(stepNumber - 1) ?? string.Empty;
-            }
-
-            return $"--- بيانات القضية الكاملة ---\n{caseContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات المرحلة الحالية ---\n{stepSpecificContent}";
-        }
-
-        private static string ExtractAdditionalInput(string? input)
-        {
-            if (string.IsNullOrWhiteSpace(input)) return string.Empty;
-            var trimmedInput = input.Trim();
-            try
-            {
-                using var document = JsonDocument.Parse(trimmedInput);
-                if (document.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var propertyName in new[] { "input", "facts", "description", "details" })
-                    {
-                        if (document.RootElement.TryGetProperty(propertyName, out var property) &&
-                            property.ValueKind == JsonValueKind.String &&
-                            !string.IsNullOrWhiteSpace(property.GetString()))
-                        {
-                            return property.GetString()!;
-                        }
-                    }
-                }
-            }
-            catch { }
-            return trimmedInput;
+            return $"--- بيانات القضية المعتمدة ---\n{caseContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات المرحلة الحالية ---\n{additional}";
         }
 
         public Task<Result<AppealWorkflowDto>> StartWorkflowAsync(StartAppealWorkflowRequest request, string lawyerId, CancellationToken ct) =>

@@ -1,7 +1,10 @@
+import { LoadingState } from '@mohamy/shared-ui';
+import { OfficeActivation } from './OfficeActivation';
+import { confirmStatusChange } from './confirmStatusChange';
 import { Container } from"@mohamy/shared-ui";
 import { useEffect, useState, type ReactNode } from"react";
 import { useParams, useNavigate } from"react-router-dom";
-import { Avatar, Button, Spinner, Textarea } from"@heroui/react";
+import { Avatar, Button, Textarea } from"@heroui/react";
 import AdjustPointsModal from"../../components/lawyers/AdjustPointsModal";
 import ChangePasswordModal from"../../components/lawyers/ChangePasswordModal";
 import {
@@ -105,7 +108,7 @@ const StatusBadge = ({ tone, children, icon }: { tone: Tone; children: ReactNode
 );
 
 const InfoField = ({ label, value, icon }: { label: string; value: ReactNode; icon?: ReactNode }) => (
- <div className="min-w-0 rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] px-4 py-3 shadow-sm">
+ <div className="min-w-0 admin-surface px-4 py-3">
  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text-muted)]">
  <span className="text-[var(--main-color)]">{icon}</span>
  <span>{label}</span>
@@ -117,7 +120,7 @@ const InfoField = ({ label, value, icon }: { label: string; value: ReactNode; ic
 );
 
 const MetricCard = ({ label, value, icon, sub }: { label: string; value: ReactNode; icon: ReactNode; sub?: ReactNode }) => (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] p-4 shadow-sm">
+ <div className="admin-surface p-4">
  <div className="flex items-start justify-between gap-3">
  <div className="min-w-0">
  <p className="text-xs font-semibold text-[var(--text-muted)]">{label}</p>
@@ -153,7 +156,7 @@ const LawyerDetails = () => {
  const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
  const [isPointsModalOpen, setIsPointsModalOpen] = useState(false);
  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
- const { selectedLawyer: lawyer, isLoadingDetail, isVerifyingPhone, isUpdatingStatus, error } = useAppSelector(
+ const { selectedLawyer: lawyer, isLoadingDetail, isVerifyingPhone, isUpdatingStatus, detailError: error } = useAppSelector(
  (state) => state.lawyers
  );
 
@@ -165,7 +168,7 @@ const LawyerDetails = () => {
  }, [dispatch, id]);
 
  const handleToggleStatus = () => {
- if (!lawyer) return;
+ if (!lawyer || !confirmStatusChange(lawyer.fullName || lawyer.id, lawyer.isActive)) return;
  dispatch(updateLawyerStatus({ id: lawyer.id, isActive: !lawyer.isActive }));
  };
 
@@ -189,17 +192,12 @@ const LawyerDetails = () => {
  }
  };
 
- if (isLoadingDetail) {
+ if (isLoadingDetail || (lawyer && lawyer.id !== id)) {
  return (
  <section className="lawyer-details">
  <Container>
  <HeadTitle title="تفاصيل المحامي" />
- <div className="flex min-h-[55vh] items-center justify-center">
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] px-8 py-7 text-center shadow-sm">
- <Spinner size="lg" color="primary" />
- <p className="mt-4 text-sm font-semibold text-[var(--text-secondary)]">جاري تحميل ملف المحامي</p>
- </div>
- </div>
+ <LoadingState variant="cards" message="تحميل تفاصيل المحامي" />
  </Container>
  </section>
  );
@@ -211,12 +209,12 @@ const LawyerDetails = () => {
  <Container>
  <HeadTitle title="تفاصيل المحامي" />
  <div className="flex min-h-[55vh] items-center justify-center">
- <div className="max-w-md rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] px-8 py-7 text-center shadow-sm">
+ <div className="max-w-md admin-surface px-8 py-7 text-center">
  <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
  <FaTimesCircle />
  </span>
  <p className="mt-4 text-base font-bold text-[var(--text-primary)]">{error ||"المحامي غير موجود"}</p>
- <Button className="mt-5 bg-[var(--main-color)] text-white" onPress={() => navigate("/lawyers")}>
+ <Button className="mt-5 office-primary" onPress={() => navigate("/lawyers")}>
  العودة لقائمة المحامين
  </Button>
  </div>
@@ -243,7 +241,7 @@ const LawyerDetails = () => {
  <HeadTitle title="تفاصيل المحامي" />
 
  <div className="space-y-8">
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] p-5 shadow-sm md:p-6">
+ <div className="admin-surface p-5 md:p-6">
  <div className="flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
  <div className="flex min-w-0 flex-col gap-5 sm:flex-row sm:items-center">
  <Avatar
@@ -252,9 +250,9 @@ const LawyerDetails = () => {
  />
  <div className="min-w-0">
  <div className="flex flex-wrap items-center gap-2">
- <h1 className="break-words text-2xl font-extrabold leading-10 text-[var(--text-primary)] md:text-3xl">
+ <h2 className="break-words text-2xl font-extrabold leading-10 text-[var(--text-primary)] md:text-3xl">
  {displayValue(lawyer.fullName)}
- </h1>
+ </h2>
  <StatusBadge tone={activeTone} icon={lawyer.isActive ? <FaCheckCircle /> : <FaTimesCircle />}>
  {lawyer.isActive ?"نشط" :"موقوف"}
  </StatusBadge>
@@ -286,7 +284,7 @@ const LawyerDetails = () => {
  </Button>
  <Button
  variant="flat"
- className="bg-[var(--surface-muted)] text-[var(--text-primary)]"
+ className="office-secondary"
  startContent={<FaArrowRight />}
  onPress={() => navigate("/lawyers")}
  >
@@ -294,7 +292,7 @@ const LawyerDetails = () => {
  </Button>
  {hasLawyerProfile ? (
  <Button
- className="bg-[var(--main-color)] text-white"
+ className="office-primary"
  startContent={<FaExternalLinkAlt />}
  onPress={() => navigate(`/ai-usage/${lawyer.lawyerId}`)}
  >
@@ -303,7 +301,7 @@ const LawyerDetails = () => {
  ) : null}
  <Button
  variant="flat"
- className="bg-[var(--surface-muted)] text-[var(--text-primary)]"
+ className="office-secondary"
  startContent={<FaRobot />}
  onPress={() => setIsPointsModalOpen(true)}
  >
@@ -311,7 +309,7 @@ const LawyerDetails = () => {
  </Button>
  <Button
  variant="flat"
- className="bg-[var(--surface-muted)] text-[var(--text-primary)]"
+ className="office-secondary"
  startContent={<FaLock />}
  onPress={() => setIsPasswordModalOpen(true)}
  >
@@ -363,8 +361,9 @@ const LawyerDetails = () => {
  <div className="space-y-6">
  <section className="space-y-4">
  <SectionTitle icon={<FaMoneyBillWave />} title="الاشتراك" />
+ {lawyer.lawyerId && <OfficeActivation key={lawyer.lawyerId} id={lawyer.lawyerId} refresh={()=>{if(id)dispatch(fetchLawyerById(id));}}/>}
  {subscription ? (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] p-4 shadow-sm">
+ <div className="admin-surface p-4">
  <div className="flex flex-wrap items-center justify-between gap-3">
  <div>
  <p className="text-sm font-bold text-[var(--text-primary)]">{subscription.planName ||"خطة غير مسماة"}</p>
@@ -410,7 +409,7 @@ const LawyerDetails = () => {
 
  <section className="space-y-4">
  <SectionTitle icon={<FaUserShield />} title="توثيق الهاتف" />
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] p-4 shadow-sm">
+ <div className="admin-surface p-4">
  <div className="flex flex-wrap items-start justify-between gap-3">
  <div className="min-w-0">
  <p className="text-sm font-bold text-[var(--text-primary)]">
@@ -450,7 +449,7 @@ const LawyerDetails = () => {
  سيتم حفظ السبب واسم الأدمن في سجل التدقيق.
  </p>
  <Button
- className="bg-[var(--main-color)] text-white"
+ className="office-primary"
  startContent={<FaCheckCircle />}
  isLoading={isVerifyingPhone}
  isDisabled={isVerifyingPhone}
@@ -485,7 +484,7 @@ const LawyerDetails = () => {
  <section className="space-y-4">
  <SectionTitle icon={<FaFolderOpen />} title="أحدث القضايا" />
  {lawyer.recentCases.length ? (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] shadow-sm">
+ <div className="admin-surface">
  {lawyer.recentCases.map((item) => (
  <div key={item.id} className="border-b border-[var(--border-color)] last:border-b-0">
  <button
@@ -517,7 +516,7 @@ const LawyerDetails = () => {
  {item.workflows?.length ? (
  <div className="space-y-3">
  {item.workflows.map((workflow) => (
- <div key={`${workflow.workflowKey}-${workflow.workflowRunId ?? "legacy"}`} className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] p-3">
+ <div key={`${workflow.workflowKey}-${workflow.workflowRunId ?? "legacy"}`} className="admin-surface p-3">
  <div className="flex flex-wrap items-start justify-between gap-3">
  <div>
  <p className="text-sm font-bold text-[var(--text-primary)]">{workflow.workflowName}</p>
@@ -552,7 +551,7 @@ const LawyerDetails = () => {
  <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-6 text-red-700">{step.errorMessage}</p>
  ) : null}
  {step.resultPreview ? (
- <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] px-3 py-2 text-xs leading-6 text-[var(--text-secondary)]">
+ <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words admin-surface px-3 py-2 text-xs leading-6 text-[var(--text-secondary)]">
  {step.resultPreview}
  </pre>
  ) : (
@@ -580,7 +579,7 @@ const LawyerDetails = () => {
  <section className="space-y-4">
  <SectionTitle icon={<FaMoneyBillWave />} title="سجل الاشتراكات" />
  {lawyer.recentSubscriptions.length ? (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] shadow-sm">
+ <div className="admin-surface">
  {lawyer.recentSubscriptions.map((item) => (
  <div key={item.id} className="border-b border-[var(--border-color)] px-4 py-3 last:border-b-0">
  <div className="flex flex-wrap items-center justify-between gap-3">
@@ -601,7 +600,7 @@ const LawyerDetails = () => {
  <section className="space-y-4">
  <SectionTitle icon={<FaStar />} title="أحدث التقييمات" />
  {lawyer.recentReviews.length ? (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] shadow-sm">
+ <div className="admin-surface">
  {lawyer.recentReviews.map((item) => (
  <div key={item.id} className="border-b border-[var(--border-color)] px-4 py-3 last:border-b-0">
  <div className="flex flex-wrap items-center justify-between gap-3">
@@ -621,7 +620,7 @@ const LawyerDetails = () => {
  <section className="space-y-4">
  <SectionTitle icon={<FaRobot />} title="أحدث استخدام للذكاء" />
  {lawyer.recentAiUsage.length ? (
- <div className="rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] shadow-sm">
+ <div className="admin-surface">
  {lawyer.recentAiUsage.map((item) => (
  <div key={item.id} className="border-b border-[var(--border-color)] px-4 py-3 last:border-b-0">
  <div className="flex flex-wrap items-center justify-between gap-3">

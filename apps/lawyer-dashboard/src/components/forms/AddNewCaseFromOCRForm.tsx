@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { reviewedCaseDocuments } from '../../redux/ocr/reviewedCaseDocuments';
 import './AddNewCaseFromOCRForm.css';
 import { ArrowLeft } from 'lucide-react';
@@ -26,6 +27,8 @@ import { fetchInternalRegulations } from"../../redux/internalRegulations/interna
 import { clearOcrSession, setManualText, setOcrAppendCaseSelection, setOcrAppendDraft } from"../../redux/ocr/ocrSlice";
 import { useNavigate } from"react-router-dom";
 import FormModal from '../ui/form/FormModal';
+import ConfirmDialog from '../common/ConfirmDialog';
+import { useUnsavedWork } from '../../hooks/useUnsavedWork';
 import { normalizeDigits } from"@mohamy/shared-utils";
 import type { TClient } from"../../types/types";
 
@@ -223,6 +226,34 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
  }
  }, [generatedCase, setValue]);
 
+ // Extracted values and the prepared text are kept outside this dialog. Anything else would be lost with it.
+ const hasTypedData = () => {
+   const values = getValues();
+   const extracted = [
+     [values.caseTitle, generatedCase?.title],
+     [values.caseNumber, normalizeDigits(generatedCase?.number || '')],
+     [values.court, generatedCase?.court],
+     [values.caseDescription, generatedCase?.description],
+     [values.caseFacts, generatedCase ? generatedCase.facts : manualPreparation?.text],
+     [values.legalRequests, generatedCase?.legalClaims],
+   ];
+   const extractedTypes = (generatedCase as unknown as { caseTypeIds?: number[] } | null)?.caseTypeIds ?? generatedCase?.CaseTypeIds ?? [];
+   const partyValues = [
+     ...partyFields.map(field => values[field]),
+     ...Object.values(partyDrafts.current).flatMap(draft => draft.fields.map(([, value]) => value)),
+   ];
+   return extracted.some(([value, source]) => (value || '') !== (source || ''))
+     || (values.caseTypes ?? []).join() !== extractedTypes.join()
+     || Boolean(values.internalRegulationIds?.length)
+     || partyValues.some(value => value && value !== sourceClient && value !== sourceOpponent);
+ };
+ const [confirmingClose, setConfirmingClose] = useState(false);
+ const releaseUnsaved = useUnsavedWork(hasTypedData, 'بيانات القضية التي كتبتها لم تُحفظ بعد. إذا غادرت الصفحة الآن ستفقدها.');
+ const requestClose = () => {
+   if (hasTypedData()) setConfirmingClose(true);
+   else onClose();
+ };
+
  const clearNewClientFields = () => {
    newClientFields.forEach(field => setValue(field, ''));
    clearErrors([...newClientFields]);
@@ -381,6 +412,7 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
  sileo.success({ title:'تم إنشاء القضية بنجاح. يمكنك بدء التحليل الآن.' });
  if (useExtractedData) dispatch(clearOcrSession());
  else if (manualPreparation?.text) dispatch(setManualText(''));
+ releaseUnsaved();
  onClose();
  if (newCase && (newCase.id || newCase.Id)) {
  navigate(`/cases/${newCase.id || newCase.Id}`);
@@ -425,7 +457,8 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
  };
 
  const showModal = (title: string, content: ReactNode, choosingDestination = false) => (
-   <FormModal isOpen onClose={onClose} appearance="office" size="4xl" title={title}
+   <>
+   <FormModal isOpen onClose={requestClose} appearance="office" size="4xl" title={title}
      isDismissable={!isAppending && !isSubmitting && !checkingClients && !manualPreparation?.loading}
      backdropClassName={choosingDestination
        ? 'office-save-destination-backdrop office-save-options-backdrop'
@@ -433,6 +466,10 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
      className={choosingDestination ? 'office-save-destination-dialog' : 'office-case-entry-dialog'}>
      <div ref={bindModalStage} tabIndex={-1}>{content}</div>
    </FormModal>
+   <ConfirmDialog isOpen={confirmingClose} onClose={() => setConfirmingClose(false)} onConfirm={onClose}
+     title="إغلاق بدون حفظ؟" description="بيانات القضية التي كتبتها لم تُحفظ بعد. إذا أغلقت النافذة الآن ستفقدها."
+     confirmText="إغلاق بدون حفظ" cancelText="متابعة الكتابة" danger />
+   </>
  );
 
  if (step ==='case-select') {
@@ -457,6 +494,7 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
  await api.post(`/Case/${selectedExistingCase.id}/facts`, { facts: factsToAppend.trim(), sourceDocuments });
  sileo.success({ title:'تم حفظ الوقائع' });
  dispatch(clearOcrSession());
+ releaseUnsaved();
  onClose();
  navigate(caseFilePath(String(selectedExistingCase.id), 'facts'), { state: { documentFactsSaved: true } });
  } catch (error) {
@@ -516,7 +554,7 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
                   dispatch(setOcrAppendCaseSelection(undefined));
                 }}/>
               <div ref={caseMatchesRef} className="office-save-case-matches" role="group" aria-label="القضايا المطابقة">
-                {lookupStatus === 'pending' && <p role="status">جارٍ البحث عن القضايا…</p>}
+                {lookupStatus === 'pending' && <OfficePlaceholder variant="list" label="جارٍ البحث عن القضايا…" />}
                 {lookupStatus === 'failed' && <button type="button" className="office-link"
                   onClick={() => setLookupAttempt(n => n + 1)}>تعذّر تحميل القضايا. إعادة المحاولة</button>}
                 {lookupStatus === 'ready' && !choices.length && (
@@ -576,7 +614,7 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
           </>
         )}
       </OfficeButton>
-      <OfficeButton secondary disabled={isAppending} onClick={reviewingAppend ? returnToDestination : onClose}>
+      <OfficeButton secondary disabled={isAppending} onClick={reviewingAppend ? returnToDestination : requestClose}>
         رجوع
       </OfficeButton>
     </div>
@@ -607,8 +645,8 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
  </fieldset>
 
  {manualPreparation && (
-   <details className="office-manual-preparation office-reference-fields">
-     <summary>تجهيز البيانات من نص الوقائع</summary>
+   <section className="office-manual-preparation office-reference-fields">
+     <h3>تجهيز البيانات من نص الوقائع</h3>
      <div className="office-field">
        <label htmlFor={manualFactsId}>نص الوقائع</label>
        <textarea id={manualFactsId} rows={5} value={manualPreparation.text} disabled={isLoading}
@@ -626,14 +664,14 @@ const AddNewCaseFromOCRForm = ({ onClose, useExtractedData, manualPreparation }:
        disabled={checkingClients || manualPreparation.checking || !manualPreparation.text.trim()}>
        {manualPreparation.loading ? 'جارٍ تجهيز البيانات…' : manualPreparation.checking ? 'جارٍ مراجعة المسودة…' : manualPreparation.label}
      </OfficeButton>
-   </details>
+   </section>
  )}
 
  <div className="office-save-actions">
  <OfficeButton icon={ArrowLeft} disabled={isLoading} aria-busy={checkingClients} onClick={continueFromParty}>
  {checkingClients ? 'جارٍ البحث…' : 'متابعة'}
  </OfficeButton>
- <OfficeButton secondary disabled={isLoading} onClick={generatedCase ? returnToDestination : onClose}>
+ <OfficeButton secondary disabled={isLoading} onClick={generatedCase ? returnToDestination : requestClose}>
  {generatedCase ? 'رجوع' : 'إلغاء'}
  </OfficeButton>
  </div>

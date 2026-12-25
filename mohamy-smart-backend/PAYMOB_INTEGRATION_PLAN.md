@@ -1,4 +1,16 @@
-# Paymob Integration Plan — Lawyer App (Pixel Button)
+# Paymob integration
+
+## Web checkout and recovery as of 2026-12-12
+
+The dashboard follows the HTTPS checkout URL returned by `POST /api/v1/payment/initiate`. The five-minute retry interval and the one-hour checkout lifetime are separate. A retry leaves the previous payment eligible for confirmation. A verified late success can also complete an expired attempt. A repeated confirmation for a completed attempt does not activate another subscription.
+
+The browser return is a prompt to check the server. The dashboard reads `GET /api/v1/payment/status/by-transaction/{transactionId}`. If the reference is missing, open `/subscription?history=payments`. The signed-in lawyer’s `GET /api/v1/payment/history?pageNumber=1&pageSize=20` response contains entries in `data.data`, with `data.hasNextPage` for navigation. Each entry includes the merchant reference in `transactionId`.
+
+A mismatched amount or currency, a missing or reused gateway transaction ID, or an overlapping activation sends a successful receipt to `NeedsReview` (5). The existing subscription stays in place. Support should match the merchant reference and gateway transaction ID against the provider’s record, verify the amount and currency, and check the active subscription before resolving the discrepancy. This path does not automatically refund or grant a second subscription.
+
+## Historical Pixel Button proposal
+
+The following proposal predates the checkout URL flow. Use the recovery instructions above for the current web dashboard.
 
 ## Overview
 

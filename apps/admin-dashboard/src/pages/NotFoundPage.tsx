@@ -7,7 +7,7 @@ const NotFoundPage = () => {
  const navigate = useNavigate();
 
  return (
- <div className="flex items-center justify-center min-h-screen app-surface-soft" dir="rtl">
+ <div className="flex items-center justify-center min-h-[65dvh]" dir="rtl">
  <Container>
  <div className="text-center">
  <h1 className="text-8xl font-bold text-primary-500 mb-4">404</h1>

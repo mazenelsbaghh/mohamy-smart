@@ -17,6 +17,6 @@ namespace Lawyer.Application.IServices
         Task<Result<AiChargeMetadataDto>> MarkNoChargeAsync(AiJob job, Guid lawyerId, AiPointReasonCode reasonCode, string messageAr, CancellationToken ct);
         Task<Result<AiChargeMetadataDto>> RestoreHoldAsync(AiJob job, Guid lawyerId, AiPointReasonCode reasonCode, string messageAr, CancellationToken ct);
         AiChargeMetadataDto BuildChargeMetadata(AiJob job, AiPointBalanceDto? balance = null);
-        Task<Result<List<AiPointTransactionDto>>> GetHistoryAsync(Guid lawyerId, DateTime? from, DateTime? to, Guid? caseId, string? workflowType, AiPointTransactionType? transactionType, CancellationToken ct);
+        Task<Result<List<AiPointTransactionDto>>> GetHistoryAsync(Guid lawyerId, DateTime? from, DateTime? to, Guid? caseId, string? workflowType, AiPointTransactionType? transactionType, CancellationToken ct, int pageNumber = 1);
     }
 }

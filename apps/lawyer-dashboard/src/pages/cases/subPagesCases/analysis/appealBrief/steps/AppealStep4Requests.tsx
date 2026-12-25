@@ -30,7 +30,7 @@ const AppealStep4Requests = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  parseResult: parseJobResult,
  caseId: caseId as string,
  stepType:'AppealBriefRequests',
- autoSubmit: true,
+ autoSubmit: !requestsData,
  inputJson: buildAnalysisInput((caseId as string) || caseId ||"", selectedFacts || []), 
  onHydrate: (parsed) => dispatch(hydrateStep({ stepNumber: 4, result: parsed })),
  });
@@ -51,7 +51,7 @@ const AppealStep4Requests = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  label="إجمالي الطلبات"
  value={requests.length.toLocaleString('ar-EG')}
  valueClassName="text-xl"
- description={requests.length ? 'راجع الطلبات المقترحة قبل الانتقال للسند القانوني.' : 'لم ترد طلبات في هذه النتيجة.'}
+ description={requests.length ? 'تأكد إن كل طلب مرتبط بوجه من أوجه الطعن.' : 'لم ترد طلبات في هذه النتيجة.'}
  />
  <div className="flex flex-col gap-2">
  <AnalysisStageActionButton
@@ -60,7 +60,7 @@ const AppealStep4Requests = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  onClick={nextStep}
  />
  <AnalysisStageActionButton
- label="العودة"
+ label="العودة إلى أوجه الطعن"
  icon={IoArrowForwardOutline}
  onClick={prevStep}
  variant="secondary"
@@ -70,7 +70,7 @@ const AppealStep4Requests = ({ nextStep, prevStep , selectedFacts }: TAppealStep
  ) : undefined}
  >
  {requestsData && (
- <AnalysisStageSectionCard label="الطلبات المقترحة في صحيفة الطعن">
+ <AnalysisStageSectionCard label="الطلبات المقترحة">
  <AppealResultList items={requests} emptyText="لم ترد طلبات في هذه النتيجة." />
  </AnalysisStageSectionCard>
  )}

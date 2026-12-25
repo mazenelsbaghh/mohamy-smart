@@ -52,6 +52,7 @@ services:
     volumes:
       - mohamy-backend-logs:/app/Logs
       - mohamy-dp-keys:/app/DataProtectionKeys
+      - mohamy-uploads:/app/App_Data/uploads
     networks:
       - mohamy-local
 
@@ -138,6 +139,7 @@ volumes:
   mohamy-sqlserver-data:
   mohamy-backend-logs:
   mohamy-dp-keys:
+  mohamy-uploads:
 
 networks:
   mohamy-local:

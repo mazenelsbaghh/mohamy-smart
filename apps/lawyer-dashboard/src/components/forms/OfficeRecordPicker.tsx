@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { useEffect, useId, useRef, useState } from 'react';
 import { OfficeButton, OfficeSearch } from '../office/OfficeUI';
 import api from '../../APIs/api';
@@ -92,7 +93,7 @@ export function OfficeRecordPicker({ resource, name, value, onChange, label, err
     </select>
     {selectedDetails && <small id={detailsId} className="office-record-picker-status office-record-picker-details">{selectedDetails}</small>}
     {error && <span id={errorId} role="alert">{error}</span>}
-    {loading === 'pending' && <small role="status" className="office-record-picker-status">جارٍ البحث…</small>}
+    {loading === 'pending' && <OfficePlaceholder variant="line" label="جارٍ البحث…" />}
     {loading === 'failed' && <OfficeButton secondary className="office-record-picker-retry" onClick={retry}>تعذّر تحميل القائمة · إعادة المحاولة</OfficeButton>}
     {loading === 'succeeded' && !items.length && <small role="status" className="office-record-picker-status">لا توجد نتائج مطابقة</small>}
     <OfficeRecordPages page={page} pages={pages} onChange={setPage} />

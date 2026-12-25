@@ -13,6 +13,24 @@ public class AiUsageReportServiceTests : IDisposable
 {
     private readonly AppDbContext _dbContext;
 
+    [Fact]
+    public async Task Reports_include_OpenAI_costs_and_do_not_price_unknown_models_as_Gemini()
+    {
+        const string model = "gpt-5.4-mini-2026-03-17";
+        var cost = AiCostCalculator.CalculateModelCost(model, 1_000_000, 1_000_000);
+        cost.Should().Be(5.25m);
+        AiCostCalculator.CalculateModelCost("gpt-9-new", 100, 100).Should().Be(0m);
+        AiCostCalculator.GetModelDisplayName("gpt-5-pro").Should().Be("gpt-5-pro");
+        _dbContext.Add(new AiUsageRecord
+        {
+            LawyerId = Guid.NewGuid(), Provider = "OpenAI", ModelIdentifier = model,
+            AiStepType = AiStepType.Chat, EstimatedCostUsd = cost, CreatedAt = DateTime.UtcNow
+        });
+        await _dbContext.SaveChangesAsync();
+        var rows = (await CreateSut().GetModelUsageAsync(null, null, default)).Data!;
+        rows.Single(x => x.ModelIdentifier == model).TotalCostUsd.Should().Be(cost);
+    }
+
     public AiUsageReportServiceTests()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -20,6 +38,54 @@ public class AiUsageReportServiceTests : IDisposable
             .Options;
 
         _dbContext = new AppDbContext(options);
+    }
+
+    [Fact]
+    public async Task SingleDay_IncludesEveningUsageAndPointsButExcludesNextMidnight()
+    {
+        var day = new DateTime(2026, 6, 5);
+        foreach (var timestamp in new[] { day.AddHours(12), day.AddDays(1).AddTicks(-1), day.AddDays(1) })
+        {
+            _dbContext.Add(new AiUsageRecord
+            {
+                Id = Guid.NewGuid(), LawyerId = Guid.NewGuid(), Provider = "Gemini",
+                ModelIdentifier = "gemini-3.5-flash", AiStepType = AiStepType.Chat,
+                EstimatedCostUsd = 2m, CreatedAt = timestamp
+            });
+            _dbContext.Add(new AiPointTransaction
+            {
+                Id = Guid.NewGuid(), CreatedAt = timestamp, Points = 1,
+                TransactionType = AiPointTransactionType.Charge
+            });
+        }
+        await _dbContext.SaveChangesAsync();
+        var service = CreateSut();
+        var summary = (await service.GetUsageSummaryAsync(day, day, default)).Data!;
+        summary.TotalCostUsd.Should().Be(4m);
+        summary.ChargedPoints.Should().Be(2);
+        var page = (await service.GetLawyerUsageAsync(1, 50, day, day, default)).Data!;
+        page.Data.Sum(l => l.TotalCostUsd).Should().Be(summary.TotalCostUsd);
+    }
+
+    [Fact]
+    public async Task LawyerSearch_AppliesBeforePaging()
+    {
+        for (var i = 1; i <= 51; i++)
+        {
+            var lawyer = new Core.Models.Lawyer
+            {
+                Id = Guid.NewGuid(), ApplicationUser = new ApplicationUser { FullName = $"محامي {i}" }
+            };
+            _dbContext.Add(lawyer);
+            _dbContext.Add(new AiUsageRecord
+            {
+                LawyerId = lawyer.Id, Provider = "Gemini", ModelIdentifier = "gemini-3.5-flash",
+                AiStepType = AiStepType.Chat, EstimatedCostUsd = 52 - i
+            });
+        }
+        await _dbContext.SaveChangesAsync();
+        var page = await CreateSut().GetLawyerUsageAsync(1, 50, null, null, default, "محامي 51");
+        page.Data!.Data.Should().ContainSingle().Which.TotalCostUsd.Should().Be(1);
     }
 
     [Fact]

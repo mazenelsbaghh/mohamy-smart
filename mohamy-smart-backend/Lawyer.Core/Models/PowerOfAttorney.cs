@@ -4,6 +4,7 @@ namespace Lawyer.Core.Models
 {
     public class PowerOfAttorney : BaseEntity<Guid>
     {
+        public DateOnly? ReminderEndDate { get; set; }
         public Guid? ClientId { get; set; }
         public Client? Client { get; set; }
 

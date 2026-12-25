@@ -26,6 +26,21 @@ using Tesseract;
 
 namespace Lawyer.Application.Services
 {
+	// Shared by the controller and the service. Override with Ocr:MaxPages, Ocr:MaxFiles and Ocr:MaxFileMegabytes.
+	public sealed record OcrLimits(int MaxPages, int MaxFiles, int MaxFileMegabytes)
+	{
+		public static OcrLimits From(IConfiguration config) => new(
+			Positive(config, "Ocr:MaxPages", 100), Positive(config, "Ocr:MaxFiles", 50), Positive(config, "Ocr:MaxFileMegabytes", 50));
+
+		private static int Positive(IConfiguration config, string key, int fallback) =>
+			int.TryParse(config[key], out var value) && value > 0 ? value : fallback;
+
+		public long MaxFileBytes => MaxFileMegabytes * 1024L * 1024;
+		public string FilesMessage => $"عدد الملفات أكبر من المسموح. الحد الأقصى {MaxFiles} ملفًا في الطلب الواحد.";
+		public string FileSizeMessage => $"حجم الملف كبير جداً. الحد الأقصى {MaxFileMegabytes} ميجابايت لكل ملف.";
+		public string PagesMessage => $"عدد الصفحات أكبر من المسموح. الحد الأقصى {MaxPages} صفحة في الطلب الواحد لكل الملفات معًا.";
+	}
+
 	public class CaseOcrService : ICaseOcrService, IDisposable
 	{
 		private TesseractEngine? _sharedTesseractEngine;
@@ -43,9 +58,7 @@ namespace Lawyer.Application.Services
 
 
         // Upload constraints (defense in depth alongside controller-level checks)
-        private const int MaxFileCount = 200;
-        private const long MaxFileBytes = 200L * 1024 * 1024; // 200MB
-        private const int MaxPdfPageImages = 1000;
+        private readonly OcrLimits _limits;
         private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
         {
             "image/jpeg",
@@ -78,6 +91,7 @@ namespace Lawyer.Application.Services
             _googleVisionApiKey = config["GoogleVision:ApiKey"];
             _enableTesseractFallback = config.GetValue<bool>("GoogleVision:EnableTesseractFallback", false);
 			_promptCache = promptCache;
+			_limits = OcrLimits.From(config);
         }
 
 		public async Task<Result<List<string>>> ExtractTextFromImagesAsync(
@@ -89,8 +103,8 @@ namespace Lawyer.Application.Services
 			if (images == null || images.Count == 0)
 				return ApiExceptionResponse.BadRequest<List<string>>("يجب رفع صورة واحدة على الأقل.");
 
-			if (images.Count > MaxFileCount)
-				return ApiExceptionResponse.BadRequest<List<string>>($"الحد الأقصى لعدد الملفات هو {MaxFileCount}.");
+			if (images.Count > _limits.MaxFiles)
+				return ApiExceptionResponse.BadRequest<List<string>>(_limits.FilesMessage);
 
 			if (requireGoogleVision && string.IsNullOrWhiteSpace(_googleVisionApiKey))
 				return ApiExceptionResponse.ServerError<List<string>>("خدمة Google Vision غير مفعلة على الخادم.");
@@ -117,14 +131,16 @@ namespace Lawyer.Application.Services
 			}
 
 			var extractedTexts = new List<string>();
+			var pageTotal = 0;
 
+			// Check every file first, so a rejected request costs no OCR calls.
 			foreach (var file in images)
 			{
 				if (file == null || file.Length == 0)
 					return ApiExceptionResponse.BadRequest<List<string>>("أحد الملفات المرفوعة فارغ.");
 
-				if (file.Length > MaxFileBytes)
-					return ApiExceptionResponse.BadRequest<List<string>>("حجم الملف كبير جداً. الحد الأقصى 200 ميجابايت لكل ملف.");
+				if (file.Length > _limits.MaxFileBytes)
+					return ApiExceptionResponse.BadRequest<List<string>>(_limits.FileSizeMessage);
 
 				if (string.IsNullOrWhiteSpace(file.ContentType) || !AllowedContentTypes.Contains(file.ContentType))
 					return ApiExceptionResponse.BadRequest<List<string>>("نوع الملف غير مدعوم. الأنواع المسموحة: JPEG, PNG, WebP, PDF.");
@@ -144,20 +160,29 @@ namespace Lawyer.Application.Services
 
 				try
 				{
-					if (isPdf)
+					pageTotal += isPdf ? CountPdfPages(file) : 1;
+				}
+				catch (Exception ex)
+				{
+					_logger.LogWarning("PDF could not be read for OCR ({ErrorType}). File={File}", ex.GetType().Name, RedactForLog(file.FileName));
+					return ApiExceptionResponse.BadRequest<List<string>>("تعذرت قراءة ملف PDF. تأكد أنه سليم وغير محمي بكلمة مرور.");
+				}
+				if (pageTotal > _limits.MaxPages)
+					return ApiExceptionResponse.BadRequest<List<string>>(_limits.PagesMessage);
+			}
+
+			foreach (var file in images)
+			{
+				try
+				{
+					if (string.Equals(file.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase))
 					{
 						await using var stream = file.OpenReadStream();
-						var pageImages = ConvertPdfToPageImages(stream, MaxPdfPageImages);
-
-						if (pageImages.Count > MaxPdfPageImages)
-							return ApiExceptionResponse.BadRequest<List<string>>($"عدد صفحات ملف PDF كبير جداً. الحد الأقصى {MaxPdfPageImages} صفحة.");
-
-						_logger.LogInformation("PDF converted to {PageCount} page images for OCR. File={File}", pageImages.Count, RedactForLog(file.FileName));
-
-						foreach (var pageBytes in pageImages)
+						// One rendered page is held in memory at a time.
+						foreach (var pageBytes in RenderPdfPages(stream))
 						{
-				var text = await ExtractBestTextAsync(pageBytes, userId, cancellationToken, requireGoogleVision);
-						extractedTexts.Add(text?.Trim() ?? "");
+							cancellationToken.ThrowIfCancellationRequested();
+							extractedTexts.Add((await ExtractBestTextAsync(pageBytes, userId, cancellationToken, requireGoogleVision)).Trim());
 						}
 					}
 					else
@@ -168,15 +193,14 @@ namespace Lawyer.Application.Services
 						extractedTexts.Add(text?.Trim() ?? "");
 					}
 				}
+				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+				{
+					throw;
+				}
 				catch (FileNotFoundException ex)
 				{
 					_logger.LogError(ex, "OCR language data is missing");
 					return ApiExceptionResponse.ServerError<List<string>>("ملفات OCR غير مكتملة على الخادم.");
-				}
-				catch (InvalidOperationException ex) when (ex.Message.Contains("OCR limit", StringComparison.OrdinalIgnoreCase))
-				{
-					_logger.LogWarning(ex, "OCR upload rejected because it exceeds PDF page limits");
-					return ApiExceptionResponse.BadRequest<List<string>>($"عدد صفحات ملف PDF كبير جداً. الحد الأقصى {MaxPdfPageImages} صفحة.");
 				}
 				catch (InvalidOperationException ex) when (ex.Message.Contains("Google Vision OCR", StringComparison.OrdinalIgnoreCase))
 				{
@@ -190,7 +214,12 @@ namespace Lawyer.Application.Services
 				}
 			}
 
-			_logger.LogInformation("OCR extraction complete for {Count} files/pages", extractedTexts.Count);
+			// A blank page keeps its place as an empty entry, so page numbers still match the document.
+			var blankPages = extractedTexts.Select((text, index) => (text, page: index + 1))
+				.Where(item => string.IsNullOrWhiteSpace(item.text)).Select(item => item.page).ToArray();
+			_logger.LogInformation("OCR extraction complete for {Count} pages, {Blank} blank", extractedTexts.Count, blankPages.Length);
+			if (blankPages.Length == extractedTexts.Count)
+				return Result<List<string>>.Error(HttpStatusCode.UnprocessableEntity, "لم نجد نصًا في أي صفحة. تأكد من وضوح المستند ثم أعد المحاولة.");
 
 			var chargeResult = await ChargeOcrExtractionPointAsync(chargeLawyerId.Value, ocrCost, cancellationToken);
 			if (!chargeResult.Succeeded)
@@ -198,25 +227,30 @@ namespace Lawyer.Application.Services
 				return Result<List<string>>.Error(chargeResult.StatusCode, chargeResult.Message);
 			}
 
-			return ApiExceptionResponse.Success(extractedTexts, "Text extracted successfully");
+			return Result<List<string>>.Success(extractedTexts, "Text extracted successfully",
+				blankPages.Length == 0 ? null : new Dictionary<string, object> { ["blankPages"] = blankPages });
 		}
 
 		private async Task<string> ExtractBestTextAsync(byte[] imageBytes, string? userId, CancellationToken cancellationToken, bool requireGoogleVision)
 		{
 			var optimizedBytes = OptimizeImageForOcr(imageBytes);
-			var googleVisionText = await ExtractTextWithGoogleVisionAsync(optimizedBytes, userId, cancellationToken);
+			var (read, googleVisionText) = await ExtractTextWithGoogleVisionAsync(optimizedBytes, userId, cancellationToken);
 			if (!string.IsNullOrWhiteSpace(googleVisionText))
 			{
 				_logger.LogInformation("✔ Successfully extracted text using Google Vision API.");
 				return googleVisionText;
 			}
 
+			// The page was read and holds no text. That is not a failure.
+			if (read && (requireGoogleVision || !_enableTesseractFallback))
+				return string.Empty;
+
 			if (requireGoogleVision)
 				throw new InvalidOperationException("Google Vision OCR failed to extract text.");
 
 			if (!_enableTesseractFallback)
 			{
-				_logger.LogWarning("Google Vision API returned no text or failed, and Tesseract fallback is disabled.");
+				_logger.LogWarning("Google Vision API failed, and Tesseract fallback is disabled.");
 				throw new Exception("Google Vision OCR didn't extract any text and fallback is disabled.");
 			}
 
@@ -279,10 +313,11 @@ namespace Lawyer.Application.Services
 			}
 		}
 
-		private async Task<string?> ExtractTextWithGoogleVisionAsync(byte[] imageBytes, string? userId, CancellationToken cancellationToken)
+		// Read is false when the service failed, and true with no text for a blank page.
+		private async Task<(bool Read, string? Text)> ExtractTextWithGoogleVisionAsync(byte[] imageBytes, string? userId, CancellationToken cancellationToken)
 		{
 			if (string.IsNullOrWhiteSpace(_googleVisionApiKey))
-				return null;
+				return (false, null);
 
 			var requestBody = new
 			{
@@ -305,16 +340,15 @@ namespace Lawyer.Application.Services
 				}
 			};
 
-			// Use a dedicated timeout (3 minutes) rather than the request's cancellation token.
-			// This prevents the OCR call from being cancelled when the browser navigates away
-			// while still allowing a reasonable timeout for large documents.
+			// Each page gets its own timeout (3 minutes) and stops when the request is cancelled.
 			const int visionTimeoutSeconds = 180;
 
 			for (int attempt = 1; attempt <= 2; attempt++)
 			{
 				try
 				{
-					using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(visionTimeoutSeconds));
+					using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+					timeoutCts.CancelAfter(TimeSpan.FromSeconds(visionTimeoutSeconds));
 					var client = _httpClientFactory.CreateClient();
 					using var response = await client.PostAsync(
 						$"https://vision.googleapis.com/v1/images:annotate?key={_googleVisionApiKey}",
@@ -325,8 +359,8 @@ namespace Lawyer.Application.Services
 					{
 						var error = await response.Content.ReadAsStringAsync(CancellationToken.None);
 						_logger.LogWarning("Google Vision OCR failed (attempt {Attempt}). Status={StatusCode}, Error={Error}", attempt, response.StatusCode, error);
-						if (attempt < 2) { await Task.Delay(1000); continue; }
-						return null;
+						if (attempt < 2) { await Task.Delay(1000, cancellationToken); continue; }
+						return (false, null);
 					}
 
 					var content = await response.Content.ReadAsStringAsync(CancellationToken.None);
@@ -341,7 +375,7 @@ namespace Lawyer.Application.Services
 						if (!string.IsNullOrWhiteSpace(apiError))
 						{
 							_logger.LogWarning("Google Vision OCR returned an API error. Error={Error}", apiError);
-							return null;
+							return (false, null);
 						}
 					}
 
@@ -368,30 +402,34 @@ namespace Lawyer.Application.Services
 						}
 					}
 
-					return string.IsNullOrWhiteSpace(text) ? null : text;
+					return (true, text);
 				}
-				catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+				{
+					throw;
+				}
+				catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
 				{
 					// This is a genuine timeout (not a client disconnect)
 					_logger.LogWarning(ex, "Google Vision OCR timed out (attempt {Attempt}/{MaxAttempts}, timeout={Timeout}s)", attempt, 2, visionTimeoutSeconds);
-					if (attempt < 2) { await Task.Delay(1000); continue; }
-					return null;
+					if (attempt < 2) { await Task.Delay(1000, cancellationToken); continue; }
+					return (false, null);
 				}
 				catch (HttpRequestException ex)
 				{
 					// Transient network error — retry once
 					_logger.LogWarning(ex, "Google Vision OCR network error (attempt {Attempt}/2)", attempt);
-					if (attempt < 2) { await Task.Delay(1000); continue; }
-					return null;
+					if (attempt < 2) { await Task.Delay(1000, cancellationToken); continue; }
+					return (false, null);
 				}
 				catch (Exception ex)
 				{
-					_logger.LogWarning(ex, "Google Vision OCR failed unexpectedly.");
-					return null;
+					_logger.LogWarning("Google Vision OCR failed unexpectedly ({ErrorType})", ex.GetType().Name);
+					return (false, null);
 				}
 			}
 
-			return null;
+			return (false, null);
 		}
 
 
@@ -426,7 +464,7 @@ namespace Lawyer.Application.Services
 				return ApiExceptionResponse.BadRequest<CaseExtractionResultDto>("Prompt file not found");
 
 			var promptTemplate = await _promptCache.GetAsync(Path.Combine("OCR", "ocr-extraction.txt"), cancellationToken);
-			var finalPrompt = promptTemplate.Replace("{facts_text}", SanitizePromptInput(revisedText));
+			var finalPrompt = promptTemplate.Replace("{facts_text}", "[النص داخل <user_facts> في رسالة المستخدم]");
 
 			// Inject available case types so the AI can select and return matching IDs
 			if (availableCaseTypes.Count > 0)
@@ -443,7 +481,7 @@ namespace Lawyer.Application.Services
 			var analysisModel = await _aiProviderFactory.GetModelForStepAsync(analysisStepType);
 			var aiResult = await aiProvider.SendChatCompletionAsync(
 				finalPrompt,
-				"استخرج بيانات القضية بناءً على التعليمات الموضحة وأعد كائن JSON كامل.",
+				SanitizePromptInput(revisedText) + "\n\nاستخرج بيانات القضية بناءً على التعليمات الموضحة وأعد كائن JSON كامل.",
 				AIRequestOptions.Default with
 				{
 					Temperature = 0,
@@ -513,7 +551,7 @@ namespace Lawyer.Application.Services
 			}
 			catch (JsonException ex)
 			{
-				_logger.LogError(ex, "Failed to deserialize Gemini response. {RedactedPayload}", RedactForLog(aiResponse));
+				_logger.LogError("Failed to deserialize Gemini response. {RedactedPayload} ({ErrorType})", RedactForLog(aiResponse), ex.GetType().Name);
 				return ApiExceptionResponse.ServerError<CaseExtractionResultDto>("عذراً، فشل تحليل البيانات المستخرجة من الذكاء الاصطناعي بسبب استجابة غير مكتملة أو غير صالحة. يرجى المحاولة مرة أخرى.");
 			}
 		}
@@ -564,10 +602,16 @@ namespace Lawyer.Application.Services
 		}
 
 
-		private List<byte[]> ConvertPdfToPageImages(Stream pdfStream, int maxPages)
+		private static int CountPdfPages(IFormFile file)
 		{
-			var pageImages = new List<byte[]>();
+			using var stream = file.OpenReadStream();
+#pragma warning disable CA1416
+			return Conversion.GetPageCount(stream);
+#pragma warning restore CA1416
+		}
 
+		private static IEnumerable<byte[]> RenderPdfPages(Stream pdfStream)
+		{
 			if (pdfStream.CanSeek)
 				pdfStream.Position = 0;
 
@@ -580,19 +624,11 @@ namespace Lawyer.Application.Services
 
 			foreach (var bitmap in bitmaps)
 			{
-				if (pageImages.Count >= maxPages)
-				{
-					bitmap.Dispose();
-					throw new InvalidOperationException($"PDF page count exceeds the {maxPages} page OCR limit.");
-				}
-
 				using var ms = new MemoryStream();
-				bitmap.Encode(ms, SKEncodedImageFormat.Png, 100);
-				pageImages.Add(ms.ToArray());
-				bitmap.Dispose();
+				using (bitmap)
+					bitmap.Encode(ms, SKEncodedImageFormat.Png, 100);
+				yield return ms.ToArray();
 			}
-
-			return pageImages;
 		}
 
         public static class OcrHelper
@@ -649,9 +685,8 @@ namespace Lawyer.Application.Services
 		private static string RedactForLog(string raw)
 		{
 			if (string.IsNullOrEmpty(raw)) return "(empty)";
-			var preview = raw[..Math.Min(500, raw.Length)];
 			var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..16];
-			return $"{preview}... [SHA256:{hash}] (len={raw.Length})";
+			return $"[SHA256:{hash}] (len={raw.Length})";
 		}
 
 		private static string SanitizePromptInput(string? raw)
@@ -667,7 +702,7 @@ namespace Lawyer.Application.Services
 			if (sanitized.Length > maxPromptInputLength)
 				sanitized = sanitized[..maxPromptInputLength];
 
-			return $"<user_facts>\n{sanitized}\n</user_facts>";
+			return AnalysisHelpers.AsData("user_facts", sanitized);
 		}
 
 

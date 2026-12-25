@@ -8,12 +8,12 @@ export type TStatsCard = {
  number: number | string;
 };
 
-const StatsCard = ({ icon, iconColor, text, number }: TStatsCard) => {
+const StatsCard = ({ icon, text, number }: TStatsCard) => {
  return (
  <div className='stats-card'>
  <div className="flex items-center gap-4 mb-4">
  <div className="icon"
- style={{ color: iconColor }}
+ aria-hidden="true"
  >
  {icon}
  </div>
@@ -21,9 +21,7 @@ const StatsCard = ({ icon, iconColor, text, number }: TStatsCard) => {
  {text}
  </h4>
  </div>
- <h3
- style={{ color: iconColor }}
- >
+ <h3>
  {number}
  </h3>
  </div>

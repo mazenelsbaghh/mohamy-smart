@@ -1,3 +1,4 @@
+import usePageTitle from '../../hooks/usePageTitle';
 import { ArrowLeft } from 'lucide-react';
 import { normalizeDigits } from '@mohamy/shared-utils';
 import { phoneSchema } from '@mohamy/shared-validations';
@@ -19,6 +20,7 @@ import thunkRequestPhoneVerification from"../../redux/auth/thunk/thunkRequestPho
 import thunkVerifyPhoneNumber from"../../redux/auth/thunk/thunkVerifyPhoneNumber";
 
 const VerifyPhone = () => {
+  usePageTitle('تأكيد رقم الموبايل');
  const dispatch = useAppDispatch();
  const navigate = useNavigate();
  const { loading, pendingVerificationPhone } = useAppSelector((s) => s.auth);

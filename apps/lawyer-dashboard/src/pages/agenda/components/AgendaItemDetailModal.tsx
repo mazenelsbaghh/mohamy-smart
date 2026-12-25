@@ -1,3 +1,4 @@
+import { cairoDay } from '../../office/officeQueue';
 import { useCallback, useRef } from 'react';
 import { OfficeButton } from '../../../components/office/OfficeUI';
 import FormModal from '../../../components/ui/form/FormModal';
@@ -16,10 +17,10 @@ type Props = {
 
 const dateTimeFormat = new Intl.DateTimeFormat('ar-EG', {
   weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-  hour: 'numeric', minute: 'numeric', hour12: true,
+  hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: 'Africa/Cairo',
 });
 const timeFormat = new Intl.DateTimeFormat('ar-EG', {
-  hour: 'numeric', minute: 'numeric', hour12: true,
+  hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: 'Africa/Cairo',
 });
 
 function formatAppointmentTime(value?: string | null, endValue?: string | null) {
@@ -31,7 +32,7 @@ function formatAppointmentTime(value?: string | null, endValue?: string | null) 
 
   const end = new Date(endValue);
   if (Number.isNaN(end.getTime())) return startLabel;
-  const formatter = start.toDateString() === end.toDateString() ? timeFormat : dateTimeFormat;
+  const formatter = cairoDay(start) === cairoDay(end) ? timeFormat : dateTimeFormat;
   return startLabel + ' حتى ' + formatter.format(end);
 }
 

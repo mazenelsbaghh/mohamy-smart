@@ -32,7 +32,7 @@ const RulingStep2ReasonsAnalysis = ({ nextStep, selectedFacts }: TRulingStep2Pro
  parseResult: parseWorkflowJobResult,
  caseId: caseId as string,
  stepType:'RulingAnalysisReasoning',
- autoSubmit: Boolean(verdictAnalysis), // Only run if Phase 1 exists
+ autoSubmit: !reasonsAnalysis && Boolean(verdictAnalysis), // Only run if Phase 1 exists
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 2, result: parsed })),
  });
@@ -47,11 +47,11 @@ const RulingStep2ReasonsAnalysis = ({ nextStep, selectedFacts }: TRulingStep2Pro
  errorMessage={errorMessage}
  onRetry={retry}
  charge={charge}
- title={reasonsAnalysis ? "تحليل أسباب الحكم والأسانيد" : undefined}
+ title={reasonsAnalysis ? "أسباب الحكم وأسانيده" : undefined}
  sidebar={reasonsAnalysis ? (
  <>
  <AnalysisStageSidebarCard
- label="أسباب الحكم المذكورة في النتيجة"
+ label="عدد الأسباب"
  value={reasons.length.toLocaleString('ar-EG')}
  valueClassName="text-5xl"
  />

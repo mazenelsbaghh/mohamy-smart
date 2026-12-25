@@ -1,79 +1,75 @@
-import'./Header.css';
-import { Avatar } from'@heroui/react';
-import { IconButton } from'@mohamy/shared-ui';
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { IoNotifications } from 'react-icons/io5';
+import { OfficeFinder, OfficeHeader, type OfficeHeaderProps } from '@mohamy/shared-ui/navigation';
+import { useAppSelector } from '../../../hooks/reduxHooks';
+import { queryLawyers, type TUser } from '../../../redux/lawyers/thunk/fetchLawyers';
+import { links } from '../../../layout/links';
 
-import { FaMoon } from'react-icons/fa';
-import { IoNotifications, IoMenu } from"react-icons/io5";
-import { HiSun } from"react-icons/hi";
-import { useNavigate } from'react-router-dom';
-import { useAppSelector } from'../../../hooks/reduxHooks';
-import { useSidebar } from'../sidebar/sidebarContext';
+function LawyerMatches({ query, close }: { query: string; close: () => void }) {
+  const [matches, setMatches] = useState<TUser[]>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await queryLawyers({ search: query, pageSize: 6 }, controller.signal);
+        if (!controller.signal.aborted) setMatches(result.items);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [query, attempt]);
 
-
-type THeader = {
-	theme:'dark' |'light';
-	setTheme: React.Dispatch<React.SetStateAction<'dark' |'light'>>;
+  return (
+    <section aria-live="polite" data-complete={Boolean(matches)}>
+      <h2>المحامون</h2>
+      {failed ? <button type="button" onClick={() => { setFailed(false); setAttempt(n => n + 1); }}>تعذّر البحث · أعد المحاولة</button>
+        : !matches ? <OfficePlaceholder variant="list" label="جارٍ البحث…" />
+        : matches.length === 0 ? <p>لا يوجد محامٍ مطابق.</p>
+        : matches.map(lawyer => (
+          <Link key={lawyer.id} to={'/lawyers/' + encodeURIComponent(lawyer.id)} onClick={close}>
+            <strong>{lawyer.fullName}</strong><bdi>{lawyer.lawFirmName}</bdi>
+          </Link>
+        ))}
+    </section>
+  );
 }
 
-const Header = ({ theme, setTheme }: THeader) => {
-	const navigate = useNavigate()
-	const user = useAppSelector((state) => state.auth.user);
-	const { toggle } = useSidebar();
+function AdminFinder({ compact = false }: { compact?: boolean }) {
+  const { key } = useLocation();
+  return (
+    <OfficeFinder compact={compact} locationKey={key} title="بحث في الإدارة" placeholder="ابحث باسم المحامي أو الصفحة">
+      {(query, close) => {
+        const pages = links.filter(link => link.label.includes(query));
+        return <>
+          {pages.length > 0 && <section>
+            <h2>صفحات الإدارة</h2>
+            {pages.map(link => <Link key={link.to} to={link.to} onClick={close}>{link.icon}{link.label}</Link>)}
+          </section>}
+          {query && <LawyerMatches key={query} query={query} close={close} />}
+        </>;
+      }}
+    </OfficeFinder>
+  );
+}
 
-	return (
-		<header className="flex justify-between items-center px-6 py-4 mx-4 sm:mx-8 mt-6 rounded-2xl bg-white/60 dark:bg-[#121212]/60 backdrop-blur-xl border border-white/40 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.1)] transition-all duration-300 z-40 relative flex-wrap gap-4">
-		<div className='flex items-center gap-4'>
-		<IconButton
-			icon={<IoMenu size={20} />}
-			radius='full'
-			size='sm'
-			onclick={toggle}
-			variant="flat"
-			ariaLabel="القائمة"
-			className="hamburger-btn hidden bg-white/50 hover:bg-white dark:bg-white/5 dark:hover:bg-white/10"
-		/>
-		<div className="logo md:hidden flex-shrink-0">
-		<img src="/images/logo.png" alt="logo" loading="lazy" decoding="async" className="h-10 w-auto" />
-		</div>
-		<div className="flex flex-col">
-		<h3 className="text-lg md:text-xl font-bold text-[var(--title-color)] m-0 leading-tight">
-		مرحبًا{' '}
-		<span className="text-[var(--main-color)]">{user?.fullName || 'المدير'}</span> !
-		</h3>
-		<p className="text-xs md:text-sm text-[var(--text-color)] mt-1 opacity-80 font-medium max-w-xl hidden sm:block m-0">
-		كل قضاياك، موكليك، ومستنداتك في مكان واحد
-		</p>
-		</div>
-		</div>
-
-		<div className="flex items-center gap-3 md:gap-4 shrink-0">
-		<IconButton
-			icon={theme === 'light' ? <FaMoon size={16} /> : <HiSun size={18} />}
-			radius='full'
-			size='sm'
-			onclick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-			variant="flat"
-			ariaLabel="تبديل المظهر"
-			className="bg-white/50 hover:bg-white dark:bg-white/5 dark:hover:bg-white/10"
-		/>
-		<IconButton
-			icon={<IoNotifications size={18} />}
-			radius='full'
-			size='sm'
-			onclick={() => navigate('/notifications')}
-			variant="flat"
-			ariaLabel="الإشعارات"
-			className="bg-white/50 hover:bg-white dark:bg-white/5 dark:hover:bg-white/10"
-		/>
-		<Avatar 
-			size='md' 
-			name={user?.fullName || ''} 
-			className="bg-gradient-to-br from-[var(--main-color)] to-amber-600 text-white shadow-sm ring-2 ring-white dark:ring-[#161616]"
-		/>
-		</div>
-		</header>
-	);
-};
-
-export default Header;
+export default function Header(props: OfficeHeaderProps) {
+  const home = useLocation().pathname === '/';
+  const user = useAppSelector(state => state.auth.user);
+  return (
+    <OfficeHeader {...props} home={home} Link={Link} greeting="مرحبًا" name={user?.fullName || 'المدير'}
+      finder={<AdminFinder />} compactFinder={<AdminFinder compact />}
+      desktopStatus={home && <AdminFinder />}
+      actions={
+        <Link to="/notifications" aria-label="الإشعارات" className="grid place-items-center size-9 rounded-full bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333]">
+          <IoNotifications size={18} />
+        </Link>
+      }
+    />
+  );
+}

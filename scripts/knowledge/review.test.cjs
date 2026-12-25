@@ -1,0 +1,86 @@
+const { chromium } = require('playwright');
+const { pathToFileURL } = require('node:url');
+const { resolve } = require('node:path');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+(async()=>{
+ const dir=process.argv[2];
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try {
+  const page=await browser.newPage({offline:true,viewport:{width:1220,height:820}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{if(r.url().startsWith('http'))errors.push(r.url())});
+  await page.goto(pathToFileURL(resolve(dir,'index.html')).href);
+  await page.waitForSelector('article',{timeout:6000});
+  const art=page.locator('article');
+  await page.screenshot({path:resolve(dir,'tmp/desktop.png')});
+  assert.equal(await art.count(),20);
+  await page.click('#more');
+  assert.equal(await art.count(),40);
+  await page.fill('#num','٧٧٥٧');
+  assert.equal(await art.count(),1);
+  assert.match(await art.innerText(),/الوفاء/);
+  assert.equal(await art.locator('a').count(),2);
+  await page.selectOption('#set','reviewed');
+  await page.fill('#num','814');
+  assert.equal(await art.count(),2);
+  await page.fill('#year','٨٢');
+  assert.match(await art.innerText(),/معزول/);
+  await page.setViewportSize({width:375,height:740});
+  for(const id of ['memo','pending','reviewed','topics','laws','inventory','editions','changes','drive','books','volumes','case_review','date_review','outcomes','conflicts']){
+    await page.selectOption('#set',id);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id);
+    const size=await page.evaluate(id=>JSON.parse(document.getElementById('snapshot').textContent)[id].length,id);
+    assert.equal(await art.count(),Math.min(20,size),id);
+  }
+  await page.fill('#num','٣٨');
+  await page.fill('#year','١٩٩٤');
+  assert.equal(await art.count(),1);
+  assert.match(await art.innerText(),/1994-06-03/);
+  await page.screenshot({path:resolve(dir,'tmp/phone.png'),fullPage:true});
+  const promise=page.waitForEvent('download',{timeout:6000});
+  await page.click('#csv');
+  const dl=await promise;
+  const got=fs.readFileSync(await dl.path(),'utf8');
+  assert.equal(dl.suggestedFilename(),'conflicts.csv');
+  assert.ok(got.includes('1994-06-03')&&got.trim().split('\n').length===82);
+  await page.selectOption('#set','changes');
+  await page.fill('#num','206');
+  await page.fill('#year','2020');
+  assert.match(await page.locator('#rows').innerText(),/2025-02-13/);
+  for (const [id,count] of [['date_review',38],['case_review',37],['outcomes',26]]){
+    await page.click('[data-table="'+id+'"]');
+    await page.click('#more');
+    assert.equal(await art.count(),count);
+    if(id==='outcomes')continue;
+    const event=page.waitForEvent('download',{timeout:6000});
+    await page.click('#selected');
+    const filtered=await event;
+    assert.equal(filtered.suggestedFilename(),id+'-filtered.csv');
+    const csv=fs.readFileSync(await filtered.path(),'utf8');
+    assert.equal(csv.trim().split('\n').length,count+1);
+    assert.ok(!csv.includes(id==='date_review'?'"سند للبدء"':'"للمراجعة بالمذكرة"'));
+  }
+  await page.selectOption('#set','case_review');
+  await page.fill('#num','٦٢١٠');
+  assert.match(await art.innerText(),/6223/);
+  assert.ok((await art.locator('a').first().getAttribute('href')).startsWith('https://drive.google.com/'));
+  await page.selectOption('#set','outcomes');
+  await page.selectOption('#status','منطوق مستقل في النسخة');
+  assert.equal(await art.count(),5);
+  await page.selectOption('#set','date_review');
+  await page.selectOption('#status','ترجيح فقط');
+  assert.equal(await art.count(),2);
+  assert.doesNotMatch(await page.locator('#rows').innerText(),/البدء العام/);
+  await page.selectOption('#set','topics');
+  await page.fill('#q','الضريبة');
+  assert.ok(await art.count()>0);
+  await page.fill('#q','<script>bad</script>');
+  assert.equal(await art.count(),0);
+  await page.click('#reset');
+  assert.equal(await art.count(),10);
+  assert.deepEqual(errors,[]);
+  console.log('Offline browser OK');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

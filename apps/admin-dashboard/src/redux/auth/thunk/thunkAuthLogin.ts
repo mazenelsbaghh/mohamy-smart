@@ -2,6 +2,12 @@ import { createAsyncThunk } from"@reduxjs/toolkit";
 import { axiosErrorHandler } from"@mohamy/shared-api";
 import api, { fetchCsrfToken } from"../../../APIs/api";
 import type { TAdminUser } from"../../../types";
+import { isAxiosError } from"axios";
+
+/** The server's marker that the password was right and the authenticator code is still needed. */
+const twoFactorPrompt = (error: unknown) =>
+ isAxiosError<{ message?: string; errors?: string[] }>(error) && error.response?.data?.errors?.includes?.("TwoFactorRequired")
+ ? error.response.data.message ||"أدخل رمز التحقق." : undefined;
 
 type TLoginResponse = {
  statusCode: number;
@@ -10,12 +16,14 @@ type TLoginResponse = {
  data: TAdminUser & { accessToken?: string; refreshToken?: string };
 };
 
-const thunkAuthLogin = createAsyncThunk("auth/thunkAuthLogin",
- async (data: { email: string; password: string }, { rejectWithValue }) => {
+const thunkAuthLogin = createAsyncThunk<TAdminUser, { email: string; password: string; twoFactorCode?: string },
+ { rejectValue: string; rejectedMeta: { twoFactor: boolean } }>("auth/thunkAuthLogin",
+ async (data, { rejectWithValue }) => {
  try {
  const formData = new FormData();
  formData.append("Email", data.email);
  formData.append("Password", data.password);
+ if (data.twoFactorCode) formData.append("TwoFactorCode", data.twoFactorCode);
 
  const res = await api.post<TLoginResponse>("/Auth/admin/login", formData);
 
@@ -27,7 +35,8 @@ const thunkAuthLogin = createAsyncThunk("auth/thunkAuthLogin",
  const { userId, fullName, roles, email, phone } = res.data.data;
  return { userId, fullName, roles, email, phone } as TAdminUser;
  } catch (error) {
- return rejectWithValue(axiosErrorHandler(error));
+ const prompt = twoFactorPrompt(error);
+ return rejectWithValue(prompt ?? axiosErrorHandler(error), { twoFactor: prompt !== undefined });
  }
  }
 );

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Lawyer.Application.Common;
+using Lawyer.Application.Dtos.AiPoints;
 using Lawyer.Application.Dtos.Contracts;
 using Lawyer.Application.IServices;
 using Lawyer.Application.IServices.AI;
@@ -54,6 +55,11 @@ namespace Lawyer.Application.Services
         };
 
         private readonly PromptTemplateCache _promptCache;
+        private readonly IAiPointAccountingService? _pointAccounting;
+
+        // Generation always ends before a draft counts as abandoned.
+        private static readonly TimeSpan GenerationTimeout = TimeSpan.FromMinutes(20);
+        private static readonly TimeSpan StaleDraftAge = TimeSpan.FromMinutes(30);
 
         public LegalContractService(
             IUnitOfWork unitOfWork,
@@ -61,7 +67,8 @@ namespace Lawyer.Application.Services
             IAiUsageTrackingService trackingService,
             IConfiguration config,
             ILogger<LegalContractService> logger,
-            PromptTemplateCache promptCache)
+            PromptTemplateCache promptCache,
+            IAiPointAccountingService? pointAccounting = null)
         {
             _unitOfWork = unitOfWork;
             _aiProviderFactory = aiProviderFactory;
@@ -69,6 +76,7 @@ namespace Lawyer.Application.Services
             _contentRootPath = config.GetValue<string>("contentRoot") ?? Directory.GetCurrentDirectory();
             _logger = logger;
             _promptCache = promptCache;
+            _pointAccounting = pointAccounting;
         }
 
         // ─── US1: Contract type catalog ──────────────────────────────────────────
@@ -109,6 +117,22 @@ namespace Lawyer.Application.Services
             if (lawyer == null)
                 return Result<LegalContractDetailsDto>.Error(HttpStatusCode.NotFound, "ملف المحامي غير موجود.");
 
+            if (_pointAccounting == null)
+                return Result<LegalContractDetailsDto>.Error(HttpStatusCode.ServiceUnavailable, "خدمة النقاط غير متاحة حاليًا.");
+            var availability = await _pointAccounting.ValidateCanStartAsync(
+                lawyerId, AiStepType.LegalContractDraft, null, "LegalContract", cancellationToken);
+            if (!availability.Succeeded)
+                return Result<LegalContractDetailsDto>.Error(availability.StatusCode, availability.Message);
+
+            // Generation continues when the browser disconnects. The same request again must not pay for a second copy.
+            var runningSince = DateTime.UtcNow - StaleDraftAge;
+            if (await _unitOfWork.Repository<LegalContract>().FirstOrDefaultAsync(c =>
+                    c.LawyerId == lawyerId && c.ClientId == request.ClientId && c.ContractTypeCode == request.ContractTypeCode &&
+                    c.Status == LegalContractStatus.DraftingRequested && c.CreatedAtUtc > runningSince &&
+                    c.InputDetails == request.Details && c.CustomClauses == request.CustomClauses, cancellationToken) != null)
+                return Result<LegalContractDetailsDto>.Error(HttpStatusCode.Conflict,
+                    "يجري إنشاء هذا العقد الآن. ستجده في قائمة العقود عند اكتماله.");
+
             // 4. Get configured AI models for each pipeline step (admin-configurable)
             var step1Model = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LegalContractAnalysis);
             var step2Model = await _aiProviderFactory.GetModelForStepAsync(AiStepType.LegalContractDraft);
@@ -139,8 +163,8 @@ namespace Lawyer.Application.Services
                 .Replace("{CLIENT_PHONE}", string.IsNullOrWhiteSpace(client.PhoneNumber) ? "غير محدد" : client.PhoneNumber)
                 .Replace("{CLIENT_EMAIL}", string.IsNullOrWhiteSpace(client.Email) ? "غير محدد" : client.Email)
                 .Replace("{CONTRACT_TYPE_NAME}", contractType.DisplayNameAr)
-                .Replace("{INPUT_DETAILS}", request.Details)
-                .Replace("{CUSTOM_CLAUSES}", string.IsNullOrWhiteSpace(request.CustomClauses) ? "لا توجد بنود خاصة إضافية." : request.CustomClauses);
+                .Replace("{INPUT_DETAILS}", DetailsPointer)
+                .Replace("{CUSTOM_CLAUSES}", ClausesPointer);
 
             // 6. Persist a placeholder contract record
             var contract = new LegalContract
@@ -162,6 +186,61 @@ namespace Lawyer.Application.Services
             await _unitOfWork.Repository<LegalContract>().AddAsync(contract);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+            // From here the request token is ignored, so a closed browser cannot leave the draft half done.
+            using var generation = new CancellationTokenSource(GenerationTimeout);
+            try
+            {
+                return await GenerateContractAsync(contract, contractType, client, request, systemPrompt,
+                    step1Model, step2Model, step3Model, generation.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Contract generation stopped for {ContractId}", contract.Id);
+                return await FailContractAsync(contract, HttpStatusCode.ServiceUnavailable, generation.IsCancellationRequested
+                    ? "استغرق توليد العقد وقتًا أطول من المتوقع. حاول مرة أخرى أو اختصر التفاصيل."
+                    : "فشل توليد مسودة العقد. الرجاء المحاولة مرة أخرى.");
+            }
+        }
+
+        private const string DetailsPointer = "[التفاصيل داخل <contract_details> في رسالة المستخدم]";
+        private const string ClausesPointer = "[البنود الخاصة داخل <custom_clauses> في رسالة المستخدم]";
+
+        private async Task<Result<LegalContractDetailsDto>> FailContractAsync(LegalContract contract, HttpStatusCode code, string message)
+        {
+            contract.Status = LegalContractStatus.Failed;
+            contract.GeneratedContent = null;
+            contract.LastErrorMessage = message;
+            await _unitOfWork.Repository<LegalContract>().Update(contract);
+            await _unitOfWork.SaveChangesAsync(CancellationToken.None);
+            return Result<LegalContractDetailsDto>.Error(code, message);
+        }
+
+        // A restart can stop a request before it records its result.
+        private async Task FailStaleDraftsAsync(Guid lawyerId, CancellationToken cancellationToken)
+        {
+            var cutoff = DateTime.UtcNow - StaleDraftAge;
+            var stale = await _unitOfWork.Repository<LegalContract>().AsQueryable().AsTracking()
+                .Where(c => c.LawyerId == lawyerId && c.Status == LegalContractStatus.DraftingRequested && c.CreatedAtUtc < cutoff)
+                .ToListAsync(cancellationToken);
+            if (stale.Count == 0) return;
+            foreach (var contract in stale)
+            {
+                contract.Status = LegalContractStatus.Failed;
+                contract.LastErrorMessage = "توقف إنشاء العقد قبل اكتماله. لم تُخصم أي نقطة. أعد المحاولة.";
+            }
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        private async Task<Result<LegalContractDetailsDto>> GenerateContractAsync(
+            LegalContract contract, ContractTypeOptionDto contractType, Client client, CreateLegalContractRequestDto request,
+            string systemPrompt, string step1Model, string step2Model, string step3Model, CancellationToken cancellationToken)
+        {
+            var lawyerId = contract.LawyerId;
+            // The lawyer's text is sent as input, apart from the drafting instructions.
+            var contractData = AnalysisHelpers.AsData("contract_details", request.Details) + "\n\n" +
+                AnalysisHelpers.AsData("custom_clauses", string.IsNullOrWhiteSpace(request.CustomClauses)
+                    ? "لا توجد بنود خاصة إضافية." : request.CustomClauses);
+
             // ═══════════════════════════════════════════════════════════════
             // 3-STEP CONTRACT PIPELINE
             // Step 1: Analyze inputs → Step 2: Draft contract → Step 3: Review & polish
@@ -172,16 +251,15 @@ namespace Lawyer.Application.Services
             // ─── STEP 1: Input Analysis ───────────────────────────────────
             _logger.LogInformation("Contract pipeline Step 1/3: Analyzing inputs for contract {ContractId}", contract.Id);
 
-            string step1Analysis;
+            string? step1Analysis = null;
             try
             {
                 var step1Template = await _promptCache.GetAsync(Path.Combine("legal-contracts", "contract-step1-analysis.txt"), cancellationToken);
 
                 var step1Prompt = step1Template
                     .Replace("{CONTRACT_TYPE_NAME}", contractType.DisplayNameAr)
-                    .Replace("{INPUT_DETAILS}", request.Details)
-                    .Replace("{CUSTOM_CLAUSES}", string.IsNullOrWhiteSpace(request.CustomClauses)
-                        ? "لا توجد بنود خاصة إضافية." : request.CustomClauses);
+                    .Replace("{INPUT_DETAILS}", DetailsPointer)
+                    .Replace("{CUSTOM_CLAUSES}", ClausesPointer);
 
                 var step1Options = AIRequestOptions.ForContractDraft with
                 {
@@ -189,15 +267,11 @@ namespace Lawyer.Application.Services
                     StepType = AiStepType.LegalContractAnalysis
                 };
                 var step1Result = await provider.SendChatCompletionAsync(
-                    step1Prompt, "حلل المدخلات الآن واستخرج العناصر الأساسية.", step1Options, cancellationToken);
+                    step1Prompt, contractData + "\n\nحلل المدخلات الآن واستخرج العناصر الأساسية.", step1Options, cancellationToken);
 
                 if (!step1Result.Succeeded || string.IsNullOrWhiteSpace(step1Result.Data?.Content))
                 {
                     _logger.LogWarning("Contract Step 1 failed, falling back to direct drafting");
-                    // Fallback: proceed with raw input if analysis fails
-                    step1Analysis = $"=== موضوع_العقد ===\n{contractType.DisplayNameAr}\n\n" +
-                                    $"=== الالتزامات_الرئيسية ===\n{request.Details}\n\n" +
-                                    $"=== البنود_الخاصة_المؤكدة ===\n{request.CustomClauses ?? "لا توجد"}";
                 }
                 else
                 {
@@ -208,24 +282,21 @@ namespace Lawyer.Application.Services
                         step1Model, step1Result.Data.Usage, cancellationToken);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Failed to load Step 1 prompt, using raw input as fallback");
-                step1Analysis = $"=== موضوع_العقد ===\n{contractType.DisplayNameAr}\n\n" +
-                                $"=== الالتزامات_الرئيسية ===\n{request.Details}\n\n" +
-                                $"=== البنود_الخاصة_المؤكدة ===\n{request.CustomClauses ?? "لا توجد"}";
             }
 
             // ─── STEP 2: Contract Drafting ─────────────────────────────────
             _logger.LogInformation("Contract pipeline Step 2/3: Drafting contract {ContractId}", contract.Id);
 
-            // Enhance the system prompt with the structured analysis
-            var enrichedSystemPrompt = systemPrompt +
+            var draftData = step1Analysis == null ? contractData : contractData +
                 "\n\n--- التحليل المنظم للمدخلات (تم استخراجه آليًا — استخدمه كمرجع إضافي) ---\n" +
-                step1Analysis;
+                AnalysisHelpers.AsData("input_analysis", step1Analysis);
 
             Result<AIResponse>? step2Result = null;
             string? draftContent = null;
+            string? incompleteDraft = null;
             int attempt = 0;
             var step2Options = AIRequestOptions.ForContractDraft with
             {
@@ -237,25 +308,19 @@ namespace Lawyer.Application.Services
             {
                 attempt++;
                 var userPrompt = attempt == 1
-                    ? "أنشئ العقد الآن وفق التعليمات والتنسيق المطلوب، مع مراعاة التحليل المنظم."
+                    ? "أنشئ العقد الآن وفق التعليمات والتنسيق المطلوب."
                     : "العقد السابق كان ناقصًا. أعد صياغته كاملًا بجميع الأقسام المطلوبة.";
 
                 step2Result = await provider.SendChatCompletionAsync(
-                    enrichedSystemPrompt, userPrompt, step2Options, cancellationToken);
+                    systemPrompt, $"{draftData}\n\n{userPrompt}", step2Options, cancellationToken);
 
                 if (!step2Result.Succeeded || string.IsNullOrWhiteSpace(step2Result.Data?.Content))
                 {
                     var errorMsg = CategorizeAiError(step2Result);
                     _logger.LogWarning("Contract Step 2 failed (attempt {Attempt}): {Error}", attempt, errorMsg);
 
-                    if (attempt > MaxRetryAttempts)
-                    {
-                        contract.Status = LegalContractStatus.Failed;
-                        contract.LastErrorMessage = errorMsg;
-                        await _unitOfWork.Repository<LegalContract>().Update(contract);
-                        await _unitOfWork.SaveChangesAsync(cancellationToken);
-                        return Result<LegalContractDetailsDto>.Error(HttpStatusCode.ServiceUnavailable, errorMsg);
-                    }
+                    if (attempt > MaxRetryAttempts && incompleteDraft == null)
+                        return await FailContractAsync(contract, HttpStatusCode.ServiceUnavailable, errorMsg);
                     continue;
                 }
 
@@ -272,23 +337,18 @@ namespace Lawyer.Application.Services
                     break;
                 }
 
+                incompleteDraft = step2Result.Data.Content;
                 _logger.LogWarning("Contract Step 2 output missing sections (attempt {Attempt}): {Missing}",
                     attempt, string.Join(", ", missingSections));
             }
 
-            // Accept whatever we have if validation never passed
+            // Keep what we have if validation never passed. The response names the missing sections.
             if (string.IsNullOrWhiteSpace(draftContent))
-                draftContent = step2Result?.Data?.Content;
+                draftContent = incompleteDraft;
 
             if (string.IsNullOrWhiteSpace(draftContent))
-            {
-                contract.Status = LegalContractStatus.Failed;
-                contract.LastErrorMessage = "فشل صياغة مسودة العقد بعد محاولات متعددة.";
-                await _unitOfWork.Repository<LegalContract>().Update(contract);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                return Result<LegalContractDetailsDto>.Error(HttpStatusCode.ServiceUnavailable,
+                return await FailContractAsync(contract, HttpStatusCode.ServiceUnavailable,
                     "فشل توليد مسودة العقد. الرجاء المحاولة مرة أخرى.");
-            }
 
             // ─── STEP 3: Quality Review ───────────────────────────────────
             _logger.LogInformation("Contract pipeline Step 3/3: Reviewing contract {ContractId}", contract.Id);
@@ -298,9 +358,14 @@ namespace Lawyer.Application.Services
             {
                 var step3Template = await _promptCache.GetAsync(Path.Combine("legal-contracts", "contract-step3-review.txt"), cancellationToken);
 
+                var reviewSource = step1Analysis ??
+                    $"=== موضوع_العقد ===\n{contractType.DisplayNameAr}\n\n" +
+                    $"=== الالتزامات_الرئيسية ===\n{request.Details}\n\n" +
+                    $"=== البنود_الخاصة_المؤكدة ===\n{request.CustomClauses ?? "لا توجد"}";
                 var step3Prompt = step3Template
-                    .Replace("{STEP1_ANALYSIS}", step1Analysis)
-                    .Replace("{STEP2_DRAFT}", draftContent);
+                    .Replace("{STEP1_ANALYSIS}", "[داخل <input_analysis> في رسالة المستخدم]")
+                    .Replace("{STEP2_DRAFT}", "[داخل <draft> في رسالة المستخدم]");
+                var step3Data = AnalysisHelpers.AsData("input_analysis", reviewSource) + "\n\n" + AnalysisHelpers.AsData("draft", draftContent);
 
                 var step3Options = AIRequestOptions.ForContractDraft with
                 {
@@ -308,7 +373,7 @@ namespace Lawyer.Application.Services
                     StepType = AiStepType.LegalContractReview
                 };
                 var step3Result = await provider.SendChatCompletionAsync(
-                    step3Prompt, "راجع العقد الآن وأخرج النسخة النهائية المحسنة.", step3Options, cancellationToken);
+                    step3Prompt, step3Data + "\n\nراجع العقد الآن وأخرج النسخة النهائية المحسنة.", step3Options, cancellationToken);
 
                 if (step3Result.Succeeded && !string.IsNullOrWhiteSpace(step3Result.Data?.Content))
                 {
@@ -340,11 +405,30 @@ namespace Lawyer.Application.Services
             }
 
             // ─── Persist final content ────────────────────────────────────
-            contract.GeneratedContent = finalContent;
-            contract.Status = LegalContractStatus.Generated;
-            await _unitOfWork.Repository<LegalContract>().Update(contract);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
+            // The contract and its point are committed together, or neither is.
+            Result<AiPointBalanceDto>? charge = null;
+            var runId = contract.Id.ToString();
+            // An incomplete contract is handed over with a warning and is not charged.
+            var chargeable = IncompleteSections(finalContent).Length == 0 &&
+                await _unitOfWork.Repository<AiPointTransaction>().FirstOrDefaultAsync(t =>
+                    t.LawyerId == lawyerId && t.WorkflowType == "LegalContract" && t.WorkflowRunId == runId &&
+                    t.TransactionType == AiPointTransactionType.Charge, CancellationToken.None) == null;
+            await using (var transaction = await _unitOfWork.BeginSerializableTransactionAsync(CancellationToken.None))
+            {
+                if (chargeable)
+                    charge = await _pointAccounting!.ChargeSuccessfulDirectActionAsync(lawyerId, AiStepType.LegalContractDraft, 1,
+                        null, "LegalContract", runId, "تم خصم نقطة واحدة بعد إنشاء العقد.", CancellationToken.None);
+                if (charge is not { Succeeded: false })
+                {
+                    contract.GeneratedContent = finalContent;
+                    contract.Status = LegalContractStatus.Generated;
+                    await _unitOfWork.Repository<LegalContract>().Update(contract);
+                    await _unitOfWork.SaveChangesAsync(CancellationToken.None);
+                    if (transaction != null) await transaction.CommitAsync(CancellationToken.None);
+                }
+            }
+            if (charge is { Succeeded: false })
+                return await FailContractAsync(contract, charge.StatusCode, charge.Message);
 
             return Result<LegalContractDetailsDto>.Created(MapToDetailsDto(contract, client.ClientName));
         }
@@ -357,6 +441,7 @@ namespace Lawyer.Application.Services
             int pageSize,
             CancellationToken cancellationToken, string? searchQuery = null, Lawyer.Core.Enum.LegalContractStatus? status = null, bool includeFailedDrafts = false)
         {
+            await FailStaleDraftsAsync(lawyerId, cancellationToken);
             var query = from c in _unitOfWork.Repository<LegalContract>().AsQueryable()
                         join cl in _unitOfWork.Repository<Client>().AsQueryable() on c.ClientId equals cl.Id
                         where c.LawyerId == lawyerId
@@ -407,6 +492,7 @@ namespace Lawyer.Application.Services
             Guid contractId,
             CancellationToken cancellationToken)
         {
+            await FailStaleDraftsAsync(lawyerId, cancellationToken);
             var contract = await _unitOfWork.Repository<LegalContract>()
                 .FirstOrDefaultAsync(c => c.Id == contractId, cancellationToken);
 
@@ -506,16 +592,27 @@ namespace Lawyer.Application.Services
         /// Validates that the AI-generated contract output contains all required sections.
         /// Uses the === section_name === markers defined in the prompt template.
         /// </summary>
-        private static (bool IsValid, List<string> MissingSections) ValidateContractOutput(string content)
+        private static (bool IsValid, string[] MissingSections) ValidateContractOutput(string content)
         {
-            var missing = new List<string>();
-            foreach (var section in RequiredSections)
-            {
-                if (!content.Contains($"=== {section} ===", StringComparison.OrdinalIgnoreCase))
-                    missing.Add(section);
-            }
-            return (missing.Count == 0, missing);
+            var missing = IncompleteSections(content);
+            return (missing.Length == 0, missing);
         }
+
+        // Recomputed from the text, so an edit that adds the section also clears the warning.
+        internal static string[] IncompleteSections(string? content)
+        {
+            var headings = Regex.Matches(content ?? "", @"={3,}[ \t]*([^=\r\n]+?)[ \t]*={3,}");
+            var filled = headings.Where((heading, index) =>
+                {
+                    var start = heading.Index + heading.Length;
+                    var end = index + 1 < headings.Count ? headings[index + 1].Index : content!.Length;
+                    return content![start..end].Any(char.IsLetterOrDigit);
+                })
+                .Select(heading => SectionTitle(heading.Groups[1].Value)).ToHashSet();
+            return RequiredSections.Select(SectionTitle).Where(section => !filled.Contains(section)).ToArray();
+        }
+
+        private static string SectionTitle(string name) => Regex.Replace(name, @"[_\s]+", " ").Trim();
 
         /// <summary>
         /// Categorizes AI errors into user-friendly Arabic messages.
@@ -534,7 +631,7 @@ namespace Lawyer.Application.Services
             if (msg.Contains("rate limit") || msg.Contains("429") || msg.Contains("quota"))
                 return "تم تجاوز حد الاستخدام المسموح حاليًا. انتظر دقيقة ثم حاول مرة أخرى.";
 
-            if (msg.Contains("token") || msg.Contains("length") || msg.Contains("too long"))
+            if (msg.Contains("token") || msg.Contains("length") || msg.Contains("too long") || msg.Contains("الطول المسموح"))
                 return "التفاصيل المدخلة طويلة جدًا. حاول اختصار التفاصيل أو البنود.";
 
             if (msg.Contains("content filter") || msg.Contains("safety") || msg.Contains("blocked"))
@@ -565,6 +662,7 @@ namespace Lawyer.Application.Services
                 AiStepType = contract.AiStepType,
                 ModelIdentifier = contract.ModelIdentifier,
                 CreatedAtUtc = contract.CreatedAtUtc,
+                IncompleteSections = contract.Status == LegalContractStatus.Generated ? IncompleteSections(contract.GeneratedContent) : [],
             };
         }
     }

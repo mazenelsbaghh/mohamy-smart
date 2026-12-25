@@ -71,7 +71,7 @@ const ComplaintStep5FinalAssembly = ({ selectedFacts, prevStep }: TComplaintStep
       currentStepIndex={4}
  >
   {finalDocument && (
-   <WorkflowDraftReview
+   <WorkflowDraftReview run={workflow.runId ?? workflow.workflowId ?? caseId}
     key={workflow.snapshotId ?? workflow.runId ?? workflow.workflowId}
     title="المسودة النهائية للشكوى"
     name="شكوى"

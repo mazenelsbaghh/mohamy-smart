@@ -16,7 +16,7 @@ import { GoArrowLeft } from"react-icons/go";
 
 import fetchSubscriptionsReport from"../../redux/reports/thunk/fetchSubscriptionsReport";
 import fetchLawyerSubscriptions from"../../redux/subscriptions/thunk/fetchSubscriptionsReport";
-import api from"../../APIs/api";
+import { ledgerWorkbook } from './exportLedger';
 import SkeletonStatsCards from"../../components/skeleton/SkeletonStatsCards";
 import SkeletonTable from"../../components/skeleton/SkeletonTable";
 import AdminFilterToolbar from"../../components/adminFilters/AdminFilterToolbar";
@@ -31,10 +31,10 @@ const columns = [
 
 const Subscriptions = () => {
  const dispatch = useAppDispatch();
- const { subscriptionsReport, isLoadingSubscriptionsReport } = useAppSelector(
+ const { subscriptionsReport, isLoadingSubscriptionsReport, errorSubscriptions } = useAppSelector(
  (state) => state.reports
  );
- const { records, isLoading: subscriptionsLoading } = useAppSelector(
+ const { records, isLoading: subscriptionsLoading, error: recordsError } = useAppSelector(
  (state) => state.subscriptions
  );
  const [searchQuery, setSearchQuery] = useState("");
@@ -42,7 +42,7 @@ const Subscriptions = () => {
 
  useEffect(() => {
  dispatch(fetchSubscriptionsReport({}));
- dispatch(fetchLawyerSubscriptions({ isPaid: true }));
+ dispatch(fetchLawyerSubscriptions({ isPaid: true, recentOnly:true }));
  }, [dispatch]);
 
  const recentRecords = records.slice(0, 5);
@@ -62,37 +62,43 @@ const Subscriptions = () => {
  });
 
  const tableData = filteredRecentRecords.map((r) => ({
- key: r.lawyerId,
- lawyerName: r.lawyerName ||"-",
+ key: r.lawyerSubscriptionId,
+ lawyerName: <Link className="underline" to={'/subscriptions/subscription-reports/' + r.lawyerSubscriptionId}>{r.lawyerName || 'التفاصيل'}</Link>,
  planName: r.isTrial ? (
     <div className="flex items-center gap-1.5 justify-start">
       <span>{r.planName}</span>
       <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--main-color)]/10 text-[var(--main-color)] font-medium">تجريبية</span>
     </div>
   ) : r.planName ||"-",
- endDate: r.endDate ? new Date(r.endDate).toLocaleDateString("ar-EG") :"-",
+ endDate: r.endDate ? new Date(r.endDate).toLocaleDateString("ar-EG", {timeZone:"Africa/Cairo"}) :"-",
  isActive: r.isActive ?"نشطة" :"منتهية",
  }));
  const isFiltering = Boolean(searchQuery.trim() || statusFilter);
 
+ const [downloading, setDownloading] = useState(false);
+ const [downloadError, setDownloadError] = useState(false);
  const handleDownloadReport = async () => {
- try {
- const res = await api.get("/admin/reports/subscriptions", {
- params: { pageNumber: 1, pageSize: 1000 },
- responseType:"blob",
- });
- const url = window.URL.createObjectURL(new Blob([res.data]));
- const link = document.createElement("a");
- link.href = url;
- link.setAttribute("download","subscriptions-report.xlsx");
- document.body.appendChild(link);
- link.click();
- link.remove();
- window.URL.revokeObjectURL(url);
-  } catch {
-		return;
-	}
+   if (downloading) return;
+   setDownloading(true);
+   setDownloadError(false);
+   try {
+     const workbook = await ledgerWorkbook();
+     const { writeFile } = await import('xlsx');
+     writeFile(workbook, 'subscriptions-report.xlsx');
+   } catch {
+     setDownloadError(true);
+   } finally {
+     setDownloading(false);
+   }
  };
+
+ if (errorSubscriptions || recordsError) return <Container>
+   <HeadTitle title="إدارة الاشتراكات" />
+   <p role="alert">تعذّر تحميل بيانات الاشتراكات. <button onClick={() => {
+     dispatch(fetchSubscriptionsReport({}));
+     dispatch(fetchLawyerSubscriptions({ isPaid:true, recentOnly:true }));
+   }}>إعادة المحاولة</button></p>
+ </Container>;
 
   if (isLoadingSubscriptionsReport || subscriptionsLoading) {
   return (
@@ -117,27 +123,27 @@ const Subscriptions = () => {
  icon: <RiExchangeDollarLine />,
  iconColor:"#8B5CF6",
  text:"إجمالي الاشتراكات",
- number: subscriptionsReport?.totalPaid ?? 0,
+ number: subscriptionsReport?.totalSubscriptions ?? "—",
  }}
  card2={{
  icon: <IoMdCheckmarkCircleOutline />,
  iconColor:"#34BF49",
  text:"المدفوعة النشطة",
- number: subscriptionsReport?.activePaid ?? 0,
+ number: subscriptionsReport?.activePaid ?? "—",
  }}
  card3={{
  icon: <IoCloseCircleOutline />,
  iconColor:"#06B6D4",
  text:"الاشتراكات التجريبية",
- number: subscriptionsReport?.totalTrial ?? 0,
+ number: subscriptionsReport?.totalTrial ?? "—",
  }}
  />
- <SubTitle title="لوحة الأرباح"
+ <SubTitle title="الإيرادات الشهرية بالجنيه المصري"
  components={
  <div>
  <CustomButton
  type="button"
- text="تحميل التقرير"
+ text={downloading ? "جارٍ التصدير…" : "تحميل سجل المدفوعات"}
  radius="full"
  size="md"
  color="default"
@@ -147,13 +153,14 @@ const Subscriptions = () => {
  </div>
  }
  />
+ {downloadError && <p role="alert">تعذّر تصدير السجل كاملًا. أعد المحاولة.</p>}
  <CustomCard>
  <div className="w-full h-[35vh]">
  <SubscriptionsChart />
  </div>
  </CustomCard>
  <div className="w-full mt-12">
- <SubTitle title="آخر الاشتراكات المدفوعة"
+ <SubTitle title="آخر خمسة اشتراكات مدفوعة"
  components={
  <Link to="/subscriptions/subscription-reports" className="sub-title-link">
  التفاصيل
@@ -164,7 +171,7 @@ const Subscriptions = () => {
  <AdminFilterToolbar
  searchValue={searchQuery}
  onSearchChange={setSearchQuery}
- searchPlaceholder="ابحث باسم المستخدم أو الخطة..."
+ searchPlaceholder="بحث ضمن آخر خمسة اشتراكات"
  totalCount={recentRecords.length}
  filteredCount={filteredRecentRecords.length}
  isFiltering={isFiltering}
@@ -190,7 +197,7 @@ const Subscriptions = () => {
  <CustomTable data={tableData} columns={columns} />
  ) : (
  <div className="w-full rounded-xl border border-[var(--border-color,#1B1B1B15)] bg-[var(--card-bg,#FBFAE8)] p-6 text-center text-sm text-[var(--text-secondary)]">
- لا توجد اشتراكات مدفوعة حالية
+ لا توجد نتائج ضمن آخر خمسة اشتراكات
  </div>
  )}
  </div>

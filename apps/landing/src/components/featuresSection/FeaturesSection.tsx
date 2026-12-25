@@ -48,7 +48,7 @@ const FeaturesSection = () => {
         { title: "إدارة الموكلين", desc: "احفظ سجلات شاملة لجميع عملائك", icon: people_1 },
         { title: "مساعد ذكي", desc: "استشارات قانونية فورية بالذكاء الاصطناعي", icon: brain_ },
         { title: "صيغ قانونية", desc: "توليد المستندات القانونية تلقائيًا", icon: legal_document_ },
-        { title: "حماية البيانات", desc: "تشفير عالي المستوى لجميع معلوماتك", icon: shield_ },
+        { title: "حماية البيانات", desc: "اتصال مشفر وحساب خاص بكل محامٍ", icon: shield_ },
         { title: "سرعة عالية", desc: "أداء فائق وسريع في الاستجابة", icon: barometer_ },
     ];
     return (

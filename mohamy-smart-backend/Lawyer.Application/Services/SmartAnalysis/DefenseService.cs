@@ -6,6 +6,7 @@ using Lawyer.Application.IServices.AI;
 using Lawyer.Core.Enum;
 using Lawyer.Core.Exceptions;
 using Lawyer.Core.IRepositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Security.Cryptography;
@@ -24,6 +25,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
         private readonly IAiUsageTrackingService _trackingService;
         private readonly IPromptService _promptService;
         private readonly IBackgroundJobClient? _backgroundJobs;
+        private readonly IAiPointAccountingService? _points;
 
         private static readonly JsonSerializerOptions CamelCaseOptions = Common.JsonOptions.Serialize;
         private static readonly JsonSerializerOptions DeserializeOptions = Common.JsonOptions.Deserialize;
@@ -35,7 +37,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
             ICaseAccessValidator caseAccessValidator,
             IAiUsageTrackingService trackingService,
             IPromptService promptService,
-            IBackgroundJobClient? backgroundJobs = null)
+            IBackgroundJobClient? backgroundJobs = null,
+            IAiPointAccountingService? points = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
@@ -44,10 +47,13 @@ namespace Lawyer.Application.Services.SmartAnalysis
             _trackingService = trackingService;
             _promptService = promptService;
             _backgroundJobs = backgroundJobs;
+            _points = points;
         }
 
         private async Task TrackUsageAsync(Guid lawyerId, Guid? caseId, AiStepType step, string model, AIUsageMetadata? usage, string? runId)
         {
+            // Hangfire jobs run in a different scope. Persist the execution key in the message.
+            runId = Workflows.ExecutionUsage.Id.Value ?? runId;
             if (_backgroundJobs != null)
             {
                 _backgroundJobs.Enqueue<IAiUsageTrackingService>(s =>
@@ -157,8 +163,6 @@ namespace Lawyer.Application.Services.SmartAnalysis
             return Result<CaseDefensesResultDto>.Error(accessResult.StatusCode, accessResult.Message);
 
         var finalPrompt = await BuildDefensesPromptAsync(caseEntity, request, cancellationToken);
-        if (finalPrompt == null)
-            return Result<CaseDefensesResultDto>.Error(HttpStatusCode.InternalServerError, "Defenses prompt file not found");
 
         _logger.LogInformation("Generating defenses for Case ID: {CaseId}", request.CaseId);
 
@@ -187,21 +191,35 @@ namespace Lawyer.Application.Services.SmartAnalysis
         if (parsedDefenses == null)
             return Result<CaseDefensesResultDto>.Error(HttpStatusCode.InternalServerError, "فشل في تحليل الدفوع");
 
-        await using var tx = await _unitOfWork.BeginTransactionAsync();
-
-        var existingDefenses = await _unitOfWork.Repository<Core.Models.Defense>()
-            .WhereAsync(x => x.CaseId == request.CaseId, cancellationToken);
-
-        foreach (var existing in existingDefenses)
-            _unitOfWork.Repository<Core.Models.Defense>().Delete(existing);
-
         var defensesToSave = (parsedDefenses.DefensesFormal ?? new List<DefenseDetailDto>())
             .Select(d => CreateDefenseEntity(request.CaseId, Core.Enum.DefenseType.Formal, d))
             .Concat((parsedDefenses.DefensesSubstantive ?? new List<DefenseDetailDto>())
                 .Select(d => CreateDefenseEntity(request.CaseId, Core.Enum.DefenseType.Substantive, d)))
             .Concat((parsedDefenses.DefensesEvidentiary ?? new List<DefenseDetailDto>())
                 .Select(d => CreateDefenseEntity(request.CaseId, Core.Enum.DefenseType.Evidentiary, d)))
+            .Where(d => !AnalysisHelpers.UnsupportedVenue(d.DefenseTitle, request.CaseFacts))
             .ToList();
+
+        if (defensesToSave.Count == 0)
+            return Result<CaseDefensesResultDto>.Error(HttpStatusCode.UnprocessableEntity, "لا توجد دفوع مستندة إلى الوقائع المختارة. راجع بيانات الموطن والاختصاص.");
+
+        await using var tx = await _unitOfWork.BeginTransactionAsync();
+
+        var existingDefenses = await _unitOfWork.Repository<Core.Models.Defense>()
+            .WhereAsync(x => x.CaseId == request.CaseId, cancellationToken);
+
+        // Requests and memos built on the old defenses go into a restorable version, not next to the new ones.
+        if (existingDefenses.Any())
+        {
+            await DefenseSnapshot.AddAsync(_unitOfWork, request.CaseId, "نسخة قبل إعادة توليد الدفوع", CancellationToken.None);
+            await DefenseSnapshot.ClearFinishedJobsAsync(_unitOfWork, request.CaseId, DefenseSnapshot.AfterDefenses, CancellationToken.None);
+            foreach (var prayer in await _unitOfWork.Repository<Core.Models.FinalPrayer>()
+                         .WhereAsync(x => x.CaseId == request.CaseId, CancellationToken.None))
+                _unitOfWork.Repository<Core.Models.FinalPrayer>().Delete(prayer);
+        }
+
+        foreach (var existing in existingDefenses)
+            _unitOfWork.Repository<Core.Models.Defense>().Delete(existing);
 
         foreach (var d in defensesToSave)
             await _unitOfWork.Repository<Core.Models.Defense>().AddAsync(d);
@@ -336,9 +354,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 if (!accessResult.Succeeded)
                     return Result<AnalyzeDefenseResponseDto>.Error(accessResult.StatusCode, accessResult.Message);
 
-                var finalPrompt = await BuildDefenseAnalysisPromptAsync(defense, caseEntity, cancellationToken);
-                if (finalPrompt == null)
-                    return Result<AnalyzeDefenseResponseDto>.Error(HttpStatusCode.InternalServerError, "Defense analysis prompt file not found");
+                var finalPrompt = await BuildDefenseAnalysisPromptAsync(defense, caseEntity, request.CaseFacts, cancellationToken);
 
                 _logger.LogInformation("Analyzing defense {DefenseId} for Case {CaseId}", request.DefenseId, defense.CaseId);
 
@@ -352,7 +368,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 var aiResult = await aiProvider.SendChatCompletionAsync(
                     systemPromptContent,
                     finalPrompt,
-                    AIRequestOptions.ForDefenseAnalysis with { Model = defenseAnalysisModel, StepType = AiStepType.AnalysisDefense },
+                    AIRequestOptions.ForDefenseAnalysis with { Model = defenseAnalysisModel, StepType = AiStepType.AnalysisDefense,
+                        KnowledgeQuery = $"{caseEntity.CaseType?.Title}\n{request.CaseFacts}\nDefense Title: {defense.DefenseTitle}" },
                     CancellationToken.None);
 
                 if (!aiResult.Succeeded || string.IsNullOrWhiteSpace(aiResult.Data?.Content))
@@ -401,7 +418,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     }
                     else
                     {
+                        // Nothing was kept for the lawyer, so the job must fail and give its point back.
                         _logger.LogWarning("Defense {DefenseId} was deleted before analysis could be saved (re-generation race).", request.DefenseId);
+                        return Result<AnalyzeDefenseResponseDto>.Error(HttpStatusCode.Conflict, "تغيّرت الدفوع أثناء التحليل. أعد تحليل الدفع من القائمة الحالية.");
                     }
                 }
 
@@ -608,10 +627,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     return Result<FinalRequirementsResponseDto>.Error(System.Net.HttpStatusCode.BadRequest, "لم يتم توليد الدفوع بعد");
 
                 var finalPrompt = await BuildFinalRequirementsPromptAsync(
-                    caseEntity, factAnalysis, defensesForPrompt, cancellationToken);
+                    caseEntity, factAnalysis, defensesForPrompt, request.CaseFacts, cancellationToken);
 
-                if (finalPrompt == null)
-                    return Result<FinalRequirementsResponseDto>.Error(HttpStatusCode.InternalServerError, "Final requirements prompt file not found");
 
                 _logger.LogInformation("Generating final requirements for Case ID: {CaseId}", request.CaseId);
 
@@ -640,15 +657,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 if (parsedRequirements == null)
                     return Result<FinalRequirementsResponseDto>.Error(HttpStatusCode.InternalServerError, "فشل في تحليل استجابة الطلبات النهائية");
 
-                await using var tx = await _unitOfWork.BeginTransactionAsync();
-
-                var existingPrayers = await _unitOfWork.Repository<Core.Models.FinalPrayer>()
-                    .WhereAsync(x => x.CaseId == request.CaseId, cancellationToken);
-
-                foreach (var existing in existingPrayers)
-                    _unitOfWork.Repository<Core.Models.FinalPrayer>().Delete(existing);
-
                 var prayersToSave = parsedRequirements.FinalPrayers
+                    .Where(p => !AnalysisHelpers.UnsupportedVenue(p.RequestText, request.CaseFacts))
+                    .DistinctBy(p => p.RequestText.Trim())
                     .Select((p, index) => new Core.Models.FinalPrayer
                     {
                         CaseId = request.CaseId,
@@ -657,6 +668,23 @@ namespace Lawyer.Application.Services.SmartAnalysis
                         DisplayOrder = index
                     })
                     .ToList();
+
+                if (prayersToSave.Count == 0)
+                    return Result<FinalRequirementsResponseDto>.Error(HttpStatusCode.UnprocessableEntity, "راجع سند الطلبات وبيانات الموطن قبل الصياغة.");
+
+                await using var tx = await _unitOfWork.BeginTransactionAsync();
+
+                var existingPrayers = await _unitOfWork.Repository<Core.Models.FinalPrayer>()
+                    .WhereAsync(x => x.CaseId == request.CaseId, cancellationToken);
+
+                if (existingPrayers.Any())
+                {
+                    await DefenseSnapshot.AddAsync(_unitOfWork, request.CaseId, "نسخة قبل إعادة توليد الطلبات", CancellationToken.None);
+                    await DefenseSnapshot.ClearFinishedJobsAsync(_unitOfWork, request.CaseId, DefenseSnapshot.AfterRequests, CancellationToken.None);
+                }
+
+                foreach (var existing in existingPrayers)
+                    _unitOfWork.Repository<Core.Models.FinalPrayer>().Delete(existing);
 
                 foreach (var p in prayersToSave)
                     await _unitOfWork.Repository<Core.Models.FinalPrayer>().AddAsync(p);
@@ -788,105 +816,38 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 if (!accessResult.Succeeded)
                     return Result<bool>.Error(accessResult.StatusCode, accessResult.Message);
 
-                // ── Snapshot all step outputs before deleting so the lawyer can restore later ──
-                var snapshotOutputs = new Dictionary<string, object?>();
+                await using var tx = await _unitOfWork.BeginTransactionAsync();
 
-                // Step 1: Fact Analysis
-                var factAnalyses = await _unitOfWork.Repository<Core.Models.FactAnalysis>()
-                    .WhereAsync(x => x.CaseId == caseId, ct);
-                if (factAnalyses.Any())
-                {
-                    snapshotOutputs["1"] = factAnalyses.Select(f => new { f.Id, f.CaseId, f.LegalFactsSummaryJson, f.DefendantsPositionsJson, f.EvidenceMapJson }).ToList();
-                }
+                if (!await Workflows.WorkflowPlan.ArchiveAsync(_unitOfWork, caseId, Workflows.WorkflowPlan.Defense, ct))
+                    return Result<bool>.Error(HttpStatusCode.Conflict, "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل فتح نسخة جديدة.");
 
-                // Step 2: Defenses
-                var defenses = await _unitOfWork.Repository<Core.Models.Defense>()
-                    .WhereAsync(x => x.CaseId == caseId, ct);
-                if (defenses.Any())
-                {
-                    snapshotOutputs["2"] = defenses.Select(d => new { d.Id, d.CaseId, d.DefenseTitle, d.Type, d.BasisFromCase, d.Scope, d.Strength, d.AnalysisJson }).ToList();
-                }
+                // Keep every step output so the lawyer can restore this version later.
+                await DefenseSnapshot.AddAsync(_unitOfWork, caseId, "نسخة قبل إعادة التحليل", ct);
 
-                // Step 3: Final Prayers
-                var finalPrayers = await _unitOfWork.Repository<Core.Models.FinalPrayer>()
-                    .WhereAsync(x => x.CaseId == caseId, ct);
-                if (finalPrayers.Any())
-                {
-                    snapshotOutputs["3"] = finalPrayers.Select(p => new { p.Id, p.CaseId, p.RequestText, p.Level, p.DisplayOrder }).ToList();
-                }
+                var jobs = await Workflows.WorkflowJobs.ReleaseAndDeleteAsync(_unitOfWork, _points, caseId,
+                    [AiStepType.FactAnalysis, .. DefenseSnapshot.AfterFacts], ct);
+                if (jobs == null)
+                    return Result<bool>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
 
-                // Step 4: AI Job results (keep result JSONs for potential restore)
-                var defenseAiStepTypes = new[] { 
-                    Core.Enum.AiStepType.FactAnalysis,
-                    Core.Enum.AiStepType.GenerateDefenses,
-                    Core.Enum.AiStepType.AnalysisDefense,
-                    Core.Enum.AiStepType.FinalRequirements,
-                    Core.Enum.AiStepType.DefenseMemoDraft
-                };
-                var defenseAiJobs = await _unitOfWork.Repository<Core.Models.AiJob>()
-                    .WhereAsync(x => x.CaseId == caseId && defenseAiStepTypes.Contains(x.StepType), ct);
-                if (defenseAiJobs.Any())
-                {
-                    snapshotOutputs["4"] = defenseAiJobs
-                        .Where(j => j.Status == AiJobStatus.Completed && !string.IsNullOrWhiteSpace(j.ResultJson))
-                        .Select(j => new { j.Id, StepType = j.StepType.ToString(), j.ResultJson })
-                        .ToList();
-                }
-
-                // Save snapshot if there's any data
-                if (snapshotOutputs.Count > 0)
-                {
-                    var snapshot = new Core.Models.WorkflowSnapshot
-                    {
-                        CaseId = caseId,
-                        LawyerId = lawyerId,
-                        WorkflowType = "DefenseMemo",
-                        OutputsJson = JsonSerializer.Serialize(snapshotOutputs),
-                        CurrentStep = snapshotOutputs.Keys.Select(int.Parse).Max(),
-                        Label = $"نسخة قبل إعادة التحليل — {DateTime.UtcNow:yyyy-MM-dd HH:mm}",
-                        CreatedAt = DateTime.UtcNow,
-                    };
-                    await _unitOfWork.Repository<Core.Models.WorkflowSnapshot>().AddAsync(snapshot);
-                    _logger.LogInformation("Saved DefenseMemo snapshot for Case {CaseId} with {StepCount} steps", caseId, snapshotOutputs.Count);
-                }
-
-                // ── Now delete the actual data ──
-                foreach (var f in factAnalyses)
+                foreach (var f in await _unitOfWork.Repository<Core.Models.FactAnalysis>().WhereAsync(x => x.CaseId == caseId, ct))
                     _unitOfWork.Repository<Core.Models.FactAnalysis>().Delete(f);
 
-                foreach (var d in defenses)
+                foreach (var d in await _unitOfWork.Repository<Core.Models.Defense>().WhereAsync(x => x.CaseId == caseId, ct))
                     _unitOfWork.Repository<Core.Models.Defense>().Delete(d);
 
-                foreach (var p in finalPrayers)
+                foreach (var p in await _unitOfWork.Repository<Core.Models.FinalPrayer>().WhereAsync(x => x.CaseId == caseId, ct))
                     _unitOfWork.Repository<Core.Models.FinalPrayer>().Delete(p);
 
-                // Cancel running Hangfire jobs first to prevent race conditions
-                foreach (var job in defenseAiJobs)
-                {
-                    if (!string.IsNullOrWhiteSpace(job.HangfireJobId))
-                    {
-                        try { BackgroundJob.Delete(job.HangfireJobId); }
-                        catch { /* best effort */ }
-                    }
-                }
-
-                // Delete AiPointTransactions that reference these jobs (FK constraint)
-                var jobIds = defenseAiJobs.Select(j => j.Id).ToList();
-                if (jobIds.Any())
-                {
-                    var pointTransactions = await _unitOfWork.Repository<Core.Models.AiPointTransaction>()
-                        .WhereAsync(x => x.AiJobId.HasValue && jobIds.Contains(x.AiJobId.Value), ct);
-                    foreach (var tx in pointTransactions)
-                        _unitOfWork.Repository<Core.Models.AiPointTransaction>().Delete(tx);
-                }
-
-                // Now safe to delete the AiJobs themselves
-                foreach (var job in defenseAiJobs)
-                    _unitOfWork.Repository<Core.Models.AiJob>().Delete(job);
-
                 await _unitOfWork.SaveChangesAsync(ct);
+                await tx.CommitAsync(CancellationToken.None);
+                Workflows.WorkflowJobs.Stop(jobs);
 
                 return Result<bool>.Success(true, "تم إلغاء التحليل بنجاح");
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The worker finished or changed a job first. The rollback kept its result and points.
+                return Result<bool>.Error(HttpStatusCode.Conflict, Workflows.WorkflowJobs.BusyMessage);
             }
             catch (Exception ex)
             {
@@ -895,26 +856,14 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
         }
 
-        private async Task<string?> BuildDefensesPromptAsync(
+        private async Task<string> BuildDefensesPromptAsync(
             Core.Models.Case caseEntity,
             CaseDefensesRequestDto request,
             CancellationToken cancellationToken)
         {
-            var promptTemplate = await _promptService.GetPromptIfExistsAsync(
-                Path.Combine("المرحلة الأولى إعداد مذكرة الدفاع", "defense-step2-generate-defenses.txt"), cancellationToken);
-            if (promptTemplate == null)
-                return null;
-
-            var legalAnalysisJson = JsonSerializer.Serialize(request.LegalAnalysis, CamelCaseOptions);
-            var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
-            var fullCaseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
-
-            return promptTemplate
-                .Replace("{case_type}", caseTypeName)
-                .Replace("{client_name}", caseEntity.ClientName)
-                .Replace("{case_facts}", PromptService.SanitizePromptInput(request.CaseFacts))
-                .Replace("{legal_analysis_json}", legalAnalysisJson)
-                + $"\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
+            var caseType = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
+            var context = PromptService.DefenseContext(caseEntity, caseType, request.CaseFacts);
+            return $"{context}\n\nPrevious Legal Analysis Output:\n{AnalysisHelpers.SerializeForPrompt(request.LegalAnalysis)}";
         }
 
         private static Core.Models.Defense CreateDefenseEntity(Guid caseId, Core.Enum.DefenseType type, DefenseDetailDto dto)
@@ -957,45 +906,29 @@ namespace Lawyer.Application.Services.SmartAnalysis
             return selectedDefenses;
         }
 
-        private async Task<string?> BuildDefenseAnalysisPromptAsync(
+        private async Task<string> BuildDefenseAnalysisPromptAsync(
             Core.Models.Defense defense,
             Core.Models.Case caseEntity,
+            string? caseFacts,
             CancellationToken cancellationToken)
         {
-            var promptTemplate = await _promptService.GetPromptIfExistsAsync(
-                Path.Combine("المرحلة الأولى إعداد مذكرة الدفاع", "defense-step3-analyze-defense.txt"), cancellationToken);
-            if (promptTemplate == null)
-                return null;
-
-            var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
-            var fullCaseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
-
-            return promptTemplate
-                .Replace("{defense_title}", defense.DefenseTitle)
-                .Replace("{case_type}", caseTypeName)
-                .Replace("{case_number}", caseEntity.Number)
-                .Replace("{court_name}", caseEntity.Court)
-                .Replace("{facts_text}", PromptService.SanitizePromptInput(caseEntity.Facts))
-                + $"\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
+            var caseType = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
+            return $"{PromptService.DefenseContext(caseEntity, caseType, caseFacts)}\n\nDefense Title: {defense.DefenseTitle}";
         }
 
-        private async Task<string?> BuildFinalRequirementsPromptAsync(
+        private async Task<string> BuildFinalRequirementsPromptAsync(
             Core.Models.Case caseEntity,
             Core.Models.FactAnalysis factAnalysis,
             IEnumerable<Core.Models.Defense> defenses,
+            string? caseFacts,
             CancellationToken cancellationToken)
         {
-            var promptTemplate = await _promptService.GetPromptIfExistsAsync(
-                Path.Combine("المرحلة الأولى إعداد مذكرة الدفاع", "defense-step4-final-requests.txt"), cancellationToken);
-            if (promptTemplate == null)
-                return null;
-
             var caseTypeName = await ResolveCaseTypeNameAsync(caseEntity.CaseTypeId, cancellationToken);
 
             var legalAnalysis = new CaseAnalysisResultDto
             {
                 CaseType = caseTypeName,
-                CaseNumber = caseEntity.Number,
+                CaseNumber = Workflows.ReviewedFacts.CaseNumber(caseFacts, caseEntity.Number) ?? "........",
                 CourtName = caseEntity.Court,
                 LegalFactsSummary = JsonSerializer.Deserialize<List<string>>(factAnalysis.LegalFactsSummaryJson, CamelCaseOptions) ?? new(),
                 DefendantsPositions = JsonSerializer.Deserialize<List<DefendantPositionDto>>(factAnalysis.DefendantsPositionsJson, CamelCaseOptions) ?? new(),
@@ -1020,18 +953,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     .ToList()
             };
 
-            var legalAnalysisJson = JsonSerializer.Serialize(legalAnalysis, CamelCaseOptions);
-            var defensesJson = JsonSerializer.Serialize(defensesResult, CamelCaseOptions);
-
-            var fullCaseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseTypeName);
-
-            return promptTemplate
-                .Replace("{case_type}", caseTypeName)
-                .Replace("{client_name}", caseEntity.ClientName)
-                .Replace("{facts_text}", PromptService.SanitizePromptInput(caseEntity.Facts))
-                .Replace("{legal_analysis_json}", legalAnalysisJson)
-                .Replace("{defenses_json}", defensesJson)
-                + $"\n\n--- بيانات القضية الكاملة ---\n{fullCaseContext}";
+            var context = PromptService.DefenseContext(caseEntity, caseTypeName, caseFacts);
+            return $"{context}\n\nLegal Analysis:\n{AnalysisHelpers.SerializeForPrompt(legalAnalysis)}" +
+                $"\n\nDefenses:\n{AnalysisHelpers.SerializeForPrompt(defensesResult)}";
         }
 
         private AnalyzeDefenseResponseDto? ParseDefenseAnalysisJson(string jsonText)
@@ -1048,7 +972,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                         if (listResult != null && listResult.Count > 0)
                             return listResult[0];
                     }
-                    catch (Exception ex) { _logger.LogDebug(ex, "Fallback JSON parse failed"); }
+                    catch (Exception ex) { _logger.LogDebug("Fallback JSON parse failed ({ErrorType})", ex.GetType().Name); }
                 }
 
                 var result = PromptService.DeserializeSnakeOrCamelJson<AnalyzeDefenseResponseDto>(jsonText);
@@ -1056,7 +980,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse defense analysis JSON. Payload: {JsonText}", PromptService.RedactForLog(jsonText));
+                _logger.LogError("Failed to parse defense analysis JSON. Payload: {JsonText} ({ErrorType})", PromptService.RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }
@@ -1077,7 +1001,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                             return listResult[0];
                         }
                     }
-                    catch (Exception ex) { _logger.LogDebug(ex, "Fallback JSON parse failed"); }
+                    catch (Exception ex) { _logger.LogDebug("Fallback JSON parse failed ({ErrorType})", ex.GetType().Name); }
                 }
 
                 var result = PromptService.DeserializeSnakeOrCamelJson<CaseDefensesResultDto>(jsonText);
@@ -1085,7 +1009,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse defenses JSON. Payload: {JsonText}", PromptService.RedactForLog(jsonText));
+                _logger.LogError("Failed to parse defenses JSON. Payload: {JsonText} ({ErrorType})", PromptService.RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }
@@ -1104,7 +1028,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                         if (listResult != null && listResult.Count > 0)
                             return listResult[0];
                     }
-                    catch (Exception ex) { _logger.LogDebug(ex, "Fallback JSON parse failed"); }
+                    catch (Exception ex) { _logger.LogDebug("Fallback JSON parse failed ({ErrorType})", ex.GetType().Name); }
                 }
 
                 var result = PromptService.DeserializeSnakeOrCamelJson<FinalRequirementsResponseDto>(jsonText);
@@ -1112,7 +1036,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse final requirements JSON. Payload: {JsonText}", PromptService.RedactForLog(jsonText));
+                _logger.LogError("Failed to parse final requirements JSON. Payload: {JsonText} ({ErrorType})", PromptService.RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }
@@ -1129,9 +1053,10 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 return Result<DefenseMemoFrameSectionsDto>.Error(HttpStatusCode.InternalServerError, "Defense memo frame prompt file not found");
 
             var aiResult = await aiProvider.SendChatCompletionAsync(
-                systemPrompt,
+                systemPrompt + "\n" + AnalysisHelpers.EvidenceRules,
                 BuildDefenseMemoFrameUserPrompt(request),
-                AIRequestOptions.ForAnalysis with { Model = memoModel, StepType = AiStepType.DefenseMemoDraft },
+                AIRequestOptions.ForAnalysis with { Model = memoModel, StepType = AiStepType.DefenseMemoDraft,
+                    KnowledgeQuery = BuildDefenseMemoFrameUserPrompt(request) },
                 ct);
 
             if (!aiResult.Succeeded || string.IsNullOrWhiteSpace(aiResult.Data?.Content))
@@ -1176,7 +1101,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (JsonException ex)
             {
-                _logger.LogWarning(ex, "Ignoring invalid defense memo checkpoint for Job {JobId}", jobId);
+                _logger.LogWarning("Ignoring invalid defense memo checkpoint for Job {JobId} ({ErrorType})", jobId, ex.GetType().Name);
                 return CreateDefenseMemoCheckpoint(inputFingerprint);
             }
         }
@@ -1195,6 +1120,8 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 throw new InvalidOperationException($"AI job {jobId} was not found while saving defense memo progress.");
 
             job.ResultJson = JsonSerializer.Serialize(checkpoint, CamelCaseOptions);
+            // Each saved part renews the time limit, so a long memo is not stopped while it advances.
+            job.StartedAt = DateTime.UtcNow;
             await _unitOfWork.SaveChangesAsync(ct);
         }
 
@@ -1224,9 +1151,10 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 return Result<DraftedDefenseSectionDto>.Error(HttpStatusCode.BadRequest, "عنوان الدفع مطلوب قبل إصدار المذكرة");
 
             var aiResult = await aiProvider.SendChatCompletionAsync(
-                systemPrompt,
+                systemPrompt + "\n" + AnalysisHelpers.EvidenceRules,
                 BuildSingleDefenseMemoUserPrompt(request, defense, sourceIndex),
-                AIRequestOptions.ForAnalysis with { Model = memoModel, StepType = AiStepType.DefenseMemoDraft },
+                AIRequestOptions.ForAnalysis with { Model = memoModel, StepType = AiStepType.DefenseMemoDraft,
+                    KnowledgeQuery = $"{request.CaseType}\n{string.Join("\n", request.LegalFactsSummary)}\nDefense Title: {defense.DefenseTitle}" },
                 ct);
 
             if (!aiResult.Succeeded || string.IsNullOrWhiteSpace(aiResult.Data?.Content))
@@ -1263,64 +1191,35 @@ namespace Lawyer.Application.Services.SmartAnalysis
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to parse defense memo frame JSON. Payload: {JsonText}", PromptService.RedactForLog(jsonText));
+                _logger.LogError("Failed to parse defense memo frame JSON. Payload: {JsonText} ({ErrorType})", PromptService.RedactForLog(jsonText), ex.GetType().Name);
                 return null;
             }
         }
 
-        private static string BuildDefenseMemoFrameUserPrompt(DefenseMemoDraftRequestDto request)
+        private static object MemoCaseData(DefenseMemoDraftRequestDto request) => new
         {
-            var defendedName = ResolveDefendedName(request);
-            var opposingName = request.DefendingParty == "client" ? request.ApponentName : request.ClientName;
-            var input = new
-            {
-                caseNumber = request.CaseNumber,
-                caseType = request.CaseType,
-                courtName = request.CourtName,
-                clientName = request.ClientName,
-                opponentName = request.ApponentName,
-                defendingParty = request.DefendingParty == "client" ? "الموكل" : "الخصم",
-                defendedName,
-                opposingName,
-                representationInstruction = $"اكتب لصالح {defendedName} وضد موقف {opposingName}. لا تدرج أي طلب أو إقرار أو صياغة تضر بموقف {defendedName}.",
-                legalFactsSummary = request.LegalFactsSummary,
-                defendantsPositions = request.DefendantsPositions,
-                finalRequests = request.FinalRequests
-            };
+            request.CaseNumber,
+            request.CaseType,
+            request.CourtName,
+            defendingParty = request.DefendingParty == "client" ? "الموكل" : "الخصم",
+            defendedName = ResolveDefendedName(request),
+            opposingName = request.DefendingParty == "client" ? request.ApponentName : request.ClientName,
+            request.ReviewNotes,
+            request.LegalFactsSummary,
+            request.DefendantsPositions
+        };
 
-            return "اكتب أجزاء إطار مذكرة الدفاع فقط بناءً على البيانات التالية. التزم بالطرف الذي نمثله ولا تكتب أي صياغة ضده. لا تكتب أي دفوع ولا تضع عنوان الدفاع:\n"
-                + JsonSerializer.Serialize(input, CamelCaseOptions);
-        }
+        private static string BuildDefenseMemoFrameUserPrompt(DefenseMemoDraftRequestDto request) =>
+            AnalysisHelpers.SerializeForPrompt(new { caseData = MemoCaseData(request), request.FinalRequests });
 
         private static string BuildSingleDefenseMemoUserPrompt(
-            DefenseMemoDraftRequestDto request,
-            ApprovedDefenseInput defense,
-            int sourceIndex)
-        {
-            var input = new
+            DefenseMemoDraftRequestDto request, ApprovedDefenseInput defense, int sourceIndex) =>
+            AnalysisHelpers.SerializeForPrompt(new
             {
+                caseData = MemoCaseData(request),
                 ordinal = GetArabicOrdinal(sourceIndex),
-                defenseHeading = $"{GetArabicOrdinal(sourceIndex)}: {defense.DefenseTitle}",
-                caseData = new
-                {
-                    caseNumber = request.CaseNumber,
-                    caseType = request.CaseType,
-                    courtName = request.CourtName,
-                    clientName = request.ClientName,
-                    opponentName = request.ApponentName,
-                    defendingParty = request.DefendingParty == "client" ? "الموكل" : "الخصم",
-                    defendedName = ResolveDefendedName(request),
-                    opposingName = request.DefendingParty == "client" ? request.ApponentName : request.ClientName,
-                    representationInstruction = $"اكتب هذا الدفع لصالح {ResolveDefendedName(request)} فقط، ولا تعرضه كدفع لصالح الطرف المقابل."
-                },
-                legalFactsSummary = request.LegalFactsSummary,
-                defendantsPositions = request.DefendantsPositions,
                 defense
-            };
-
-            return "اكتب HTML دفع واحد فقط لصالح الطرف الذي نمثله، ولا تكتب المقدمة أو الوقائع أو الطلبات أو الخاتمة. البيانات:\n"
-                + JsonSerializer.Serialize(input, CamelCaseOptions);
-        }
+            });
 
         private static string AssembleDefenseMemoHtml(
             DefenseMemoFrameSectionsDto frame,
@@ -1430,6 +1329,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                 ClientName = FirstNonBlank(request.ClientName, caseEntity.ClientName),
                 ApponentName = FirstNonBlank(request.ApponentName, caseEntity.ApponentName),
                 DefendingParty = defendingParty,
+                ReviewNotes = request.ReviewNotes,
                 LegalFactsSummary = request.LegalFactsSummary ?? new(),
                 DefendantsPositions = request.DefendantsPositions ?? new(),
                 ApprovedDefenses = request.ApprovedDefenses ?? new(),
@@ -1454,7 +1354,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
             if (string.IsNullOrWhiteSpace(html))
                 return string.Empty;
 
-            var sanitized = html.Trim();
+            var sanitized = AnalysisHelpers.NormalizeCompanySalutation(html.Trim());
 
             sanitized = Regex.Replace(
                 sanitized,

@@ -1,3 +1,4 @@
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useMatch } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
@@ -81,7 +82,7 @@ export default function WorkflowSnapshotPreview({ snapshotId }: { snapshotId: st
   }, [caseId, catalog, savedSnapshotId, loadAttempt]);
 
   const stage = view.status === 'ready' ? view.stages[selectedStage] : undefined;
-  const finalStep = catalog?.id === 'defense-memo' ? 5 : (catalog?.totalSteps ?? 0) - 1;
+  const finalStep = catalog?.id === 'defense-memo' ? 5 : (catalog?.stepLabels.length ?? 0) - 1;
   const draft = catalog?.id !== 'ruling-analysis' && stage?.step === finalStep ? getSnapshotDraft(stage.output) : null;
   const draftHtml = draft?.html;
   const draftBuilder = useMemo(() => {
@@ -97,7 +98,7 @@ export default function WorkflowSnapshotPreview({ snapshotId }: { snapshotId: st
           state={{ ...historyLocation.state, returnSnapshotId: savedSnapshotId }}>
           <ArrowRight size={18} aria-hidden="true" /> العودة للنسخ السابقة
         </Link>} />
-      {view.status === 'loading' && <p role="status">جارٍ تحميل النسخة المحفوظة…</p>}
+      {view.status === 'loading' && <OfficePlaceholder variant="text" label="جارٍ تحميل النسخة المحفوظة…" />}
       {view.status === 'unavailable' && <div className="office-panel"><p role="alert">النسخة غير متاحة في ملف القضية ده.</p></div>}
       {view.status === 'failed' && (
         <div className="office-panel office-snapshot-read-error">
@@ -124,10 +125,10 @@ export default function WorkflowSnapshotPreview({ snapshotId }: { snapshotId: st
               <WorkflowDraftReview key={stage.step} title={stage.label} html={draft.html}
                 name={catalog.selectionTitle} caseId={caseId} buildDocument={draftBuilder} />
               {draft.otherDetails && (
-                <details className="office-panel office-snapshot-details">
-                  <summary>بيانات النسخة</summary>
+                <section className="office-panel office-snapshot-details">
+                  <h2>بيانات النسخة</h2>
                   <WorkflowSnapshotContent value={draft.otherDetails} />
-                </details>
+                </section>
               )}
             </>
           ) : stage ? (

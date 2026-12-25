@@ -3,11 +3,11 @@ import api from '../../../APIs/api';
 import { axiosErrorHandler } from '@mohamy/shared-api';
 import type { AiPointTransaction } from '../../aiJobs/aiPointTypes';
 
-const thunkGetAiPointHistory = createAsyncThunk('subscription/thunkGetAiPointHistory', async (_, thunkAPI) => {
+const thunkGetAiPointHistory = createAsyncThunk('subscription/thunkGetAiPointHistory', async (pageNumber: number, thunkAPI) => {
   const { rejectWithValue, signal } = thunkAPI;
   try {
-    const res = await api.get('/Subscription/ai-points/history', { signal });
-    return res.data.data as AiPointTransaction[];
+    const res = await api.get('/Subscription/ai-points/history', { signal, params: { pageNumber } });
+    return { items: res.data.data as AiPointTransaction[], hasNextPage: Boolean(res.data.meta?.hasNextPage) };
   } catch (error) {
     return rejectWithValue(axiosErrorHandler(error));
   }

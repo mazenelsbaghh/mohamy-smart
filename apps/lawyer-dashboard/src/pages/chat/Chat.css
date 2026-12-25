@@ -127,7 +127,7 @@
 .chat-reasoning-trigger:not(.static) { cursor: pointer; }
 .chat-reasoning.open .chat-reasoning-chevron { transform: rotate(180deg); }
 .chat-reasoning-content { overflow: hidden; color: var(--office-muted); font-size: 16px; }
-.typing-indicator { color: var(--office-muted); }
+.chat-message.loading .office-placeholder { width: min(60%, 240px); }
 @media (max-width: 640px) {
     .chat .chat-container { padding: 18px; }
     .chat-question { padding: 14px; min-height: 130px; font-size: 18px; }

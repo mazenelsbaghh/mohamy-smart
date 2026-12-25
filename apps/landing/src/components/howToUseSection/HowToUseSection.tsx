@@ -6,8 +6,8 @@ import Container from '../ui/Container';
 
 import Image from 'next/image';
 import vector from '../../../public/images/Vector.png';
-import lawyer_1 from '../../../public/images/Lawyer_1.png';
-import lawyer_2 from '../../../public/images/Lawyer_2.png';
+import lawyer_1 from '../../../public/images/Lawyer_1.webp';
+import lawyer_2 from '../../../public/images/Lawyer_2.webp';
 
 import { motion, useScroll, useTransform, Variants } from "framer-motion";
 

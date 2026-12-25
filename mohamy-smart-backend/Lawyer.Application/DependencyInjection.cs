@@ -25,6 +25,12 @@ namespace Lawyer.Application
 			services.AddScoped<ICaseService, CaseService>();
 			services.AddScoped<ICaseTypeService, CaseTypeService>();
 			services.AddScoped<IClientService, ClientService>();
+			services.AddScoped<OfficeOperationsService>();
+            services.AddScoped<OfficeRegisterService>();
+            services.AddScoped<OfficeDigest>();
+            services.AddScoped<OfficePractice>();
+            services.AddScoped<OfficeAccess>();
+            services.AddScoped<OfficeReports>();
 			services.AddScoped<ILawyerTaskService, LawyerTaskService>();
 			services.AddScoped<ISubscriptionService, SubscriptionService>();
 			services.AddScoped<IPaymobService, PaymobService>();
@@ -37,6 +43,7 @@ namespace Lawyer.Application
 			// Register AI Providers (Strategy Pattern)
 			services.AddScoped<GeminiProvider>();
 			services.AddScoped<OpenAIProvider>();
+			services.AddScoped<OpenAiModelCatalog>();
 			services.AddScoped<IAIProviderFactory, AIProviderFactory>();
 
 			services.AddScoped<IPromptService, PromptService>();
@@ -59,7 +66,11 @@ namespace Lawyer.Application
 			services.AddScoped<IDocumentHandoffService, DocumentHandoffService>();
 			services.AddScoped<IClientTransactionService, ClientTransactionService>();
 
-			services.AddScoped<IAiJobService, AiJobService>();
+			services.AddScoped<AiJobService>();
+            services.AddScoped<IAiJobService>(sp => sp.GetRequiredService<AiJobService>());
+            services.AddScoped<Services.Workflows.WorkflowPlan>();
+            services.AddScoped<Services.Workflows.WorkflowReview>();
+            services.AddScoped<Services.Workflows.WorkflowRunner>();
 			services.AddScoped<IAiJobWorker, AiJobWorker>();
 			services.AddScoped<IAiPointAccountingService, AiPointAccountingService>();
 

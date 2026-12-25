@@ -1,3 +1,5 @@
+import { fromDate, toCalendarDateTime } from '@internationalized/date';
+import { officeZone } from './agendaDates';
 import type { Ref } from 'react';
 import type { ActionFormData, SessionFormData } from './validations';
 
@@ -37,8 +39,7 @@ export function toAgendaDateTimeLocal(value?: string | null) {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+  return toCalendarDateTime(fromDate(date, officeZone)).toString().slice(0, 16);
 }
 
 export function withSavedOption(options: readonly string[], saved?: string | null): readonly string[] {

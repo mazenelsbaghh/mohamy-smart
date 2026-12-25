@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk, type PayloadAction } from'@reduxjs/toolk
 import api from'../../APIs/api';
 import { API_ROUTES } from'../../APIs/routes';
 import { axiosErrorHandler } from"@mohamy/shared-api";
+import { isAxiosError } from 'axios';
 import type {
  TCreateLegalContractRequest,
  TLegalContractDetails,
@@ -66,6 +67,8 @@ export const fetchContractTypes = createAsyncThunk('legalContracts/fetchTypes',
  }
 );
 
+export const insufficientContractPoints = 'رصيد النقاط لا يكفي لصياغة العقد. تحتاج إلى نقطة واحدة متاحة، وبياناتك محفوظة كما هي.';
+
 // Create and generate a new contract
 export const createLegalContract = createAsyncThunk('legalContracts/create',
  async (request: TCreateLegalContractRequest, { rejectWithValue }) => {
@@ -76,6 +79,7 @@ export const createLegalContract = createAsyncThunk('legalContracts/create',
  }
  return rejectWithValue(response.data.message ||'فشل في إنشاء العقد');
  } catch (error: unknown) {
+ if (isAxiosError(error) && error.response?.status === 402) return rejectWithValue(insufficientContractPoints);
  return rejectWithValue(axiosErrorHandler(error));
  }
  }

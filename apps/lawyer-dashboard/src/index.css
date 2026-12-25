@@ -298,7 +298,11 @@ body::selection {
 .fc .fc-button:focus,
 .fc .fc-button-primary:focus {
   box-shadow: none !important;
-  outline: none !important;
+}
+
+.fc .fc-button:focus-visible {
+  outline: 2px solid var(--main-color) !important;
+  outline-offset: 2px !important;
 }
 
 /* Today button always orange */
@@ -325,7 +329,7 @@ body::selection {
 /* ==========================
   main Layout
 ============================= */
-main {
+main:where(:not(#main-content)) {
   background-color: var(--bg-color);
   min-height: 100vh;
   overflow-x: clip;
@@ -382,91 +386,9 @@ main {
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
 }
 
-.sidebar-box {
-  width: 5%;
-  position: fixed;
-  top: 0px;
-  right: 0;
-  z-index: 49;
-  transition: var(--transition);
-  /* background-color: red; */
-}
-
-.outlet-box {
-  --sidebar-clearance: max(5%, 64px);
-  width: calc(100% - var(--sidebar-clearance));
-  margin-right: var(--sidebar-clearance);
-  min-width: 0;
-  overflow-x: clip;
-  /* min-height: 100vh; */
-}
-
-@media(max-width:1600px) {
-  .sidebar-box {
-    width: 7%;
-  }
-}
-
-@media(max-width:1100px) {
-  .sidebar-box {
-    width: 9%;
-  }
-}
-
-/* responsive */
 @media(max-width:991px) {
-  .sidebar-box {
-    width: 28%;
-  }
-  .warning-image img{
-    width: 200px;
-  }
+  .warning-image img { width: 200px; }
 }
-
-@media(max-width:800px) {
-  .sidebar-box {
-    width: 33%;
-  }
-}
-
-@media(max-width:700px) {
-  .sidebar-box {
-    width: 40%;
-  }
-}
-
-@media(max-width:550px) {
-  .sidebar-box {
-    width: 60%;
-  }
-}
-
-
-@media(max-width:1023px) {
-  .sidebar-box {
-    right: -100%;
-    transition-property: right;
-  }
-
-  .sidebar-box.open {
-    right: 0px;
-  }
-
-  .sidebar-box.closed {
-    right: -100%;
-    visibility: hidden;
-  }
-
-  .outlet-box {
-    width: 100%;
-    margin-right: 0;
-    min-width: 0;
-  }
-}
-
-
-
-
 
 /* ══════════════════════════════════════════════
    ConfirmReviewBanner — shared pre-submit review

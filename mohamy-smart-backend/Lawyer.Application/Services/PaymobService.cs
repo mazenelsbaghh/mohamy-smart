@@ -19,6 +19,7 @@ namespace Lawyer.Application.Services
 {
 	public class PaymobService : IPaymobService
 	{
+		private const int CheckoutSeconds = 3600;
 		private readonly IUnitOfWork _unitOfWork;
 		private readonly ISubscriptionService _subscriptionService;
 		private readonly IHttpClientFactory _httpClientFactory;
@@ -43,7 +44,7 @@ namespace Lawyer.Application.Services
 		}
 
 		public async Task<Result<InitiatePaymentResponseDto>> InitiatePaymentAsync(
-			Guid lawyerId, int subscriptionId, string paymentMethod, string billingCycle, CancellationToken ct)
+			Guid lawyerId, int subscriptionId, string paymentMethod, string billingCycle, CancellationToken ct, decimal? expectedPrice = null, int? expectedDays = null)
 		{
 			if (paymentMethod?.ToLower() is not ("card" or "wallet"))
 				return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("طريقة الدفع غير صالحة. يجب أن تكون 'card' أو 'wallet'");
@@ -60,11 +61,25 @@ namespace Lawyer.Application.Services
 
 			var isYearly = billingCycle?.ToLower() == "yearly";
 
-			if (isYearly && !plan.YearlyPrice.HasValue)
+			if (!plan.IsActive || plan.DurationDays <= 0 || plan.Price < 0 || (isYearly && plan.YearlyDurationDays is <= 0))
+				return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("الباقة غير متاحة أو مدتها غير صالحة.");
+
+			if (isYearly && plan.YearlyPrice is null or <= 0)
 				return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("Yearly billing is not available for this plan");
 
-			var price = isYearly && plan.YearlyPrice.HasValue ? plan.YearlyPrice.Value : plan.Price;
-			var amountCents = (int)(price * 100);
+			var quotedAt = DateTime.UtcNow;
+            var price = plan.PriceAt(isYearly, Subscription.BillingDay(quotedAt))!.Value;
+            var days = isYearly ? plan.YearlyDurationDays ?? 365 : plan.DurationDays;
+            if ((expectedPrice.HasValue && expectedPrice != price) || (expectedDays.HasValue && expectedDays != days))
+                return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("تغيّر السعر أو المدة. راجع الباقة مجددًا قبل الدفع.");
+			if (plan.Product == "Office" && !await _unitOfWork.Repository<OfficePolicy>()
+                .AnyAsync(p => p.Id == 1 && p.RequireSubscription, ct))
+                return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("إدارة المكتب متاحة للجميع حاليًا.");
+            if (price > 21474836 || Math.Round(price, 2) != price || (plan.Product != "AI" && price <= 0) ||
+                (plan.Product == "Office" && await _unitOfWork.Repository<LawyerSubscription>().AnyAsync(
+                    s => s.LawyerId == lawyerId && s.IsActive && s.EndDate > DateTime.UtcNow && s.Subscription.Product != "Office", ct)))
+                return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>("إدارة المكتب مشمولة في اشتراك الذكاء الاصطناعي الساري. راجع الباقة والسعر.");
+            var amountCents = (int)(price * 100);
 
 			// Bypass Paymob for Free/Zero-Price Plans
 			if (amountCents == 0)
@@ -81,30 +96,14 @@ namespace Lawyer.Application.Services
 				}, "تم تفعيل الباقة بنجاح.");
 			}
 
-			// Prevent duplicate initiation: check for recent Pending payment (within 5 minutes)
-			var existingPending = await _unitOfWork.Repository<Payment>()
-				.FirstOrDefaultAsync(x => x.LawyerId == lawyerId
-					&& x.SubscriptionId == subscriptionId
-					&& x.Status == PaymentStatus.Pending, ct);
-
-			if (existingPending != null)
-			{
-				var ageInMinutes = (DateTime.UtcNow - existingPending.Created).TotalMinutes;
-
-				if (ageInMinutes < 5)
-				{
-					// Recent pending payment — block duplicate for 5 minutes
-					_logger.LogInformation("Blocking duplicate: pending payment {PaymentId} is {Minutes}m old", existingPending.Id, (int)ageInMinutes);
-					return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>(
-						"لديك عملية دفع قيد الانتظار لهذه الباقة. يرجى إتمامها أو المحاولة مرة أخرى بعد 5 دقائق.");
-				}
-
-				// Stale pending payment — mark as expired and allow new one
-				existingPending.Status = PaymentStatus.Expired;
-				await _unitOfWork.Repository<Payment>().Update(existingPending);
-				await _unitOfWork.SaveChangesAsync(ct);
-				_logger.LogInformation("Expired previous pending payment {PaymentId} for Lawyer {LawyerId} to allow retry", existingPending.Id, lawyerId);
-			}
+			// The retry cooldown is shorter than the gateway checkout lifetime.
+			var cutoff = DateTime.UtcNow.AddMinutes(-5);
+			var recentAttempt = await _unitOfWork.Repository<Payment>().AnyAsync(
+				x => x.LawyerId == lawyerId && x.SubscriptionId == subscriptionId
+					&& x.Status == PaymentStatus.Pending && x.Created > cutoff, ct);
+			if (recentAttempt)
+				return ApiExceptionResponse.BadRequest<InitiatePaymentResponseDto>(
+					"لديك عملية دفع قيد الانتظار لهذه الباقة. يرجى إتمامها أو المحاولة مرة أخرى بعد 5 دقائق.");
 
 			var integrationId = paymentMethod.ToLower() switch
 			{
@@ -155,7 +154,7 @@ namespace Lawyer.Application.Services
 				},
 				special_reference = specialReference,
 				merchant_order_id = specialReference,
-				expiration = 3600,
+				expiration = CheckoutSeconds,
 				redirection_url = $"{_settings.CallbackBaseUrl}/api/v1/payment/callback",
 				notification_url = $"{_settings.CallbackBaseUrl}/api/v1/payment/server-callback"
 			};
@@ -185,6 +184,7 @@ namespace Lawyer.Application.Services
 				// Save payment record
 				var payment = new Payment
 				{
+					Created = quotedAt,
 					LawyerId = lawyerId,
 					SubscriptionId = subscriptionId,
 					Amount = price,
@@ -255,10 +255,18 @@ namespace Lawyer.Application.Services
 
 				var merchantOrderId = GetNestedField(obj, "order.merchant_order_id");
 				var success = GetField(obj, "success").Equals("true", StringComparison.OrdinalIgnoreCase);
-				var paymobTransactionId = GetField(obj, "id");
+				if (GetField(obj, "pending").Equals("true", StringComparison.OrdinalIgnoreCase))
+					return ApiExceptionResponse.Success("Payment pending");
+
+				var receipt = new GatewayReceipt(GetField(obj, "id"), GetField(obj, "amount_cents"), GetField(obj, "currency"));
+
+				if (new[] { "is_refund", "is_void", "is_refunded", "is_voided" }.Any(field => IsTrue(obj, field)))
+					return success
+						? await ReversePaymentAsync(obj, merchantOrderId, receipt, payload.ToString())
+						: ApiExceptionResponse.Success("Refund was not completed");
 
 				return await ProcessVerifiedCallbackAsync(new VerifiedCallback(
-					merchantOrderId, success, paymobTransactionId, payload.ToString()));
+					merchantOrderId, success, receipt, payload.ToString()));
 			}
 			catch (Exception ex)
 			{
@@ -267,14 +275,82 @@ namespace Lawyer.Application.Services
 			}
 		}
 
-		public async Task<Result<string>> HandleLocalGetCallbackAsync(string merchantOrderId, bool success, string hmacData, string receivedHmac, CancellationToken ct)
+		private bool IsTrue(JsonElement obj, string field) =>
+			GetField(obj, field).Equals("true", StringComparison.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// Records a refund or void made at the gateway. A full reversal ends the subscription it paid for;
+		/// a partial one keeps access and is left for an admin to review.
+		/// </summary>
+		private async Task<Result<string>> ReversePaymentAsync(JsonElement obj, string merchantOrderId, GatewayReceipt receipt, string payload)
+		{
+			using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+			var ct = timeout.Token;
+			await using var transaction = await _unitOfWork.BeginSerializableTransactionAsync(ct);
+			var payment = await _unitOfWork.Repository<Payment>()
+				.FirstOrDefaultTrackedAsync(x => x.TransactionId == merchantOrderId, ct);
+			if (payment == null)
+				return ApiExceptionResponse.NotFound<string>("Payment not found");
+			if (payment.Status == PaymentStatus.Refunded)
+				return ApiExceptionResponse.Success("Payment already processed");
+
+			// The refund is its own transaction and points at the original; an updated original points at itself.
+			var original = GetField(obj, "parent_transaction");
+			if (!long.TryParse(original, out _)) original = receipt.TransactionId;
+			if (!string.IsNullOrEmpty(payment.PaymobTransactionId) && payment.PaymobTransactionId != original)
+			{
+				_logger.LogError("Reversal {TransactionId} does not match payment {PaymentId}", receipt.TransactionId, payment.Id);
+				return ApiExceptionResponse.BadRequest<string>("Reversal does not match the payment");
+			}
+
+			var voided = IsTrue(obj, "is_void") || IsTrue(obj, "is_voided");
+			var isRefundTransaction = IsTrue(obj, "is_refund");
+			var refundedCents = new[] { GetField(obj, "refunded_amount_cents"), isRefundTransaction ? receipt.AmountCents : string.Empty }
+				.Select(value => decimal.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var cents) ? cents : 0).Max();
+			var full = voided || refundedCents >= payment.Amount * 100;
+
+			var wasActive = payment.Status == PaymentStatus.Success;
+			payment.Status = full ? PaymentStatus.Refunded : PaymentStatus.NeedsReview;
+			payment.PaymobTransactionId ??= original;
+			payment.CallbackPayload = payload;
+
+			if (full && wasActive) await EndPaidSubscriptionAsync(payment, ct);
+			await _unitOfWork.SaveChangesAsync(ct);
+			if (transaction != null) await transaction.CommitAsync(ct);
+
+			_logger.LogWarning("Payment {PaymentId} was reversed at the gateway. Full: {Full}", payment.Id, full);
+			return ApiExceptionResponse.Success("Payment reversal recorded");
+		}
+
+		private async Task EndPaidSubscriptionAsync(Payment payment, CancellationToken ct)
+		{
+			// A later purchase of the same plan pays for the current term, so refunding an older one must not end it.
+			var paidAgain = await _unitOfWork.Repository<Payment>().AnyAsync(p => p.Id != payment.Id && p.LawyerId == payment.LawyerId
+				&& p.SubscriptionId == payment.SubscriptionId && p.Status == PaymentStatus.Success && p.Created > payment.Created, ct);
+			if (paidAgain) return;
+
+			var term = await _unitOfWork.Repository<LawyerSubscription>().FirstOrDefaultTrackedAsync(
+				s => s.LawyerId == payment.LawyerId && s.SubscriptionId == payment.SubscriptionId && s.IsActive
+					&& s.StartDate >= payment.Created, ct, s => s.Subscription);
+			if (term == null) return;
+
+			// Office renewals carry over unused days, so take back only the days this payment bought.
+			var days = payment.BillingCycle == "yearly" ? term.Subscription.YearlyDurationDays ?? 365 : term.Subscription.DurationDays;
+			var now = DateTime.UtcNow;
+			term.EndDate = term.EndDate.AddDays(-days);
+			if (term.EndDate > now) return;
+			term.EndDate = now;
+			term.IsActive = false;
+		}
+
+		public async Task<Result<string>> HandleLocalGetCallbackAsync(string merchantOrderId, bool success, string hmacData, string receivedHmac, GatewayReceipt receipt, CancellationToken ct)
 		{
 			if (!VerifyCallbackHmac(hmacData, receivedHmac))
 				return ApiExceptionResponse.Unauthorized<string>("Invalid HMAC signature");
 
 			try
 			{
-				return await ProcessVerifiedCallbackAsync(new VerifiedCallback(merchantOrderId, success, null, null));
+				return await ProcessVerifiedCallbackAsync(new VerifiedCallback(merchantOrderId, success, receipt, null));
 			}
 			catch (Exception ex)
 			{
@@ -296,7 +372,8 @@ namespace Lawyer.Application.Services
 				return ApiExceptionResponse.NotFound<string>("Payment not found");
 			}
 
-			if (payment.Status != PaymentStatus.Pending)
+			if (payment.Status != PaymentStatus.Pending &&
+				!(callback.Success && payment.Status is PaymentStatus.Expired or PaymentStatus.Failed))
 				return ApiExceptionResponse.Success("Payment already processed");
 
 			try
@@ -306,7 +383,7 @@ namespace Lawyer.Application.Services
 			catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(entry => entry.Entity is Payment))
 			{
 				var finalized = await _unitOfWork.Repository<Payment>().AnyAsync(
-					x => x.Id == payment.Id && (x.Status == PaymentStatus.Success || x.Status == PaymentStatus.Failed),
+					x => x.Id == payment.Id && (x.Status == PaymentStatus.Success || x.Status == PaymentStatus.NeedsReview || (!callback.Success && x.Status == PaymentStatus.Failed)),
 					timeout.Token);
 				if (!finalized)
 					throw;
@@ -315,19 +392,42 @@ namespace Lawyer.Application.Services
 			}
 		}
 
+		private async Task<PaymentStatus> ResolvePaymentStatusAsync(Payment payment, VerifiedCallback callback, CancellationToken ct)
+		{
+			if (!callback.Success) return PaymentStatus.Failed;
+			var receipt = callback.Receipt;
+			if (!int.TryParse(receipt.AmountCents, out var cents) || cents != payment.Amount * 100
+				|| !string.Equals(receipt.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase)
+				|| string.IsNullOrWhiteSpace(receipt.TransactionId))
+				return PaymentStatus.NeedsReview;
+
+			var duplicate = await _unitOfWork.Repository<Payment>().AnyAsync(
+				p => p.Id != payment.Id && p.PaymobTransactionId == receipt.TransactionId, ct);
+			if (duplicate) return PaymentStatus.NeedsReview;
+
+			// A newer activation must never be replaced by an overlapping checkout.
+			var plan = await _unitOfWork.Repository<Subscription>().GetByIdAsync(payment.SubscriptionId);
+            if (plan == null || !plan.IsActive || plan.PriceAt(payment.BillingCycle == "yearly", Subscription.BillingDay(payment.Created)) != payment.Amount)
+                return PaymentStatus.NeedsReview;
+            var office = plan.Product == "Office";
+            var superseded = await _unitOfWork.Repository<LawyerSubscription>().AnyAsync(
+				s => s.LawyerId == payment.LawyerId && s.IsActive && (s.Subscription.Product == "Office") == office && s.StartDate >= payment.Created, ct);
+			return superseded ? PaymentStatus.NeedsReview : PaymentStatus.Success;
+		}
+
 		private async Task<Result<string>> CompletePaymentAsync(Payment payment, VerifiedCallback callback, CancellationToken ct)
 		{
 			Guid? activatedSubscriptionId = null;
-			await using (var transaction = await _unitOfWork.BeginTransactionAsync())
+			await using (var transaction = await _unitOfWork.BeginSerializableTransactionAsync(ct))
 			{
-				payment.Status = callback.Success ? PaymentStatus.Success : PaymentStatus.Failed;
-				payment.PaymobTransactionId = callback.PaymobTransactionId;
+				payment.Status = await ResolvePaymentStatusAsync(payment, callback, ct);
+				payment.PaymobTransactionId = callback.Receipt.TransactionId;
 				payment.CallbackPayload = callback.Payload;
 
 				await _unitOfWork.Repository<Payment>().Update(payment);
 				await _unitOfWork.SaveChangesAsync(ct);
 
-				if (callback.Success)
+				if (payment.Status == PaymentStatus.Success)
 				{
 					var activation = await _subscriptionService.ActivateSubscriptionAsync(
 						payment.LawyerId, payment.SubscriptionId, payment.BillingCycle, ct);
@@ -340,7 +440,14 @@ namespace Lawyer.Application.Services
 					activatedSubscriptionId = subscription.Id;
 				}
 
-				await transaction.CommitAsync(ct);
+				if (transaction != null) await transaction.CommitAsync(ct);
+			}
+
+			if (payment.Status == PaymentStatus.NeedsReview)
+			{
+				_logger.LogError("Payment {PaymentId} needs reconciliation with gateway transaction {TransactionId}",
+					payment.Id, payment.PaymobTransactionId);
+				return ApiExceptionResponse.Success("Payment requires reconciliation");
 			}
 
 			if (activatedSubscriptionId is not { } subscriptionId)
@@ -367,13 +474,18 @@ namespace Lawyer.Application.Services
 			}
 		}
 
-		private sealed record VerifiedCallback(string MerchantOrderId, bool Success, string? PaymobTransactionId, string? Payload);
+		private sealed record VerifiedCallback(string MerchantOrderId, bool Success, GatewayReceipt Receipt, string? Payload);
 
 		public bool VerifyCallbackHmac(string data, string receivedHmac)
 		{
 			var calculatedHmac = ComputeHmacSHA512(data, _settings.HMAC);
 			return receivedHmac.Equals(calculatedHmac, StringComparison.OrdinalIgnoreCase);
 		}
+
+		private static string DisplayStatus(PaymentStatus status, DateTime created) =>
+			status == PaymentStatus.Pending && created <= DateTime.UtcNow.AddSeconds(-CheckoutSeconds)
+				? PaymentStatus.Expired.ToString()
+				: status.ToString();
 
 		public async Task<Result<PaymentStatusDto>> GetPaymentStatusAsync(Guid paymentId, Guid lawyerId, CancellationToken ct)
 		{
@@ -402,7 +514,7 @@ namespace Lawyer.Application.Services
 			return ApiExceptionResponse.Success(new PaymentStatusDto
 			{
 				PaymentId = payment.Id,
-				Status = payment.Status.ToString(),
+				Status = DisplayStatus(payment.Status, payment.Created),
 				SubscriptionActivated = isSubscriptionActive,
 				ActivePlanName = activePlanName
 			});
@@ -435,7 +547,7 @@ namespace Lawyer.Application.Services
 			return ApiExceptionResponse.Success(new PaymentStatusDto
 			{
 				PaymentId = payment.Id,
-				Status = payment.Status.ToString(),
+				Status = DisplayStatus(payment.Status, payment.Created),
 				SubscriptionActivated = isSubscriptionActive,
 				ActivePlanName = activePlanName
 			});
@@ -451,8 +563,7 @@ namespace Lawyer.Application.Services
 				.AsQueryable()
 				.AsNoTracking()
 				.Where(x => x.LawyerId == lawyerId)
-				.Include(x => x.Subscription)
-				.OrderByDescending(x => x.Created);
+				.OrderByDescending(x => x.Created).ThenByDescending(x => x.Id);
 
 			var totalCount = await query.CountAsync(ct);
 
@@ -462,9 +573,10 @@ namespace Lawyer.Application.Services
 				.Select(x => new PaymentHistoryDto
 				{
 					PaymentId = x.Id,
+					TransactionId = x.TransactionId,
 					Amount = x.Amount,
 					PaymentMethod = x.PaymentMethod,
-					Status = x.Status.ToString(),
+					Status = DisplayStatus(x.Status, x.Created),
 					CreatedAt = x.Created
 				})
 				.ToListAsync(ct);

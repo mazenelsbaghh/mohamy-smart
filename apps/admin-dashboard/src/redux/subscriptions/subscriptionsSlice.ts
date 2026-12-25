@@ -7,6 +7,9 @@ import type { TSubscriptionDetail } from"./thunk/fetchSubscriptionDetail";
 
 type TSubscriptionsState = {
  records: TLawyerSubscription[];
+ recordsRequest?: string;
+ detailRequest?: string;
+ detailError?: string;
  selectedDetail: TSubscriptionDetail | null;
  isLoading: boolean;
  isLoadingDetail: boolean;
@@ -27,32 +30,41 @@ const subscriptionsSlice = createSlice({
  reducers: {},
  extraReducers: (builder) => {
  builder
- .addCase(fetchSubscriptionsReport.pending, (state) => {
+ .addCase(fetchSubscriptionsReport.pending, (state, action) => {
+ state.recordsRequest = action.meta.requestId;
+ state.records = [];
+ state.error = null;
  state.isLoading = true;
  })
  .addCase(fetchSubscriptionsReport.fulfilled, (state, action) => {
+ if (state.recordsRequest !== action.meta.requestId) return;
  state.isLoading = false;
  state.records = action.payload;
  })
  .addCase(fetchSubscriptionsReport.rejected, (state, action) => {
+ if (state.recordsRequest !== action.meta.requestId) return;
  state.isLoading = false;
  if (typeof action.payload ==="string") {
  state.error = action.payload;
  showErrorToast(action.payload);
  }
  })
- .addCase(fetchSubscriptionDetail.pending, (state) => {
+ .addCase(fetchSubscriptionDetail.pending, (state, action) => {
+ state.detailRequest = action.meta.requestId;
+ state.selectedDetail = null;
  state.isLoadingDetail = true;
- state.error = null;
+ state.detailError = undefined;
  })
  .addCase(fetchSubscriptionDetail.fulfilled, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isLoadingDetail = false;
  state.selectedDetail = action.payload;
  })
  .addCase(fetchSubscriptionDetail.rejected, (state, action) => {
+ if (state.detailRequest !== action.meta.requestId) return;
  state.isLoadingDetail = false;
  if (typeof action.payload ==="string") {
- state.error = action.payload;
+ state.detailError = action.payload;
  showErrorToast(action.payload);
  }
  });

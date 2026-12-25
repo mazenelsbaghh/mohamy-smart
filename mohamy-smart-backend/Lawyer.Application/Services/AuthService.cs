@@ -48,12 +48,6 @@ namespace Lawyer.Application.Services
             _smsSender = smsSender;
         }
 
-        private static string HashRefreshToken(string token)
-        {
-            var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-            return Convert.ToBase64String(bytes);
-        }
-
         private string GetClientIp()
         {
             return _userContextProvider.GetCurrentContext().ClientIp ?? string.Empty;
@@ -243,13 +237,10 @@ namespace Lawyer.Application.Services
                 return ApiExceptionResponse.BadRequest<AuthResponseDto>("هذا الحساب لا يملك صلاحية الدخول هنا.");
             }
 
-            var token = await _tokenService.CreateToken(existingUser, roles.ToList());
             var refreshToken = await _tokenService.GenerateRefreshToken();
-
-            existingUser.RefreshToken = HashRefreshToken(refreshToken);
-            existingUser.RefreshTokenExpiresAt = _dateTimeProvider.UtcNow.AddDays(7);
-            await _unitOfWork.Repository<ApplicationUser>().Update(existingUser);
+            var session = await UserSessions.StartAsync(_unitOfWork, existingUser.Id, refreshToken, _dateTimeProvider.UtcNow, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var token = await _tokenService.CreateToken(existingUser, roles.ToList(), session.Id);
 
             var dismissedGuidance = await _unitOfWork.Repository<GuidanceDismissal>()
                 .WhereAsync(g => g.UserId == existingUser.Id, cancellationToken);
@@ -272,6 +263,60 @@ namespace Lawyer.Application.Services
             return Result<AuthResponseDto>.Success(response);
         }
 
+        // One answer for every rejection, so the form does not reveal which admin emails exist.
+        private static Result<AuthResponseDto> AdminLoginRejected() =>
+            ApiExceptionResponse.BadRequest<AuthResponseDto>("بيانات الدخول غير صحيحة، أو الحساب مغلق مؤقتًا. حاول مرة أخرى لاحقًا.");
+
+        private async Task<bool> VerifyTwoFactorAsync(ApplicationUser admin, string code)
+        {
+            var normalized = NormalizeDigits(code);
+            return await _userManager.VerifyTwoFactorTokenAsync(admin, TokenOptions.DefaultAuthenticatorProvider, normalized)
+                || (await _userManager.RedeemTwoFactorRecoveryCodeAsync(admin, normalized)).Succeeded;
+        }
+
+        public async Task<Result<TwoFactorSetupDto>> StartAdminTwoFactorAsync(Guid userId)
+        {
+            var admin = await _userManager.FindByIdAsync(userId.ToString());
+            if (admin == null) return ApiExceptionResponse.NotFound<TwoFactorSetupDto>("الحساب غير موجود.");
+            if (admin.TwoFactorEnabled) return ApiExceptionResponse.Success(new TwoFactorSetupDto { Enabled = true });
+
+            await _userManager.ResetAuthenticatorKeyAsync(admin);
+            var secret = await _userManager.GetAuthenticatorKeyAsync(admin) ?? string.Empty;
+            return ApiExceptionResponse.Success(new TwoFactorSetupDto
+            {
+                Secret = secret,
+                SetupUri = $"otpauth://totp/{Uri.EscapeDataString($"Mohamy Smart:{admin.Email}")}?secret={secret}&issuer={Uri.EscapeDataString("Mohamy Smart")}&digits=6"
+            });
+        }
+
+        public async Task<Result<TwoFactorSetupDto>> SetAdminTwoFactorAsync(Guid userId, bool enable, string code)
+        {
+            var admin = await _userManager.FindByIdAsync(userId.ToString());
+            if (admin == null) return ApiExceptionResponse.NotFound<TwoFactorSetupDto>("الحساب غير موجود.");
+            if (admin.TwoFactorEnabled == enable) return ApiExceptionResponse.Success(new TwoFactorSetupDto { Enabled = enable });
+            if (await _userManager.IsLockedOutAsync(admin) || !await VerifyTwoFactorAsync(admin, code))
+            {
+                await _userManager.AccessFailedAsync(admin);
+                return ApiExceptionResponse.BadRequest<TwoFactorSetupDto>("رمز التحقق غير صحيح.");
+            }
+
+            await _userManager.SetTwoFactorEnabledAsync(admin, enable);
+            _audit.Log(enable ? "AdminTwoFactorEnabled" : "AdminTwoFactorDisabled", new { UserId = userId });
+            return ApiExceptionResponse.Success(new TwoFactorSetupDto
+            {
+                Enabled = enable,
+                RecoveryCodes = enable ? (await _userManager.GenerateNewTwoFactorRecoveryCodesAsync(admin, 8))?.ToList() ?? [] : []
+            });
+        }
+
+        public async Task<Result<TwoFactorSetupDto>> GetAdminTwoFactorAsync(Guid userId)
+        {
+            var admin = await _userManager.FindByIdAsync(userId.ToString());
+            return admin == null
+                ? ApiExceptionResponse.NotFound<TwoFactorSetupDto>("الحساب غير موجود.")
+                : ApiExceptionResponse.Success(new TwoFactorSetupDto { Enabled = admin.TwoFactorEnabled });
+        }
+
         public async Task<Result<AuthResponseDto>> AdminLogin(AdminLoginDto request, CancellationToken cancellationToken)
         {
             var clientIp = GetClientIp();
@@ -280,19 +325,13 @@ namespace Lawyer.Application.Services
 			if (existingUser is null)
             {
                 _logger.LogWarning("Admin login failed: User with email {Email} not found. IP: {ClientIp}", request.Email, clientIp);
-                return ApiExceptionResponse.BadRequest<AuthResponseDto>("البريد الإلكتروني غير مسجّل.");
-            }
-
-            if (!existingUser.IsActive)
-            {
-                _logger.LogWarning("Admin login failed: User {Email} is inactive. IP: {ClientIp}", request.Email, clientIp);
-                return ApiExceptionResponse.BadRequest<AuthResponseDto>("هذا الحساب موقوف حاليًا. تواصل مع الدعم الفني.");
+                return AdminLoginRejected();
             }
 
             if (await _userManager.IsLockedOutAsync(existingUser))
             {
                 _logger.LogWarning("Admin login failed: User {Email} is locked out. IP: {ClientIp}", request.Email, clientIp);
-                return ApiExceptionResponse.Forbidden<AuthResponseDto>("تم إغلاق الحساب مؤقتًا بسبب محاولات دخول خاطئة. يرجى المحاولة لاحقًا.");
+                return AdminLoginRejected();
             }
 
             var passwordValid = await _userManager.CheckPasswordAsync(existingUser, request.Password);
@@ -300,26 +339,35 @@ namespace Lawyer.Application.Services
             {
                 await _userManager.AccessFailedAsync(existingUser);
                 _logger.LogWarning("Admin login failed: Incorrect password for user {Email}. IP: {ClientIp}", request.Email, clientIp);
-                return ApiExceptionResponse.BadRequest<AuthResponseDto>("البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+                return AdminLoginRejected();
+            }
+
+            var roles = await _userManager.GetRolesAsync(existingUser);
+            if (!existingUser.IsActive || !roles.Contains("Admin"))
+            {
+                _logger.LogWarning("Admin login failed: User {Email} is inactive or not an admin. IP: {ClientIp}", request.Email, clientIp);
+                return AdminLoginRejected();
+            }
+
+            if (existingUser.TwoFactorEnabled)
+            {
+                if (string.IsNullOrWhiteSpace(request.TwoFactorCode))
+                    return Result<AuthResponseDto>.Error(HttpStatusCode.Forbidden, "أدخل رمز التحقق من تطبيق المصادقة.", [AdminLoginDto.TwoFactorRequired]);
+
+                if (!await VerifyTwoFactorAsync(existingUser, request.TwoFactorCode))
+                {
+                    await _userManager.AccessFailedAsync(existingUser);
+                    _logger.LogWarning("Admin login failed: Incorrect second factor for user {Email}. IP: {ClientIp}", request.Email, clientIp);
+                    return Result<AuthResponseDto>.Error(HttpStatusCode.Forbidden, "رمز التحقق غير صحيح.", [AdminLoginDto.TwoFactorRequired]);
+                }
             }
 
             await _userManager.ResetAccessFailedCountAsync(existingUser);
 
-            var roles = await _userManager.GetRolesAsync(existingUser);
-
-            if (!roles.Contains("Admin"))
-            {
-                _logger.LogWarning("Admin login failed: User {Email} does not have Admin role. IP: {ClientIp}", request.Email, clientIp);
-                return ApiExceptionResponse.BadRequest<AuthResponseDto>("هذا الحساب لا يملك صلاحية الدخول هنا.");
-            }
-
-            var token = await _tokenService.CreateToken(existingUser, roles.ToList());
             var refreshToken = await _tokenService.GenerateRefreshToken();
-
-            existingUser.RefreshToken = HashRefreshToken(refreshToken);
-            existingUser.RefreshTokenExpiresAt = _dateTimeProvider.UtcNow.AddDays(7);
-            await _unitOfWork.Repository<ApplicationUser>().Update(existingUser);
+            var session = await UserSessions.StartAsync(_unitOfWork, existingUser.Id, refreshToken, _dateTimeProvider.UtcNow, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var token = await _tokenService.CreateToken(existingUser, roles.ToList(), session.Id);
 
             var dismissedGuidance = await _unitOfWork.Repository<GuidanceDismissal>()
                 .WhereAsync(g => g.UserId == existingUser.Id, cancellationToken);
@@ -824,6 +872,7 @@ namespace Lawyer.Application.Services
 
 			user.RefreshToken = null;
 			user.RefreshTokenExpiresAt = null;
+			await UserSessions.RevokeAllAsync(_unitOfWork, user.Id, _dateTimeProvider.UtcNow, cancellationToken);
 			await _unitOfWork.Repository<ApplicationUser>().Update(user);
 
             otpEntity.ConsumedAtUtc = _dateTimeProvider.UtcNow;
@@ -858,25 +907,52 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<AuthResponseDto>> RefreshTokenAsync(RefreshTokenRequest request, CancellationToken cancellationToken)
 		{
-			var hashedToken = HashRefreshToken(request.RefreshToken);
+			var now = _dateTimeProvider.UtcNow;
+			var hashedToken = UserSessions.Hash(request.RefreshToken);
+			var graceStart = now - UserSessions.RotationGrace;
+
+			var session = await _unitOfWork.Repository<UserSession>()
+				.FirstOrDefaultTrackedAsync(s => s.RevokedAt == null && s.ExpiresAt > now &&
+					(s.RefreshTokenHash == hashedToken || (s.PreviousTokenHash == hashedToken && s.RotatedAt > graceStart)), cancellationToken);
 
 			var user = await _unitOfWork.Repository<ApplicationUser>()
 				.AsQueryable()
 				.Include(x => x.Lawyer!)
-				.FirstOrDefaultAsync(u => u.RefreshToken == hashedToken, cancellationToken);
+				.FirstOrDefaultAsync(u => session != null
+					? u.Id == session.UserId
+					: u.RefreshToken == hashedToken && u.RefreshTokenExpiresAt > now, cancellationToken);
 
-			if (user == null || !user.IsActive || user.RefreshTokenExpiresAt <= _dateTimeProvider.UtcNow)
+			if (user == null || !user.IsActive)
 				return ApiExceptionResponse.BadRequest<AuthResponseDto>("انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.");
 
-			// generate new JWT and RefreshToken
-			var roles = await _userManager.GetRolesAsync(user);
-			var newJwt = await _tokenService.CreateToken(user, roles);
-			var newRefreshToken = await _tokenService.GenerateRefreshToken();
+			// Empty means "keep the refresh cookie you already have": a parallel tab has just rotated it.
+			var newRefreshToken = string.Empty;
+			if (session == null)
+			{
+				// Sessions opened before the UserSessions table existed are moved over once.
+				newRefreshToken = await _tokenService.GenerateRefreshToken();
+				session = await UserSessions.StartAsync(_unitOfWork, user.Id, newRefreshToken, now, cancellationToken);
+				user.RefreshToken = null;
+				user.RefreshTokenExpiresAt = null;
+				await _unitOfWork.Repository<ApplicationUser>().Update(user);
+				await _unitOfWork.SaveChangesAsync(cancellationToken);
+			}
+			else if (session.RefreshTokenHash == hashedToken)
+			{
+				newRefreshToken = await _tokenService.GenerateRefreshToken();
+				UserSessions.Rotate(session, newRefreshToken, now);
+				try
+				{
+					await _unitOfWork.SaveChangesAsync(cancellationToken);
+				}
+				catch (DbUpdateConcurrencyException)
+				{
+					newRefreshToken = string.Empty;
+				}
+			}
 
-			user.RefreshToken = HashRefreshToken(newRefreshToken);
-			user.RefreshTokenExpiresAt = _dateTimeProvider.UtcNow.AddDays(7);
-			await _unitOfWork.Repository<ApplicationUser>().Update(user);
-			await _unitOfWork.SaveChangesAsync(cancellationToken);
+			var roles = await _userManager.GetRolesAsync(user);
+			var newJwt = await _tokenService.CreateToken(user, roles, session.Id);
 
 			var dismissedGuidance = await _unitOfWork.Repository<GuidanceDismissal>()
 				.WhereAsync(g => g.UserId == user.Id, cancellationToken);
@@ -899,20 +975,18 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<bool>> RevokeRefreshTokenAsync(RevokeRefreshTokenRequest request, CancellationToken cancellationToken)
 		{
-			var hashedToken = HashRefreshToken(request.RefreshToken);
+			var hashedToken = UserSessions.Hash(request.RefreshToken);
+			var session = await _unitOfWork.Repository<UserSession>()
+				.FirstOrDefaultTrackedAsync(s => s.RevokedAt == null &&
+					(s.RefreshTokenHash == hashedToken || s.PreviousTokenHash == hashedToken), cancellationToken);
 
-			var user = await _unitOfWork.Repository<ApplicationUser>()
-				.FirstOrDefaultAsync(u => u.RefreshToken == hashedToken, cancellationToken);
-
-			if (user == null)
+			if (session == null)
 				return ApiExceptionResponse.BadRequest<bool>("جلسة غير صالحة.");
 
-			user.RefreshToken = null;
-			user.RefreshTokenExpiresAt = null;
-			await _unitOfWork.Repository<ApplicationUser>().Update(user);
+			session.RevokedAt = _dateTimeProvider.UtcNow;
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-			_logger.LogInformation("Refresh token revoked for user {UserId}", user.Id);
+			_logger.LogInformation("Session revoked for user {UserId}", session.UserId);
 			return ApiExceptionResponse.Success(true, "تم إنهاء الجلسة بنجاح.");
 		}
 

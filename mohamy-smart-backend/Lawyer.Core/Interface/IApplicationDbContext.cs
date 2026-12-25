@@ -14,10 +14,28 @@ namespace Lawyer.Application.Common.Interface
 		DbSet<ApplicationUser> Users { get; }
 		DbSet<AiJob> AiJobs { get; }
 		DbSet<AiPointTransaction> AiPointTransactions { get; }
-		DbSet<LawyerSubscription> LawyerSubscriptions { get; }
+		DbSet<OfficeDigestPreference> OfficeDigestPreferences { get; }
+        DbSet<CashCount> CashCounts { get; }
+        DbSet<OfficePolicy> OfficePolicies { get; }
+        DbSet<Subscription> Subscriptions { get; }
+        DbSet<LawyerSubscription> LawyerSubscriptions { get; }
 		DbSet<AiStageModelConfig> AiStageModelConfigs { get; }
+		DbSet<OpenAiSettings> OpenAiSettings { get; }
 		DbSet<AgendaItem> AgendaItems { get; }
-		DbSet<Case> Cases { get; }
+		DbSet<FeeInstallment> FeeInstallments { get; }
+		DbSet<OfficeCashEntry> OfficeCashEntries { get; }
+		DbSet<OriginalDocument> OriginalDocuments { get; }
+		DbSet<ClientContact> ClientContacts { get; }
+		DbSet<Client> Clients { get; }
+		DbSet<LegalContract> LegalContracts { get; }
+		DbSet<DocumentHandoff> DocumentHandoffs { get; }
+		DbSet<OfficeActivity> OfficeActivities { get; }
+		DbSet<LawyerTask> LawyerTasks { get; }
+		DbSet<PowerOfAttorney> PowerOfAttorneys { get; }
+		DbSet<ClientTransaction> ClientTransactions { get; }
+		DbSet<CaseSourceDocument> CaseSourceDocuments { get; }
+		DbSet<CaseType> CaseTypes { get; }
+        DbSet<Case> Cases { get; }
 		DbSet<AppealWorkflow> AppealWorkflows { get; }
 		DbSet<AdminComplaintWorkflow> AdminComplaintWorkflows { get; }
 		DbSet<RulingAnalysisWorkflow> RulingAnalysisWorkflows { get; }

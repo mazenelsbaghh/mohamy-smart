@@ -1,4 +1,9 @@
+import type { TLegalContractDetails as TSharedContractDetails } from '@mohamy/shared-types';
+
 export * from'@mohamy/shared-types';
+
+// Sections the draft could not complete. Contracts created before this check do not carry the list.
+export type TLegalContractDetails = TSharedContractDetails & { incompleteSections?: string[] };
 
 export type TInternalRegulation = {
  id: string;

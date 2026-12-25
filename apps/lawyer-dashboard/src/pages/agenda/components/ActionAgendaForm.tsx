@@ -1,3 +1,4 @@
+import { appointmentInstant } from '../agendaDates';
 import { useImperativeHandle, useState } from 'react';
 import { useForm, useWatch, type SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -51,8 +52,8 @@ export default function ActionAgendaForm({ caseId, onCancel, onSaved, defaultDat
     setFailed(false);
     const item = {
       ...data,
-      date: new Date(data.date).toISOString(),
-      endDate: data.endDate ? new Date(data.endDate).toISOString() : null,
+      date: appointmentInstant(data.date),
+      endDate: data.endDate ? appointmentInstant(data.endDate) : null,
       caseId,
     };
 

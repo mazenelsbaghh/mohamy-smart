@@ -31,7 +31,7 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
  parseResult: parseWorkflowJobResult,
  caseId: caseId as string,
  stepType:'RulingAnalysisOperative',
- autoSubmit: true,
+ autoSubmit: !verdictAnalysis,
  inputJson: buildAnalysisInput(caseId ||'', selectedFacts),
  onHydrate: (parsed) => dispatch(hydrateRulingStep({ stepNumber: 1, result: parsed })),
  });
@@ -51,7 +51,7 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
  sidebar={verdictAnalysis ? (
  <>
  <AnalysisStageSidebarCard
- label="التهم المذكورة في النتيجة"
+ label="بنود الحكم"
  value={charges.length.toLocaleString('ar-EG')}
  valueClassName="text-5xl"
  />
@@ -72,7 +72,7 @@ const RulingStep1VerdictAnalysis = ({ nextStep, selectedFacts }: TRulingStep1Pro
   </AnalysisStageSectionCard>
 
   {charges.length > 0 && (
-  <AnalysisStageSectionCard label="التهم الموجهة">
+  <AnalysisStageSectionCard label="البنود محل الحكم">
   <div className="flex flex-wrap gap-2">
   {charges.map((charge, idx) => (
   <span key={idx} className="office-analysis-result-tag">

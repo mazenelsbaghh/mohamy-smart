@@ -1,7 +1,7 @@
 'use client'
 import Image from 'next/image';
 import './Header.css';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import MenuButton from '../ui/menuButton/MenuButton';
 import { IoArrowBackOutline } from "react-icons/io5";
 import logo from '../../../public/images/logo.png'
@@ -9,50 +9,61 @@ import logo from '../../../public/images/logo.png'
 
 const Header = () => {
     const [openNav, setOpenNav] = useState<boolean>(false);
+    const closeMenu = () => setOpenNav(false);
+    const menu = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!openNav) return;
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            setOpenNav(false);
+            menu.current?.querySelector('button')?.focus();
+        };
+        document.addEventListener('keydown', closeOnEscape);
+        return () => document.removeEventListener('keydown', closeOnEscape);
+    }, [openNav]);
+
     return (
-        <header className={`px-14 md:px-32  ${openNav && 'show-arrow'}`}>
-            <div className="logo">
-                <Image src={logo} alt='logo' priority />
-            </div>
+        <header className={`site-header ${openNav ? 'show-arrow' : ''}`}>
+            <a href="#hero-section" className="logo" onClick={closeMenu}>
+                <Image src={logo} alt="" priority />
+                <span>محامي سمارت</span>
+            </a>
 
             <nav className={`${openNav && 'open-nav'}`}>
                 <ul>
                     <li>
-                        <a href="#hero-section">الصفحة الرئيسية</a>
+                        <a onClick={closeMenu} href="#hero-section">الصفحة الرئيسية</a>
                     </li>
                     <li>
-                        <a href="#features-section">المميزات</a>
+                        <a onClick={closeMenu} href="#features-section">المميزات</a>
                     </li>
                     <li>
-                        <a href="/about">من نحن</a>
+                        <a onClick={closeMenu} href="/about">من نحن</a>
                     </li>
 
                     <li>
-                        <a href="#how-to-use-section">طريقة الاستخدام</a>
+                        <a onClick={closeMenu} href="#how-to-use-section">طريقة الاستخدام</a>
                     </li>
                     <li>
-                        <a href="#pricing-plans">الباقات</a>
+                        <a onClick={closeMenu} href="#pricing-plans">الباقات</a>
                     </li>
                     <li>
-                        <a href="#testimonials-section">اراء العملاء</a>
-                    </li>
-                    <li>
-                        <a href="#contact-section">تواصل معانا</a>
+                        <a onClick={closeMenu} href="#contact-section">تواصل معنا</a>
                     </li>
                 </ul>
             </nav>
 
             <div className='flex items-center gap-3'>
-                <div className="menu-button-box">
+                <div ref={menu} className="menu-button-box">
                     <MenuButton openNav={openNav} setOpenNav={setOpenNav} />
                 </div>
 
-                <a href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/login`} className='login-btn'>
+                <a onClick={closeMenu} href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/login`} className='login-btn'>
                     تسجيل الدخول
                 </a>
 
-                <a href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/sign-up`} className='main-btn'>
-                    سجل معانا
+                <a onClick={closeMenu} href={`${process.env.NEXT_PUBLIC_DASHBOARD_URL || 'https://localhost:5078'}/auth/sign-up`} className='main-btn'>
+                    إنشاء حساب
                     <IoArrowBackOutline aria-hidden="true" />
                 </a>
             </div>

@@ -1,6 +1,7 @@
+import { forgetSelection } from './selectionQueue';
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { useAppSelector } from './reduxHooks';
-import { parseCaseFacts } from '../components/analysisWorkflow/analysisFacts';
+import { FACT_CLARIFICATIONS_LABEL, parseCaseFacts } from '../components/analysisWorkflow/analysisFacts';
 
 type UseWorkflowFactsOptions = {
   workflowPrefix: string;
@@ -8,16 +9,17 @@ type UseWorkflowFactsOptions = {
   runId?: string | number | null;
 };
 
-type FactsScope = Pick<UseWorkflowFactsOptions, 'workflowPrefix' | 'caseId' | 'runId'>;
+type FactsScope = UseWorkflowFactsOptions & { owner?: string };
 
 type FactsSelection = {
   scope: FactsScope;
+  resetFromRunId?: FactsScope['runId'];
   facts: string[];
   selected: string[];
 };
 
 const storageKey = (scope: FactsScope, kind: 'selected' | 'known') =>
-  `${scope.workflowPrefix}_${kind}_facts_${scope.caseId}${scope.runId != null ? `_${scope.runId}` : ''}`;
+  `${scope.owner}:${scope.workflowPrefix}_${kind}_facts_${scope.caseId}${scope.runId != null ? `_${scope.runId}` : ''}`;
 
 function readFacts(key: string): string[] | null {
   try {
@@ -38,26 +40,27 @@ function persistSelection({ scope, facts, selected }: FactsSelection) {
   }
 }
 
-function isSameWorkflow(scope: FactsScope, workflowPrefix: string, caseId: string | undefined) {
-  return scope.workflowPrefix === workflowPrefix && scope.caseId === caseId;
+function isSameWorkflow(scope: FactsScope, workflowPrefix: string, caseId: string | undefined, owner?: string) {
+  return scope.owner === owner && scope.workflowPrefix === workflowPrefix && scope.caseId === caseId;
 }
 
 const emptyFacts: string[] = [];
 
 export function useWorkflowFacts({ workflowPrefix, caseId, runId }: UseWorkflowFactsOptions) {
+  const owner = useAppSelector(state => state.auth.user?.userId);
   const { singleCase } = useAppSelector((state) => state.cases);
   const sourceFacts = singleCase && String(singleCase.id) === caseId ? singleCase.facts ?? '' : undefined;
-  const lastScope = useRef<FactsScope>({ workflowPrefix, caseId, runId });
+  const lastScope = useRef<FactsScope>({ owner, workflowPrefix, caseId, runId });
   const [selection, setSelection] = useState<FactsSelection | null>(null);
 
   useEffect(() => {
     const previousScope = lastScope.current;
-    const retainedRunId = isSameWorkflow(previousScope, workflowPrefix, caseId) ? previousScope.runId : undefined;
-    const scope = { workflowPrefix, caseId, runId: runId ?? retainedRunId };
+    const retainedRunId = isSameWorkflow(previousScope, workflowPrefix, caseId, owner) ? previousScope.runId : undefined;
+    const scope = { owner, workflowPrefix, caseId, runId: runId ?? retainedRunId };
     lastScope.current = scope;
 
     // Wait for the matching case so a transient empty response cannot erase a saved selection.
-    if (!caseId || sourceFacts === undefined) return;
+    if (!owner || !caseId || sourceFacts === undefined) return;
 
     const facts = [...new Set(parseCaseFacts(sourceFacts))];
     const storedFacts = readFacts(storageKey(scope, 'known'));
@@ -65,14 +68,19 @@ export function useWorkflowFacts({ workflowPrefix, caseId, runId }: UseWorkflowF
 
     setSelection(previous => {
       // A review can start while the server is still assigning the draft its run ID.
-      const carryReview = previous && previous.scope.runId == null && scope.runId != null &&
-        storedFacts === null && storedSelection === null && isSameWorkflow(previous.scope, workflowPrefix, caseId);
-      const knownFacts = new Set(carryReview ? previous.facts : storedFacts ?? []);
+      const sameRun = String(previous?.scope.runId) === String(scope.runId);
+      const assigningRun = previous?.scope.runId == null && storedFacts === null && storedSelection === null;
+      const carryReview = previous && isSameWorkflow(previous.scope, workflowPrefix, caseId, owner)
+        && (sameRun || assigningRun);
       const savedSelection = new Set(carryReview ? previous.selected : storedSelection ?? []);
+      // A partial storage write must not bring explicitly excluded facts back.
+      const knownFacts = new Set(carryReview ? previous.facts : storedFacts ?? (storedSelection ? facts : []));
       const selected = facts.filter(fact => savedSelection.has(fact) || !knownFacts.has(fact));
-      return { scope, facts, selected };
+      const note = [...savedSelection].find(item => item.startsWith(FACT_CLARIFICATIONS_LABEL) && !facts.includes(item));
+      const unchanged = note && selected.length === savedSelection.size - 1 && selected.every(item => savedSelection.has(item));
+      return { scope, facts, selected: unchanged ? [...selected, note] : selected };
     });
-  }, [caseId, runId, sourceFacts, workflowPrefix]);
+  }, [caseId, runId, sourceFacts, workflowPrefix, owner]);
 
   useEffect(() => {
     if (selection) persistSelection(selection);
@@ -88,25 +96,38 @@ export function useWorkflowFacts({ workflowPrefix, caseId, runId }: UseWorkflowF
   const setSelectedFacts = useCallback((action: SetStateAction<string[]>) => {
     setSelection(previous => {
       if (!previous) return previous;
-      const selected = new Set(typeof action === 'function' ? action(previous.selected) : action);
-      return { ...previous, selected: previous.facts.filter(fact => selected.has(fact)) };
+      const requested = typeof action === 'function' ? action(previous.selected.filter(item => previous.facts.includes(item))) : action;
+      const selected = previous.facts.filter(fact => requested.includes(fact));
+      const note = requested.find(item => item.startsWith(FACT_CLARIFICATIONS_LABEL) && !previous.facts.includes(item));
+      return { ...previous, selected: note && selected.length ? [...selected, note] : selected };
     });
   }, []);
 
   const resetForNewRun = useCallback((newRunId: string | number) => {
-    const scope = { workflowPrefix, caseId, runId: newRunId };
+    const scope = { owner, workflowPrefix, caseId, runId: newRunId };
     lastScope.current = scope;
-    if (!caseId || sourceFacts === undefined) return;
+    // The two case-based workflows reuse the case ID when starting a new version.
+    if (owner && caseId && String(newRunId) === String(caseId)) {
+      const route = workflowPrefix === 'statement' ? 'preparing-statement-of-claims' : workflowPrefix;
+      forgetSelection('mohamy_clarify_facts_' + owner + '_' + newRunId + '_' + caseId + '_' + route);
+      try { localStorage.removeItem('mohamy_clarify_facts_' + owner + '_' + newRunId + '_' + caseId + '_' + route); }
+      catch { /* Storage is optional. */ }
+    }
+    if (!owner || !caseId || sourceFacts === undefined) return;
 
     const facts = [...new Set(parseCaseFacts(sourceFacts))];
-    setSelection({ scope, facts, selected: facts });
-  }, [caseId, sourceFacts, workflowPrefix]);
+    setSelection({ scope, facts, selected: facts, resetFromRunId: runId });
+  }, [caseId, runId, sourceFacts, workflowPrefix, owner]);
 
-  const visibleSelection = selection && isSameWorkflow(selection.scope, workflowPrefix, caseId)
+  // Never expose the previous draft's selection while the next run is loading.
+  const visibleSelection = selection && isSameWorkflow(selection.scope, workflowPrefix, caseId, owner)
+    // An explicit reset takes effect immediately, before the new route arrives.
+    && (runId == null || String(selection.scope.runId) === String(runId) || selection.resetFromRunId === runId)
     ? selection
     : null;
 
   return {
+    factsReady: visibleSelection !== null,
     caseFacts: visibleSelection?.facts ?? emptyFacts,
     setCaseFacts,
     selectedFacts: visibleSelection?.selected ?? emptyFacts,

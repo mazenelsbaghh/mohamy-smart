@@ -16,15 +16,14 @@ export type TReview = {
 };
 
 const fetchReviews = createAsyncThunk<
- TReview[],
- string | undefined,
+ { data: TReview[]; totalPages: number; totalRecords: number },
+ { pageNumber: number; search?: string; status?: string },
  { rejectValue: string }
 >("reviews/fetchReviews",
- async (status, thunkAPI) => {
+ async (params, thunkAPI) => {
  const { rejectWithValue } = thunkAPI;
  try {
- const params = status ? { status } : {};
- const res = await api.get<{ data: TReview[] }>(ADMIN_ROUTES.REVIEWS, { params });
+ const res = await api.get(ADMIN_ROUTES.REVIEWS, { params, signal: thunkAPI.signal });
  return res.data.data;
  } catch (error) {
  return rejectWithValue(axiosErrorHandler(error));

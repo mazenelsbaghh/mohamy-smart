@@ -23,8 +23,7 @@ namespace Lawyer.Controllers
 		private readonly IVirusScannerService _virusScanner;
 
 		// Mirrors CaseOcrService limits — controller-level fail-fast before we touch the service.
-		private const int MaxFileCount = 200;
-		private const long MaxFileBytes = 200L * 1024 * 1024; // 200MB
+		private readonly OcrLimits _limits;
 		private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
 		{
 			"image/jpeg",
@@ -33,8 +32,9 @@ namespace Lawyer.Controllers
 			"application/pdf"
 		};
 
-		public OcrController(ICaseOcrService aiService, IVirusScannerService virusScanner)
+		public OcrController(ICaseOcrService aiService, IVirusScannerService virusScanner, IConfiguration configuration)
 		{
+			_limits = OcrLimits.From(configuration);
 			_aiService = aiService;
 			_virusScanner = virusScanner;
 		}
@@ -62,34 +62,34 @@ namespace Lawyer.Controllers
 
 			logger.LogInformation("OCR request received: {Count} files, total={TotalBytes}b", images.Count, images.Sum(f => f.Length));
 
-			if (images.Count > MaxFileCount)
+			if (images.Count > _limits.MaxFiles)
 			{
-				logger.LogWarning("OCR rejected: file count {Count} exceeds max {Max}", images.Count, MaxFileCount);
-				return BadRequest($"الحد الأقصى لعدد الملفات هو {MaxFileCount}.");
+				logger.LogWarning("OCR rejected: file count {Count} exceeds max {Max}", images.Count, _limits.MaxFiles);
+				return BadRequest(_limits.FilesMessage);
 			}
 
 			foreach (var file in images)
 			{
 				if (file == null || file.Length == 0)
 				{
-					logger.LogWarning("OCR rejected: empty file detected. FileName={FileName}", file?.FileName);
+					logger.LogWarning("OCR rejected: empty file detected.");
 					return BadRequest("أحد الملفات المرفوعة فارغ.");
 				}
-				if (file.Length > MaxFileBytes)
+				if (file.Length > _limits.MaxFileBytes)
 				{
-					logger.LogWarning("OCR rejected: file too large. FileName={FileName}, Size={Size}b, Max={Max}b", file.FileName, file.Length, MaxFileBytes);
-					return BadRequest("حجم الملف كبير جداً. الحد الأقصى 200 ميجابايت لكل ملف.");
+					logger.LogWarning("OCR rejected: file too large. Size={Size}b, Max={Max}b", file.Length, _limits.MaxFileBytes);
+					return BadRequest(_limits.FileSizeMessage);
 				}
 				if (string.IsNullOrWhiteSpace(file.ContentType) || !AllowedContentTypes.Contains(file.ContentType))
 				{
-					logger.LogWarning("OCR rejected: unsupported content type. FileName={FileName}, ContentType={ContentType}", file.FileName, file.ContentType);
+					logger.LogWarning("OCR rejected: unsupported content type. ContentType={ContentType}", file.ContentType);
 					return BadRequest("نوع الملف غير مدعوم. الأنواع المسموحة: JPEG, PNG, WebP, PDF.");
 				}
 
 				var safe = await _virusScanner.IsSafeAsync(file, cancellationToken);
 				if (!safe)
 				{
-					logger.LogWarning("OCR rejected: virus detected. FileName={FileName}", file.FileName);
+					logger.LogWarning("OCR rejected: virus detected.");
 					return BadRequest("الملف يحتوي على محتوى ضار");
 				}
 			}

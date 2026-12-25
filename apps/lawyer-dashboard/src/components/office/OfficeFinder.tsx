@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { OfficePlaceholder } from '@mohamy/shared-ui/office';
+import { OfficeFinder as Finder } from '@mohamy/shared-ui/navigation';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Search, X } from 'lucide-react';
 import { useOfficeRecords } from '../../hooks/useOfficeRecords';
 import type { TCase } from '../../redux/cases/casesSlice';
 import type { TClient, TLegalContract } from '../../types/types';
-import './OfficeFinder.css';
 
+import { useOfficeData } from '../../hooks/useOfficeData';
 import { quickActions } from './quickActions';
 
 function FinderResults({ query, close }: { query: string; close: () => void }) {
+  const extra = useOfficeData<{name:string;detail:string;path:string}[]>('search?q='+encodeURIComponent(query.trim()),0)?.data;
   const cases = useOfficeRecords<TCase>('Case', query, 1, 4);
   const clients = useOfficeRecords<TClient>('Client', query, 1, 4);
   const contracts = useOfficeRecords<TLegalContract>('LegalContracts', query, 1, 4);
@@ -24,12 +25,24 @@ function FinderResults({ query, close }: { query: string; close: () => void }) {
     })) },
   ];
 
-  return <div aria-live="polite">{groups.map(({ title, base, records, rows }) =>
+  const searching = groups.some(group => group.records.loading === 'pending');
+  const complete = groups.every(group => group.records.loading === 'succeeded');
+  const visible = groups.filter(group => group.rows.length || group.records.loading === 'failed');
+
+  return <div aria-live="polite" data-complete={complete}>
+    {searching && <OfficePlaceholder variant="list" label="جارٍ البحث…" />}
+    {complete && !visible.length && !extra?.length && <div className="finder-message">
+      <strong>لا توجد نتائج</strong>
+      <p>جرّب جزءًا من اسم الموكل أو رقم القضية أو نوع العقد.</p>
+    </div>}
+    {!!extra?.length && <section><h2>ملفات المكتب</h2>
+      {extra.map(hit => <Link key={hit.path} to={hit.path} onClick={close}><strong>{hit.name}</strong><bdi>{hit.detail}</bdi></Link>)}
+    </section>}
+    {visible.map(({ title, base, records, rows }) =>
     <section key={base}>
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       {records.loading === 'failed' ? <button type="button" onClick={records.retry}>تعذّر البحث · أعد المحاولة</button>
-        : records.loading !== 'succeeded' ? <p>جارٍ البحث…</p>
-        : !rows.length ? <p>لا توجد نتائج</p> : rows.map(row =>
+        : rows.map(row =>
           <Link key={row.id} to={base + '/' + encodeURIComponent(row.id)} onClick={close}>
             <strong>{row.name}</strong><bdi>{row.detail}</bdi>
           </Link>)}
@@ -38,48 +51,18 @@ function FinderResults({ query, close }: { query: string; close: () => void }) {
 }
 
 export default function OfficeFinder({ compact = false }: { compact?: boolean }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [query, setQuery] = useState('');
-  const navigate = useNavigate();
   const { key } = useLocation();
-  const close = () => { dialog.current?.close(); setQuery(''); };
-  useEffect(close, [key]);
-
-  useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey)
-        || !trigger.current?.getClientRects().length || document.querySelector('[aria-modal="true"], dialog[open], .sidebar-box.open')) return;
-      if (event.code === 'KeyK') {
-        event.preventDefault();
-        trigger.current.click();
-      } else if (event.altKey && event.code === 'KeyA') {
-        event.preventDefault();
-        navigate('/agenda');
-      }
-    };
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, [navigate]);
-
-  return <>
-    <button type="button" ref={trigger} className="office-find-trigger" data-compact={compact}
-      aria-label="بحث في المكتب" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
-      onClick={() => dialog.current?.showModal()}>
-      <Search size={19} aria-hidden/>{!compact && <>بحث في المكتب <kbd dir="ltr">Ctrl K</kbd></>}
-    </button>
-    <dialog ref={dialog} className="office-finder" aria-label="بحث في المكتب" onClose={() => setQuery('')}>
-      <div className="finder-input">
-        <Search size={20} aria-hidden/>
-        <input type="search" autoFocus value={query} onChange={e => setQuery(e.target.value)}
-          aria-label="ابحث عن قضية أو موكل أو عقد" placeholder="ابحث عن قضية أو موكل أو عقد"/>
-        <button type="button" aria-label="إغلاق البحث" onClick={close}><X size={20}/></button>
-      </div>
-      {query.trim() ? <FinderResults query={query} close={close}/> : <section>
-        <h3>إجراءات سريعة</h3>
-        {quickActions.map(action => <Link key={action.url} to={action.url} onClick={close}>{action.name} ←</Link>)}
-        <Link to="/agenda" onClick={close}>الأجندة <kbd dir="ltr">Ctrl Alt A</kbd></Link>
-      </section>}
-    </dialog>
-  </>;
+  const navigate = useNavigate();
+  return (
+    <Finder compact={compact} locationKey={key} title="بحث في المكتب" placeholder="ابحث عن قضية أو موكل أو عقد"
+      onAgenda={() => navigate('/agenda')}>
+      {(query, close) => query ? <FinderResults query={query} close={close}/> : (
+        <section>
+          <h2>إجراءات سريعة</h2>
+          {quickActions.map(action => <Link key={action.url} to={action.url} onClick={close}><action.icon size={18} aria-hidden />{action.name}</Link>)}
+          <Link to="/agenda" onClick={close}>الأجندة <kbd dir="ltr">Ctrl Alt A</kbd></Link>
+        </section>
+      )}
+    </Finder>
+  );
 }

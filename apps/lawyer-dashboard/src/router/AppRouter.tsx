@@ -1,6 +1,8 @@
-import { BrowserRouter, Outlet, Route, Routes, useLocation, useSearchParams } from"react-router-dom";
+import { createBrowserRouter, Outlet, Route, RouterProvider, Routes, useLocation, useRouteError, useSearchParams } from"react-router-dom";
 import React, { Suspense } from"react";
-import { FullPageLoading, OfficeOpening, RouteLoading } from '../components/loading/RouteLoading';
+import { AccountOpening, FullPageLoading, OfficeOpening, RouteLoading } from '../components/loading/RouteLoading';
+import { useAppDispatch, useAppSelector } from '../hooks/reduxHooks';
+import thunkLogout from '../redux/auth/thunk/thunkLogout';
 import ProtectedRoute from"./ProtectedRoute";
 import PublicOnlyRoute from"./PublicOnlyRoute";
 import AuthLayout from '../pages/auth/AuthLayout';
@@ -8,10 +10,19 @@ import AuthLayout from '../pages/auth/AuthLayout';
 const CaseDetails = React.lazy(() => import("../pages/cases/CaseDetails"));
 
 const Layout = React.lazy(() => import("../layout/Layout"));
-const SignUp = React.lazy(() => import("../pages/auth/SignUp"));
-const Login = React.lazy(() => import("../pages/auth/Login"));
-const ForgotPassword = React.lazy(() => import("../pages/auth/ForgotPassword"));
-const VerifyPhone = React.lazy(() => import("../pages/auth/VerifyPhone"));
+// Fetch just the requested public page while /auth/me is being checked.
+function accountPage<T extends React.ComponentType>(path: string, load: () => Promise<{ default: T }>) {
+  const current = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+  if (current === '/auth/' + path || (current === '/auth' && path === 'sign-up')) {
+    void load().catch(() => { /* React.lazy handles chunk errors on render. */ });
+  }
+  return React.lazy(load);
+}
+
+const SignUp = accountPage('sign-up', () => import('../pages/auth/SignUp'));
+const Login = accountPage('login', () => import('../pages/auth/Login'));
+const ForgotPassword = accountPage('forgot-password', () => import('../pages/auth/ForgotPassword'));
+const VerifyPhone = accountPage('verify-phone', () => import('../pages/auth/VerifyPhone'));
 const PrivacyPolicy = React.lazy(() => import("../pages/auth/PrivacyPolicy"));
 const TermsConditions = React.lazy(() => import("../pages/auth/TermsConditions"));
 const Home = React.lazy(() => import("../pages/home/Home"));
@@ -28,6 +39,7 @@ const DocumentSelection = React.lazy(() => import("../pages/cases/subPagesCases/
 const WorkflowSnapshotPreview = React.lazy(() => import("../pages/cases/subPagesCases/analysis/WorkflowSnapshotPreview"));
 const DefenseMemoPage = React.lazy(() => import("../pages/cases/subPagesCases/analysis/defenseMemoPage/DefenseMemoPage"));
 const PreparingStatementOfClaims = React.lazy(() => import("../pages/cases/subPagesCases/analysis/preparingStatementOfClaims/PreparingStatementOfClaims"));
+const OfficeBoardPage = React.lazy(() => import("../pages/office/OfficeBoardPage"));
 const AgendaPage = React.lazy(() => import("../pages/agenda/AgendaPage"));
 const Subscription = React.lazy(() => import("../pages/subscription/Subscription"));
 const AppealBriefPage = React.lazy(() => import("../pages/cases/subPagesCases/analysis/appealBrief/AppealBriefPage"));
@@ -54,33 +66,35 @@ function WorkflowDocumentOutlet() {
  return <WorkflowSnapshotPreview key={pathname + '?' + snapshotId} snapshotId={snapshotId} />;
 }
 
-const AppRouter = () => {
- React.useLayoutEffect(() => {
-   document.documentElement.removeAttribute('data-office-starting');
-   document.documentElement.removeAttribute('data-account-starting');
- }, []);
-
- return (
- <BrowserRouter>
- <Suspense fallback={<FullPageLoading />}>
+const AppRoutes = () => {
+ const logoutState = useAppSelector(state => state.auth.logoutState);
+ const dispatch = useAppDispatch();
+ return logoutState !== 'idle' ? (
+   <AuthLayout variant="login">
+     {logoutState === 'pending' ? <p role="status">جارٍ تسجيل الخروج…</p> : <>
+       <p role="alert">تعذّر تأكيد تسجيل الخروج. تحقق من الاتصال وأعد المحاولة.</p>
+       <button type="button" className="cta" onClick={() => dispatch(thunkLogout())}>إعادة محاولة تسجيل الخروج</button>
+     </>}
+   </AuthLayout>
+ ) : <Suspense fallback={<FullPageLoading />}>
  <Routes>
  <Route element={<PublicOnlyRoute />}>
- <Route path="/auth">
+ <Route path="/auth" element={<Suspense fallback={<AccountOpening />}><Outlet /></Suspense>}>
   <Route element={<AuthLayout variant="signup" />}>
-   <Route index element={<Suspense fallback={<RouteLoading />}><SignUp /></Suspense>} />
-   <Route path="sign-up" element={<Suspense fallback={<RouteLoading />}><SignUp /></Suspense>} />
+   <Route index element={<SignUp />} />
+   <Route path="sign-up" element={<SignUp />} />
   </Route>
   <Route element={<AuthLayout variant="login" />}>
-   <Route path="login" element={<Suspense fallback={<RouteLoading />}><Login /></Suspense>} />
+   <Route path="login" element={<Login />} />
   </Route>
   <Route element={<AuthLayout variant="recovery" />}>
-   <Route path="verify-phone" element={<Suspense fallback={<RouteLoading />}><VerifyPhone /></Suspense>} />
-   <Route path="forgot-password" element={<Suspense fallback={<RouteLoading />}><ForgotPassword /></Suspense>} />
+   <Route path="verify-phone" element={<VerifyPhone />} />
+   <Route path="forgot-password" element={<ForgotPassword />} />
   </Route>
+ </Route>
  </Route>
  <Route path="/privacy-policy" element={<Suspense fallback={<FullPageLoading />}><PrivacyPolicy /></Suspense>} />
  <Route path="/terms-conditions" element={<Suspense fallback={<FullPageLoading />}><TermsConditions /></Suspense>} />
- </Route>
 
  {/* Dev-only skeleton preview for Boneyard CLI */}
  {import.meta.env.DEV && (
@@ -119,6 +133,7 @@ const AppRouter = () => {
  <Route path="/legal-library/internal-regulations" element={<Suspense fallback={<RouteLoading />}><InternalRegulationsPage /></Suspense>} />
  <Route path="/process-server-papers" element={<Suspense fallback={<RouteLoading />}><ProcessServerPapersPage /></Suspense>} />
 
+ <Route path="/office" element={<Suspense fallback={<RouteLoading />}><OfficeBoardPage /></Suspense>} />
  <Route path="/agenda" element={<Suspense fallback={<RouteLoading />}><AgendaPage /></Suspense>} />
  <Route path="/agenda/:id" element={<Suspense fallback={<RouteLoading />}><AgendaPage /></Suspense>} />
 
@@ -133,9 +148,17 @@ const AppRouter = () => {
  </Route>
 
  </Routes>
- </Suspense>
- </BrowserRouter>
- );
+ </Suspense>;
 };
+
+// Hand render errors to the app's own error screen instead of the router's default one.
+function RouteFailure(): never {
+ throw useRouteError();
+}
+
+// A data router is what lets LeaveGuard hold back links and the back button while work is unsaved.
+const router = createBrowserRouter([{ path: '*', element: <AppRoutes />, errorElement: <RouteFailure /> }]);
+
+const AppRouter = () => <RouterProvider router={router} />;
 
 export default AppRouter;

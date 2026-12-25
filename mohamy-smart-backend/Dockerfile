@@ -2,14 +2,14 @@ FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
 WORKDIR /src
 
 COPY Lawyer.sln .
-COPY Lawyer/Lawyer.csproj Lawyer/
-COPY Lawyer.Application/Lawyer.Application.csproj Lawyer.Application/
-COPY Lawyer.Core/Lawyer.Core.csproj Lawyer.Core/
-COPY Lawyer.Infrastructure/Lawyer.Infrastructure.csproj Lawyer.Infrastructure/
-RUN dotnet restore Lawyer/Lawyer.csproj
+COPY Lawyer/Lawyer.csproj Lawyer/packages.lock.json Lawyer/
+COPY Lawyer.Application/Lawyer.Application.csproj Lawyer.Application/packages.lock.json Lawyer.Application/
+COPY Lawyer.Core/Lawyer.Core.csproj Lawyer.Core/packages.lock.json Lawyer.Core/
+COPY Lawyer.Infrastructure/Lawyer.Infrastructure.csproj Lawyer.Infrastructure/packages.lock.json Lawyer.Infrastructure/
+RUN dotnet restore Lawyer/Lawyer.csproj --locked-mode
 
 COPY . .
-RUN dotnet publish Lawyer/Lawyer.csproj -c Release -o /app/publish
+RUN dotnet publish Lawyer/Lawyer.csproj --no-restore -c Release -o /app/publish
 
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime
 WORKDIR /app

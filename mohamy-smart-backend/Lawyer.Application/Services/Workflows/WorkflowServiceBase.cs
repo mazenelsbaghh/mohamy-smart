@@ -74,6 +74,9 @@ namespace Lawyer.Application.Services.Workflows
                 }
 
                 var activeWorkflows = await GetWorkflowsToArchiveBeforeNewRunAsync(caseId, lawyerId, ct);
+                if (!await WorkflowPlan.ArchiveAsync(_unitOfWork, caseId, GetWorkflowTypeName(), ct))
+                    return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.Conflict,
+                        "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل فتح نسخة جديدة.");
 
                 foreach (var wf in activeWorkflows)
                 {
@@ -200,6 +203,9 @@ namespace Lawyer.Application.Services.Workflows
                 if (!string.Equals(snapshot.WorkflowType, GetWorkflowTypeName(), StringComparison.OrdinalIgnoreCase))
                     return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.BadRequest, "نوع النسخة لا يطابق مسار العمل");
 
+                if (!await WorkflowPlan.ArchiveAsync(_unitOfWork, caseId, GetWorkflowTypeName(), ct))
+                    return Result<Dtos.Workflows.WorkflowStartNewResponseDto>.Error(HttpStatusCode.Conflict,
+                        "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل استعادة النسخة.");
                 var activeWorkflows = await GetInProgressWorkflowsToArchiveAsync(caseId, lawyerId, ct);
 
                 foreach (var wf in activeWorkflows)
@@ -504,6 +510,9 @@ namespace Lawyer.Application.Services.Workflows
                 if (workflow.LawyerId != lawyerId) return Result<bool>.Error(HttpStatusCode.Forbidden, "ليس لديك صلاحية");
                 if (workflow.Status != WorkflowStatus.InProgress) return Result<bool>.Error(HttpStatusCode.BadRequest, "لا يمكن ترك سير عمل ليس قيد التقدم");
 
+                if (!await WorkflowPlan.ArchiveAsync(_unitOfWork, workflow.CaseId, GetWorkflowTypeName(), ct))
+                    return Result<bool>.Error(HttpStatusCode.Conflict, "ألغِ التشغيل التلقائي وانتظر إنهاء الطلب الحالي قبل ترك المسار.");
+
                 // Snapshot all step outputs before abandoning so the lawyer can restore later.
                 var outputs = new Dictionary<string, object?>();
                 for (int step = 1; step <= workflow.TotalSteps; step++)
@@ -564,7 +573,8 @@ namespace Lawyer.Application.Services.Workflows
                 var aiResult = await _aiProviderFactory.GetProvider().SendChatCompletionAsync(
                     systemPrompt,
                     userPrompt,
-                    AIRequestOptions.ForAnalysis with { Model = model, StepType = stepType },
+                    AIRequestOptions.ForAnalysis with { Model = model, StepType = stepType,
+                        KnowledgeQuery = $"{caseEntity.CaseType?.Title}\n{ReadWorkflowInput(input).Facts ?? caseEntity.Facts}" },
                     ct);
 
                 if (!aiResult.Succeeded || aiResult.Data == null || string.IsNullOrWhiteSpace(aiResult.Data.Content)) return Result<object>.Error(HttpStatusCode.InternalServerError, $"فشل في تنفيذ الخطوة {stepNumber}");
@@ -585,6 +595,7 @@ namespace Lawyer.Application.Services.Workflows
                 object validatedOutput;
                 try
                 {
+                    cleanedJson = WorkflowEvidence.Check(stepType, cleanedJson, ReadWorkflowInput(input).Facts ?? caseEntity.Facts ?? "");
                     validatedOutput = StepOutputSchemas.Normalize((int)GetStepType(stepNumber), cleanedJson, GetWorkflowTypeName());
                 }
                 catch (SchemaValidationException svex)
@@ -623,7 +634,12 @@ namespace Lawyer.Application.Services.Workflows
 
                 workflow.UpdatedAt = DateTime.UtcNow;
 
-                workflow.LastCompletedStep = Math.Max(workflow.LastCompletedStep, stepNumber);
+                workflow.LastCompletedStep = stepNumber < originalStep ? stepNumber : Math.Max(workflow.LastCompletedStep, stepNumber);
+                if (stepNumber < originalStep)
+                {
+                    workflow.CurrentAccessibleStep = stepNumber;
+                    workflow.CurrentStep = stepNumber;
+                }
                 workflow.CurrentStep = Math.Max(workflow.CurrentStep, Math.Min(stepNumber + 1, TotalSteps));
 
                 if (stepNumber == TotalSteps)
@@ -661,6 +677,8 @@ namespace Lawyer.Application.Services.Workflows
                 if (workflow.LawyerId != lawyerId) return Result<object>.Error(HttpStatusCode.Forbidden, "ليس لديك صلاحية");
                 if (stepNumber < 1 || stepNumber > TotalSteps) return Result<object>.Error(HttpStatusCode.BadRequest, "رقم خطوة غير صالح");
 
+                if (workflow.Status == WorkflowStatus.Abandoned)
+                    return Result<object>.Error(HttpStatusCode.Conflict, "هذه النسخة مؤرشفة للقراءة فقط.");
                 workflow.SetStepOutput(stepNumber, editedOutputJson);
                 workflow.UpdatedAt = DateTime.UtcNow;
                 
@@ -688,6 +706,8 @@ namespace Lawyer.Application.Services.Workflows
                 var workflow = await _unitOfWork.Repository<TWorkflow>().FirstOrDefaultAsync(x => x.Id == workflowId, ct);
                 if (workflow == null) return Result<object>.Error(HttpStatusCode.NotFound, "سير العمل غير موجود");
                 if (workflow.LawyerId != lawyerId) return Result<object>.Error(HttpStatusCode.Forbidden, "ليس لديك صلاحية");
+                if (workflow.Status == WorkflowStatus.Abandoned)
+                    return Result<object>.Error(HttpStatusCode.Conflict, "هذه النسخة مؤرشفة للقراءة فقط.");
                 if (request.StepIndex < 1 || request.StepIndex > TotalSteps) return Result<object>.Error(HttpStatusCode.BadRequest, "رقم خطوة غير صالح");
 
                 string payloadJson = request.Payload is string str ? str : JsonSerializer.Serialize(request.Payload, Common.JsonOptions.Serialize);
@@ -740,9 +760,10 @@ namespace Lawyer.Application.Services.Workflows
 
         protected virtual string BuildStepSpecificUserPrompt(TWorkflow workflow, Case caseEntity, int stepNumber, string? input)
         {
-            var caseContext = BuildCaseContext(caseEntity, caseEntity.CaseType?.Title);
+            var (facts, additional) = AnalysisHelpers.ReadWorkflowInput(input);
+            var caseContext = AnalysisHelpers.BuildCaseContext(caseEntity, caseEntity.CaseType?.Title, facts);
             var previousSteps = BuildPreviousStepsContext(workflow, stepNumber);
-            return $"--- بيانات القضية الكاملة ---\n{caseContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات إضافية ---\n{(string.IsNullOrWhiteSpace(input) ? "لا يوجد" : input)}";
+            return $"--- بيانات القضية المعتمدة ---\n{caseContext}\n\n--- نواتج المراحل السابقة ---\n{previousSteps}\n\n--- مدخلات إضافية ---\n{additional}";
         }
     }
 }

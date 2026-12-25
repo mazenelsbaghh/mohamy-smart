@@ -71,7 +71,7 @@ namespace Lawyer.Application.Services
                     .FirstOrDefaultAsync(ct);
 
                 var modelGroups = await query
-                    .Where(r => r.Provider == "Gemini" && r.AiStepType != AiStepType.Ocr)
+                    .Where(r => (r.Provider == "Gemini" || r.Provider == "OpenAI") && r.AiStepType != AiStepType.Ocr)
                     .GroupBy(r => r.ModelIdentifier)
                     .Select(g => new
                     {
@@ -102,8 +102,8 @@ namespace Lawyer.Application.Services
 
                 if (from.HasValue)
                     pointQuery = pointQuery.Where(t => t.CreatedAt >= from.Value);
-                if (to.HasValue)
-                    pointQuery = pointQuery.Where(t => t.CreatedAt <= to.Value);
+                if (EndExclusive(to) is { } end)
+                    pointQuery = pointQuery.Where(t => t.CreatedAt < end);
 
                 var pointGroups = await pointQuery
                     .GroupBy(t => t.TransactionType)
@@ -141,7 +141,7 @@ namespace Lawyer.Application.Services
             }
         }
 
-        public async Task<Result<PagedResponse<LawyerUsageDto>>> GetLawyerUsageAsync(int pageNumber, int pageSize, DateTime? from, DateTime? to, CancellationToken ct)
+        public async Task<Result<PagedResponse<LawyerUsageDto>>> GetLawyerUsageAsync(int pageNumber, int pageSize, DateTime? from, DateTime? to, CancellationToken ct, string? search = null)
         {
             try
             {
@@ -192,7 +192,9 @@ namespace Lawyer.Application.Services
                             OcrRequests = ocrRecs.Count
                         };
                     })
+                    .Where(l => string.IsNullOrWhiteSpace(search) || l.LawyerName.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(l => l.TotalCostUsd)
+                    .ThenBy(l => l.LawyerId)
                     .ToList();
 
                 var totalRecords = lawyerGroups.Count;
@@ -433,7 +435,7 @@ namespace Lawyer.Application.Services
         {
             try
             {
-                var query = BuildQuery(from, to).Where(r => r.Provider == "Gemini" && r.AiStepType != AiStepType.Ocr);
+                var query = BuildQuery(from, to).Where(r => (r.Provider == "Gemini" || r.Provider == "OpenAI") && r.AiStepType != AiStepType.Ocr);
 
                 var stats = await query
                     .GroupBy(r => r.ModelIdentifier)
@@ -447,7 +449,7 @@ namespace Lawyer.Application.Services
                     })
                     .ToDictionaryAsync(g => g.ModelIdentifier, ct);
 
-                var result = AllModelIdentifiers
+                var result = AllModelIdentifiers.Union(stats.Keys)
                     .Select(identifier =>
                     {
                         stats.TryGetValue(identifier, out var modelStats);
@@ -474,6 +476,14 @@ namespace Lawyer.Application.Services
             }
         }
 
+        // Date inputs represent full UTC report days. Explicit timestamps retain their inclusive cutoff.
+        private static DateTime? EndExclusive(DateTime? to)
+        {
+            if (to is not { } end || end == DateTime.MaxValue) return null;
+            if (end.TimeOfDay != TimeSpan.Zero || end.Kind != DateTimeKind.Unspecified) return end.AddTicks(1);
+            return end.Date == DateTime.MaxValue.Date ? null : end.AddDays(1);
+        }
+
         private IQueryable<AiUsageRecord> BuildQuery(DateTime? from, DateTime? to)
         {
             var query = _unitOfWork.Repository<AiUsageRecord>()
@@ -483,8 +493,8 @@ namespace Lawyer.Application.Services
             if (from.HasValue)
                 query = query.Where(r => r.CreatedAt >= from.Value);
 
-            if (to.HasValue)
-                query = query.Where(r => r.CreatedAt <= to.Value);
+            if (EndExclusive(to) is { } end)
+                query = query.Where(r => r.CreatedAt < end);
 
             return query;
         }

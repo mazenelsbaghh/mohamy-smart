@@ -43,7 +43,7 @@ const WarningStep2LegalWarningBodyDraft = ({ nextStep, selectedFacts }: TWarning
  : null;
 
  const isReadOnly = useAppSelector(s => s.legalWarning.isReadOnly);
- const { text, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
+ const { text, recovery, changeText, isSaving, saveFailed, retrySave } = useAnalysisDraftText(
    workflowId, warningDraft?.warningBody, async value => {
      if (!workflowId || !warningDraft) return;
      await dispatch(legalWarningThunks.saveDraftStep({
@@ -111,10 +111,10 @@ const WarningStep2LegalWarningBodyDraft = ({ nextStep, selectedFacts }: TWarning
  label={isSaving ? 'جارٍ الحفظ…' : 'النقاط المستخرجة'}
  value={warningDraft?.keyPoints?.length ?? 0}
  valueClassName="text-5xl"
- description={lastSaved ? `آخر حفظ ${lastSaved}` :"تمت صياغة متن الإنذار. يمكنك الانتقال لتجميع الوثيقة النهائية."}
+ description={lastSaved ? `آخر حفظ ${lastSaved}` :"طابق نص الإنذار مع النقاط الرئيسية."}
  />
  <AnalysisStageActionButton
- label="الانتقال للإنذار النهائي"
+ label="انتقل للإنذار النهائي"
  icon={IoArrowBackOutline}
  onClick={nextStep}
  disabled={!canAdvance}
@@ -122,7 +122,7 @@ const WarningStep2LegalWarningBodyDraft = ({ nextStep, selectedFacts }: TWarning
  </>
  }
  >
- <AnalysisStageTextEditor label="متن الإنذار" value={text} readOnly={isReadOnly || !workflowId}
+ <AnalysisStageTextEditor recovery={recovery} label="متن الإنذار" value={text} readOnly={isReadOnly || !workflowId}
    saveFailed={saveFailed} onChange={changeText} retrySave={retrySave} />
 
 	 {(warningDraft?.keyPoints ?? []).length > 0 && (

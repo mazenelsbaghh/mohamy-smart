@@ -1,4 +1,4 @@
-import './Buttons.css';
+import '../OfficeControls.css';
 import { Button } from "@heroui/react";
 
 
@@ -19,14 +19,10 @@ type TCustomButton = {
 }
 
 const CustomButton = ({ type, text = 'العنوان', radius, variant, size, startContent, endContent, color = 'primary', isDisabled, isLoading, fullWidth, onClick }: TCustomButton) => {
-    const customStyle = color === 'primary' && (!variant || variant === 'solid') 
-        ? { backgroundColor: 'var(--main-color)', color: '#ffffff' } 
-        : undefined;
-
+    const primary = color === 'primary' && (!variant || variant === 'solid');
     return (
         <Button 
-            className={`font-medium ${customStyle ? 'custom-btn-primary' : ''}`}
-            style={customStyle}
+            className={primary ? 'office-primary' : 'font-medium'}
             color={color}
             type={type}
             radius={radius}

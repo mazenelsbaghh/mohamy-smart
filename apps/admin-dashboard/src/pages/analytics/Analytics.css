@@ -1,0 +1,18 @@
+.report-group {margin-top:24px}
+.report-group>p {color:var(--office-muted);margin:4px 0 12px}
+.report-metrics {display:flex;flex-wrap:wrap}
+.report-metrics button {flex:1 1 160px;padding:16px 20px;text-align:start;border-inline-end:1px solid var(--office-line);border-bottom:3px solid transparent}
+.report-metrics button:hover,.report-metrics button[aria-expanded=true] {background:var(--office-soft)}
+.report-metrics button[aria-expanded=true] {border-bottom-color:var(--office-accent)}
+.report-metrics strong {display:block;margin-top:4px;font-size:24px;font-weight:800}
+.report-details,.cohorts details {padding:14px 20px;border-top:1px solid var(--office-line)}
+.report-details>p {margin:5px 0 12px;color:var(--office-muted)}
+.report-details>a,.cohorts dl div {display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--office-line);padding:10px 0}
+.report-details>a:hover {color:var(--positive);text-decoration:underline}
+.cohorts details[open] {background:var(--office-soft)}
+.cohorts dd {font-weight:700}
+@media(max-width:680px){
+  .report-metrics button {display:flex;flex:1 0 100%;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--office-line)}
+  .report-metrics strong {font-size:18px;flex-shrink:0}
+  .report-details,.cohorts details {padding:10px 14px}
+}

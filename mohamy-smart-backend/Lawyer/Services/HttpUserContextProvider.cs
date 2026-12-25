@@ -23,6 +23,7 @@ namespace Lawyer.Services
             return new UserContext
             {
                 UserId = userId,
+                SessionId = Guid.TryParse(user?.FindFirst(UserContext.SessionClaim)?.Value, out var sessionId) ? sessionId : null,
                 IsAdmin = user?.IsInRole("Admin") ?? false,
                 IsLawyer = user?.IsInRole("Lawyer") ?? false,
                 ClientIp = _httpContextAccessor.HttpContext?.Connection?.RemoteIpAddress?.ToString()

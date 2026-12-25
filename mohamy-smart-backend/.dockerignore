@@ -12,3 +12,8 @@ tmpclaude-*
 **/Logs/
 **/appsettings.Development.json
 **/.env*
+
+**/.local/
+**/Library/
+**/*.pubxml
+**/appsettings.Production.json

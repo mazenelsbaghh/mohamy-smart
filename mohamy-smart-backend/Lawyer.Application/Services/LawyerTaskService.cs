@@ -104,7 +104,7 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<LawyerTaskDto>> UpdateAsync(Guid id, UpdateLawyerTaskDto dto, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken)
 		{
-			var entity = await _unitOfWork.Repository<LawyerTask>().FirstOrDefaultAsync(x => x.Id == id);
+			var entity = await _unitOfWork.Repository<LawyerTask>().FirstOrDefaultTrackedAsync(x => x.Id == id, cancellationToken);
 			if (entity == null)
 				return ApiExceptionResponse.NotFound<LawyerTaskDto>("Task not found");
 
@@ -118,7 +118,6 @@ namespace Lawyer.Application.Services
 			entity.Notes = dto.Notes;
 			entity.IsActive = dto.IsActive;
 
-			await _unitOfWork.Repository<LawyerTask>().Update(entity);
 			await _unitOfWork.SaveChangesAsync(cancellationToken);
 
 			_logger.LogInformation("LawyerTask updated: {Id}", entity.Id);
@@ -128,7 +127,7 @@ namespace Lawyer.Application.Services
 
 		public async Task<Result<bool>> DeleteAsync(Guid id, bool isLawyer, Guid lawyerId, CancellationToken cancellationToken)
 		{
-			var entity = await _unitOfWork.Repository<LawyerTask>().FirstOrDefaultAsync(x => x.Id == id);
+			var entity = await _unitOfWork.Repository<LawyerTask>().FirstOrDefaultTrackedAsync(x => x.Id == id, cancellationToken);
 			if (entity == null)
 				return ApiExceptionResponse.NotFound<bool>("Task not found");
 
@@ -158,7 +157,7 @@ namespace Lawyer.Application.Services
 				.Where(x => x.LawyerId == resolvedLawyerId
 					&& x.Date >= start
 					&& x.Date < end
-					&& x.IsActive)
+					&& x.IsActive && x.CompletedAt == null)
 				.OrderBy(x => x.Date)
 				.ThenBy(x => x.Time)
 				.Select(x => new LawyerTaskDto

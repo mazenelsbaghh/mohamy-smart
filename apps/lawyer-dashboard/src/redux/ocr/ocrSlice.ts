@@ -227,7 +227,7 @@ const ocrSlice = createSlice({
    return { ...initialState, ...loadPersistedOcr(ownerId), ownerId };
  })
  .addMatcher(action => action.type === 'auth/logOut' || action.type === thunkLogout.pending.type ||
-   action.type === thunkAuthMe.rejected.type, () => initialState);
+   (thunkAuthMe.rejected.match(action) && Boolean(action.payload?.signedOut)), () => initialState);
  },
 });
 

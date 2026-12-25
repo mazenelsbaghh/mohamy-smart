@@ -34,7 +34,5 @@ namespace Lawyer.Application.IServices
 		Task<Result<bool>> VerifyAccountOtpAsync(Guid userId, VerifyAccountOtpDto dto, CancellationToken cancellationToken);
 		Task<Result<string>> RequestChangePhoneAsync(Guid userId, ChangePhoneRequestDto dto, CancellationToken cancellationToken);
 		Task<Result<string>> VerifyChangePhoneAsync(Guid userId, ChangePhoneVerifyDto dto, CancellationToken cancellationToken);
-		Task<bool> LogoutAsync(string userId);
-		Task<bool> LogoutAllDevicesAsync(string userId);
 	}
 }

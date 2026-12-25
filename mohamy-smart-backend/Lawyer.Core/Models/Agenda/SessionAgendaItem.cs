@@ -8,6 +8,7 @@ namespace Lawyer.Core.Models.Agenda
         [JsonPropertyName("type")]
         public override string ItemType => "Session";
         
+        [System.ComponentModel.DataAnnotations.MaxLength(1200)] public string? Outcome { get; set; }
         public string SessionType { get; set; } = string.Empty;
         public string CourtName { get; set; } = string.Empty;
         

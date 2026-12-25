@@ -214,6 +214,27 @@ namespace Lawyer.Controllers
             return CreateResponse(result);
         }
 
+        // ── Admin second factor (authenticator app) ───────────────────────────
+        [HttpGet("admin/two-factor")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetTwoFactor() =>
+            CreateResponse(await _service.GetAdminTwoFactorAsync(GetUserId()));
+
+        [HttpPost("admin/two-factor/setup")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SetupTwoFactor() =>
+            CreateResponse(await _service.StartAdminTwoFactorAsync(GetUserId()));
+
+        [HttpPost("admin/two-factor/enable")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> EnableTwoFactor([FromBody] TwoFactorCodeDto model) =>
+            CreateResponse(await _service.SetAdminTwoFactorAsync(GetUserId(), true, model.Code));
+
+        [HttpPost("admin/two-factor/disable")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> DisableTwoFactor([FromBody] TwoFactorCodeDto model) =>
+            CreateResponse(await _service.SetAdminTwoFactorAsync(GetUserId(), false, model.Code));
+
         // ── OTP / Password Recovery (all exempt — unauthenticated flows) ──────
 
         /// <summary>Send or resend phone verification OTP after registration.</summary>
