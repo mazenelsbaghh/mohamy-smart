@@ -721,6 +721,8 @@ def archive_scans(b, root):
     skipped = []
     records = [("قانون", *r) for r in listed(home)] + [("لائحة", *r) for r in listed(home, "regulations")]
     for kind, address, name, number, year in records:
+        fixed = RULES.get("msh-" + name_of(address), {})  # the archive's index misnumbers some records
+        number, year = fixed.get("number", number), fixed.get("year", year)
         file = next((f for f in (home / "files").glob(name_of(address) + ".*") if f.suffix != ".html"), None)
         if not file or not number or not year or b.held(number, year, kind, name):
             continue
