@@ -8,8 +8,43 @@ TENS = {"عشر": 10, "عشره": 10, **{stem + end: n for stem, n in (("عشر"
 MARK = re.compile(
     r"(?P<lead>^|\n|[.:؛،)\]]|\s)(?P<all>[ \t]*[\(\[«\"•*\-–]*[ \t]*(?:(?P<al>ال)?ماد[ةه]|(?<=\n)ادة)\s{0,3}(?:رقم)?[ \t]*[\(\[\-–:]*\s{0,3}"
     r"(?:(?P<num>\d{1,4})|(?P<word>(?:ال)?[ء-ي]+(?:[ \t]+(?:و?ال)?(?:عشر(?:[ةه]|ون|ين)?|ثلاث(?:ون|ين)|[أا]ربع(?:ون|ين)|خمس(?:ون|ين)|ست(?:ون|ين)|سبع(?:ون|ين)|ثمان(?:ون|ين)|تسع(?:ون|ين))(?![ء-ي]))?))"
-    r"(?P<bis>[ \t]*[\(\[]?[ \t]*مكرر[اً]*(?:[ \t]*[\(\[]?[ \t]*(?:\d{1,2}|[أ-ي])(?=[\s\)\]:\-–.])[ \t]*[\)\]]?)?)?[ \t]*[\)\]»\"]*)"
+    r"(?P<bis>[ \t]*(?:[\)\]][ \t]*)?[\(\[][ \t]*مكرر[اً]*[ \t]*[—–\-/][ \t]*(?:\d{1,2}|[أ-ي])[ \t]*[\)\]]"  # (مكررا — 2)
+    r"|[ \t]*(?:[\)\]»][ \t]*)?[\(\[]?[ \t]*مكرر[اً]*(?:"  # مادة 3 مكررا، مادة (3) مكررا
+    r"[ \t]*[\(\[]?[ \t]*(?:\d{1,2}|[أ-يﻫ])(?=[\s\)\]:\-–.]|/ ?فقر)[ \t]*[\)\]]?"  # مكررا (2)
+    r"|[ \t]*[\(\[]?[ \t]*[“”\"«][ \t]*(?:\d{1,2}|[أ-يﻫ])[ \t]*[“”\"»](?=[\s\)\]:])[ \t]*[\)\]]?"  # مكررًا “أ”
+    r"|[ \t]*/[ \t]*(?:\d{1,2}|[أ-يﻫ])(?=[\s\)\]:])[ \t]*[\)\]]?"  # مكررًا/أ
+    r"|[ \t]+(?:ثاني|ثالث|رابع|خامس)[اً]+(?=[ \t]*[\)\]:\-–.\n])"  # مكررا ثانيا
+    r")?)?[ \t]*[\)\]»\"]*)"
 )
+
+
+LOOSE = "مقطع"
+# A sentence is never complete after one of these: what follows is a reference («المنصوص عليها فى \n المادة 23»), not a heading.
+UNFINISHED = re.compile(r"(?<![ء-ي])(?:من|ف[يى]|[إا]ل[يى]|عل[يى]|عن|(?:ف[يى] )?نهاية|[بل][أا]حكام|[بل]حكم|لنص|بموجب|بمقتضى)\s*$")
+
+
+def bis_name(bis):
+    """" مكررا 2" for every way of printing it: (مكررا — 2), مكررا (2), مكررا "2", مكررا/2."""
+    return " " + " ".join(re.sub(r"[^ء-ي\u064b-\u0652\d]", " ", bis.replace("ﻫ", "ه")).split()) if bis else ""
+
+
+def number_once(rows):
+    """Rows as {name: text}. When one name has two different texts, the longer keeps it. The other is kept as a passage
+    whose article must be checked in the original, because a repeated number means that a part of the law was not told apart."""
+    letters = lambda t: re.sub("[^ء-ي]", "", t)
+    result, others = {}, {}
+    for name, body in rows:
+        if name in result:
+            short, long = sorted((result[name], body), key=len)
+            result[name] = long
+            if len(letters(short)) > 40 and letters(short)[:60] not in letters(long):
+                others.setdefault(name, {})[letters(short)] = short
+        else:
+            result[name] = body
+    for name, texts in others.items():
+        for i, body in enumerate(texts.values(), 2):
+            result[f"{LOOSE} (المادة {name}، موضع {i})"] = body
+    return result
 
 
 def tidy(text):
@@ -36,16 +71,35 @@ def ordinal(words):
     return total
 
 
-def marks(text):
-    """Line-start headings are trusted. Headings inside a paragraph need the next number in sequence."""
+CLAUSE = r"[ \t]*[«\"“”(]*[ \t]*(?:ال)?(?:فقر(?:[ةه]|ات|ت[اي]ن)|بن(?:د|ود|د[اي]ن))(?![ء-ي])"
+# «مادة 71 بند 3 - يجمع» or «مادة 29 فقرة أولى)» on a line of its own: the part of an article that an amending law replaces.
+QUOTED_PART = re.compile(CLAUSE + r"(?:(?! من )[^\n.؛:–—-]){0,60}(?:[:–—-]|(?=\n))")
+
+
+def marks(text, changes=False):
+    """Line-start headings are trusted. Headings inside a paragraph need the next number in sequence.
+    changes: the text of an amending law, which quotes articles, or parts of them, in any order."""
     last = 0
-    for m in MARK.finditer(text):
+    every = list(MARK.finditer(text))
+    for m, after in zip(every, every[1:] + [None]):
         n = int(m["num"]) if m["num"] else ordinal(m["word"])
         if not n:
             continue
         line = m["lead"] in ("", "\n")
+        if not line and after and after["lead"] == "\n" and len(re.findall("[ء-ي]", text[m.end() : after.start()])) < 8:
+            continue  # «المنصوص عليها في المادة (19) .» just before «مادة 19 -»: the end of a sentence
         tail = text[m.end() : m.end() + 25]
-        if re.match(r"[ \t]*(?:من |و ?\d|،|,|/ ?\d|إلى|الى|لسنة|فقرة|بند|المشار|المذكور|السابق|سالف)", tail):
+        if re.match(r"\s*[أا]و(?![ء-ي])", tail):  # «المنصوص عليها في \n المادة (18) أو»: a reference broken over two lines
+            continue
+        if not m["lead"].strip() and UNFINISHED.search(text[max(0, m.start() - 20) : m.start()]) and not (line and re.match(r"[ \t]*(?:[:–—-]|\n)", tail)):
+            continue
+        if re.search(r"(?<![ء-ي])(?:يستبدل|تستبدل)\s+بنص(?:وص|[ىي])?\s*$", text[max(0, m.start() - 40) : m.start()]):
+            continue  # «يستبدل بنص المادة 5 - بند ط/1 من قانون» in article 4, on one line or two: the sentence goes on
+        if changes and line and (QUOTED_PART.match(text, m.end()) or re.match(r"[ \t]*[:–—-]", tail)):
+            last = n
+            yield n, m, bool(m["word"])
+            continue
+        if re.match(r"[ \t]*(?:؛?[ \t]*من |و ?\d|،|,|/ ?\d|إلى|الى|لسنة|فقرة|بند|المشار|المذكور|المتعلق|السابق|سالف|و(?:فقر[ةه]|بند|الماد[ةه]|المواد)(?![ء-ي]))", tail):
             continue
         follows = 0 < n - last <= (3 if line else 1) or (n == last and m["bis"])
         if not line and not follows:
@@ -56,9 +110,12 @@ def marks(text):
         yield n, m, bool(m["word"])
 
 
-AMENDING = re.compile(r"^(?!.*بإصدار).{0,140}?(?:ب|بشأن |في شأن |فى شأن )(?:ال)?(?:تعديل|استبدال|[إا]ضاف[ةه])")
+AMENDING = re.compile(
+    r"^(?:(?!بإصدار).){0,140}?(?:ب|بشأن |في شأن |فى شأن )(?:ال)?(?:تعديل|استبدال|[إا]ضاف[ةه])"
+    r"|^(?:(?!بإصدار).)*?(?<![ء-ي])و ?تعديل بعض (?:أحكام|مواد)")  # a law that raises pensions "and amends some provisions" quotes articles too
 QUOTED = "من النص المعدَّل"
-OPENS_QUOTE = re.compile(r"(?::|الآتي|الآتى|الآتية|التالي|التالى|التالية|الاتي|الاتى|الاتية)\W*$")
+OPENS_QUOTE = re.compile(r"(?::|(?<!العام )(?<!المادة )(?<!البند )(?<!اليوم )(?<!الشهر )(?<!السنة )(?:الآتي|الآتى|الآتية|التالي|التالى|التالية|الاتي|الاتى|الاتية))\W*$")
+CARRIES_OUT = r"\W*على [^\n]{0,120}?تنفيذ هذا (?:القانون|القرار|المرسوم)"
 
 
 def amending(title):
@@ -66,18 +123,39 @@ def amending(title):
     return bool(AMENDING.search(" ".join(title.replace("ـ", "").split())))
 
 
+ENACTS = re.compile(r"\W*(?:[يت]ستبدل|[يت]ضاف|[يت]لغ[ىي]|[يت]حذف|[يت]عدل|ينشر هذا|يعمل بهذا|على (?:جميع )?(?:ال)?وز(?:ير|راء)|يصدر (?:رئيس|وزير|الوزير)|لا تخل أحكام)|" + CARRIES_OUT)
+TARGETS = re.compile(r"(?<![ء-ي])(?:[بلو]?ال|لل|ب)?(?:مادة|مادتين|مادتان|مواد)(?![ء-ي])([^\n:]*?)(?= من (?:ال)?(?:قانون|مرسوم|قرار)|[\n:]|$)")
+
+
+def names_others(body, n):
+    """True when the article gives the numbers of the articles it changes and n is not one of them."""
+    given = {int(d) for m in TARGETS.finditer(body.split("\n", 1)[0]) for d in re.findall(r"(?<!\d)\d{1,3}(?!\d)", m[1])}
+    return bool(given) and n not in given
+
+
 def amended_names(rows):
     """Names for an amending law. Its own articles run 1, 2, 3. Every other heading is an article of the law it changes,
     and must never be cited as an article of the amending law. rows: [(number, bis, body, spelled)]"""
     own, at = {}, 0
+    plain = [re.sub("[\u064b-\u0652]", "", r[2]) for r in rows]
+    # The article that orders publication is the law's own last one, even when the copy lost the number before it.
+    closing = max((i for i, text in enumerate(plain) if re.match(r"\W*ينشر هذا|" + CARRIES_OUT, text) and not rows[i][1]), default=None)
+    final, gap = (rows[closing][0] if closing is not None else 0), False
     spelled = bool(rows) and rows[0][3]
     want = 1
     while True:
         spots = [i for i in range(at, len(rows)) if rows[i][0] == want and not rows[i][1] and (not spelled or rows[i][3])]
         if want > 1:
-            spots = [i for i in spots if len(spots) > 1 or not (i == at and OPENS_QUOTE.search(rows[i - 1][2]))]
+            spots = [i for i in spots if len(spots) > 1 or i == closing or not (i == at and OPENS_QUOTE.search(rows[i - 1][2])) or names_others(plain[i - 1], want)]
+        # A quoted article can have the same number. The law's own article speaks of changing, issuing or publishing, and is never headed as a clause.
+        spots = [i for i in spots if ENACTS.match(plain[i])] or [i for i in spots if not re.match(CLAUSE, rows[i][2])] or spots
+        if gap:
+            spots = [i for i in spots if ENACTS.match(plain[i])]
         if not spots:
-            break
+            if want >= final:
+                break
+            want, gap = want + 1, True
+            continue
         pick = spots[0] if want == 1 or spelled else spots[-1]
         own[pick] = str(want)
         at, want = pick + 1, want + 1
@@ -91,7 +169,7 @@ def amended_names(rows):
 
 def split(text, changes=False):
     text = tidy(text).translate(DIGITS)
-    found = list(marks(text))
+    found = list(marks(text, changes))
     rows, heads = [], []
     section = 0
     previous = None
@@ -100,7 +178,7 @@ def split(text, changes=False):
             section += 1
         end = found[i + 1][1].start() if i + 1 < len(found) else len(text)
         body = text[m.end() : end].strip(" \n\t:.-–)]»\"")
-        suffix = " " + " ".join(re.sub(r"[\(\)\[\]]", " ", m["bis"]).split()) if m["bis"] else ""
+        suffix = bis_name(m["bis"])
         rows.append([section, f"{n}{suffix}", body, word])
         heads.append((n, suffix, body, word))
         previous = (n, word)
@@ -111,14 +189,33 @@ def split(text, changes=False):
     for s, *_ in rows:
         count[s] = count.get(s, 0) + 1
     main = max(count, key=count.get) if count else 0
-    result = {}
-    for s, item, body, _ in rows:
-        if len(re.findall("[ء-ي]", body)) < 8:
-            continue
-        name = item if s == main else (f"{item} إصدار" if s < main else f"{item} ملحق {s - main}")
-        if name not in result or len(result[name]) < len(body):
-            result[name] = body
+    result = number_once(
+        (item if s == main else f"{item} إصدار" if s < main else f"{item} ملحق {s - main}", body) for s, item, body, _ in rows if len(re.findall("[ء-ي]", body)) >= 8
+    )
     return list(result.items()), len(rows)
+
+
+CHANGES = re.compile(r"(?m)^[^\n]{0,40}?(?<![ء-ي])[يت](?:ستبدل|ضاف|عدل)(?![ء-ي])[^\n]{0,120}?(?<![ء-ي])(?:[بلو]?ال|ل|ب)?(?:نص|ماد|مواد|فقر|بند|باب|فصل|جدول|عبار)")
+
+
+ATTACHED = re.compile(r"(?:القانون|النظام|اللائحة|الأحكام|النصوص) المرافقة?(?![ء-ي])")
+
+
+def changes_only(text):
+    """True for a law whose title does not say that it amends, although every heading that is not in its own sequence
+    follows an article that replaces or adds something. A law with an annexed law, or with articles numbered bis, is not one."""
+    rows = split(text, True)[0]
+    own, quoted = "", 0
+    for name, body in rows:
+        if QUOTED not in name:
+            own = re.sub("[\u064b-\u0652]", "", body)
+            if ATTACHED.search(own):
+                return False
+        elif not CHANGES.search(own):
+            return False
+        else:
+            quoted += 1
+    return quoted > 0 and rows[0][0] == "1"
 
 
 def quality(rows):
@@ -132,6 +229,9 @@ FINAL_LABEL = re.compile(r"(?m)^\W*النص النهائ[ىي](?P<rest>[^\n]*)$"
 FIRST_LABEL = re.compile(r"(?m)^\W*النص ال[أا]صل[ىي](?: للمادة)?\W*$")
 SITE_LINE = re.compile(r"(?m)^(?:[^\n]* :: [^\n]*|\W*(?:المواد المرتبطة|العلاقات السابقة|التطور التشريعي)\W*)$\n?")
 GONE = re.compile(r"^\W*ملغ[اي][ةه]?\W*(?:$|(?=\n)|(?=ب))")
+STARTED = r"(?:\W*يعمل به [إا]عتبار\w*\W* من [\d/ ]+)?"
+BARE = re.compile(rf"^{STARTED}\W*(?:ة\)\W*)?(?:م\W?لغ[اىي][ةه]?\W+)*(?:م\W?لغ[اىي][ةه]?|(?:[أا]لغيت|حذفت)(?: هذه المادة)?(?= ب))(?P<rest>[^\n]*)(?P<after>.*)$", re.S)
+BY = re.compile(r"\W*ب(?:موجب |مقتضى )?(?P<by>.{3,160}?لسنة \d+(?: ?ق(?![ء-ي]))?)")
 CHANGED_BY = re.compile(r"^\W*(?:معدلة|مستبدلة|مضافة|ملغا[ةه])?\s*(?:ب(?:موجب )?(?:ال)?(?:قانون|مرسوم|قرار|[إا]ستدراك))[^\n]*(?:\d{4}|سنة|الخط[أا])[^\n]*$")
 
 
@@ -144,17 +244,39 @@ def act(text):
     return (f"المادة {of} من ".replace(" لائحة من ", " من لائحة ") if of else "") + "ال" + " ".join(m[2].split()) + f" رقم {m[3]} لسنة {m[4]}"
 
 
+def bare(body):
+    """What repealed an article whose whole text is «ملغاة», "" when that is not said, None for any other text.
+    After it there can only be footnotes or the next group's heading. An article with one repealed paragraph is still in force."""
+    body, notes = (re.split(r"_____|[ \t]\[\d+\][ \t]", body.strip(), maxsplit=1) + [""])[:2]
+    m = BARE.match(body)
+    if not m:
+        return None
+    rest, after = m["rest"], m["after"].strip()
+    if re.match(r"\W*\(\d+\) [^.،؛]{4,45}$", rest):  # the next heading on the same line
+        rest = ""
+    if after and not re.match(r"\[\d+\]", after) and (len(re.findall("[ء-ي]", after)) > 60 or not re.match(r"[_\W\d]*[(\d]", after)):
+        return None
+    by = BY.match(rest)
+    if re.search("[ء-ي]", rest) and not by:
+        return None
+    mark = re.search(r"\((\d+)\)", rest)
+    said = re.search(rf"\({mark[1]}\)\W*(?:م\W?لغ[اىي][ةه]?|[أا]لغيت)([^\n]*)", notes) if mark else None
+    by = by or (BY.match(said[1]) if said else None)
+    return by["by"] if by else ""
+
+
 def versions(body):
     """A publisher may print the first and the latest text of an article together. Returns (text in force, whole, former text, act).
     The text in force is empty for a repealed article. Labels in any other order give whole 0, a fragment, since the texts cannot be told apart."""
-    old = re.match(r"^ملغا[ةه]\W*(?:\(في (\d{4})\))?\W*وكان النص الأصلي للمادة(?: كذلك)?\s*(.+)$", body.strip(), re.S)
+    old = re.match(r"^ملغا[ةه]\W*(?:\(في (\d{4})\))?\W*(?:وكان )?النص الأصلي للمادة(?: كذلك)?\s*(.+)$", body.strip(), re.S)
     if old:
         return "", REPEALED, old[2].strip(), f"تعديل سنة {old[1]}" if old[1] else ""
     body = SITE_LINE.sub("", body).strip()
     order = sorted([(m.start(), "F", m) for m in FINAL_LABEL.finditer(body)] + [(m.start(), "O", m) for m in FIRST_LABEL.finditer(body)], key=lambda x: x[0])
     kinds = "".join(k for _, k, _ in order)
     if not kinds:
-        return body, 1, "", ""
+        by = bare(body)
+        return (body, 1, "", "") if by is None else ("", REPEALED, "", by)
     final, before = order[0][2], body[: order[0][0]].strip()
     if kinds == "F" and "بتاريخ" in final["rest"]:
         former, text, by = before, body[final.end() :].strip(), "تعديل" + re.sub(r"^.*(?= بتاريخ)", "", final["rest"]).rstrip(" :")
@@ -196,7 +318,7 @@ def without_heading(body):
         if m := HEADING.match(body, s.start()):
             kept = body[: s.start()].rstrip()
             levels = [x.removeprefix("ال") for x in re.findall(rf"(?m)^\W*({LEVEL})[ \t]+{RANK}", m["all"])]
-            if len(levels) != len(set(levels)) or re.search(r"\d{3}|\n\W*ماد[ةه]", m["all"]) or re.search(r"[:،,]\W*$", kept) or len(re.findall("[ء-ي]", kept)) < 5:
+            if len(levels) != len(set(levels)) or re.search(r"\d{3}|\n\W*ماد[ةه]", m["all"]) or re.search(r"[:،,]\W*$", kept) or UNFINISHED.search(kept) or len(re.findall("[ء-ي]", kept)) < 5:
                 return body
             return kept
     return body

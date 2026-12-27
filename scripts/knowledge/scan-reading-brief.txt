@@ -12,3 +12,9 @@ For each id write one UTF-8 file /private/tmp/claude-501/s/115084668286/scratchp
 - If part of a page belongs to another law or decision, leave it out. If a word or number is unreadable write [غير واضح].
 One careful pass; zoom (crop with pdftoppm/sips into your own temporary file) only where a digit is doubtful.
 Reply with only: ids done, and doubts with id and page. No text of the laws in the reply.
+
+Hyphen numbers: for clause numbers and ranges joined by a hyphen (such as ٢-٧ or (2-9)), write the part that stands on the RIGHT first, because the line is read right to left: clause 2-7 is written "2-7", never "7-2". Slash dates stay year/month/day as before.
+
+Fractions: write a fraction with its numerator first, as it is said (half is "1/2", two thirds "2/3", sight "6/9"), whatever side the numerator is printed on.
+
+The folder "proof" is read-only and shared. Save crops only in a new folder of your own next to it (crops-<your first id>/), never in "proof". Year spans are written earlier year first: "2011/2012".

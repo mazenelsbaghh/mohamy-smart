@@ -1,6 +1,6 @@
 """Manshurat Qanunya (public archive of the American University in Cairo): the list of laws, then the files of chosen ones.
 
-manshurat.py <library> index [regulations]   saves every page of the law (or regulation) list, then manshurat/<list>.json
+manshurat.py <library> index [regulations [n]]  saves every page (or n new ones) of the law or regulation list
 manshurat.py <library> laws|oil|budgets      saves the record page and file of each listed law the library lacks, of that sort
 manshurat.py <library> files <wanted>        the same for a JSON list of pages (node/67522)
 
@@ -60,13 +60,17 @@ def name_of(address):
     return address[5:] if address.startswith("node/") else hashlib.sha1(address.encode()).hexdigest()[:16]
 
 
-def index(root, name):
+def index(root, name, more=None):
+    """Saves the pages of the list; with `more`, at most that many new ones, so files can be fetched in between."""
     folder = root / ("list" if name == "laws" else name)
     folder.mkdir(parents=True, exist_ok=True)
-    pages, n = None, 0
+    pages, n, new = None, 0, 0
     while pages is None or n <= pages:
         path = folder / f"{n}.html"
         if not path.exists():
+            if new == more:
+                return print("more pages left", n, pages, flush=True)
+            new += 1
             path.write_bytes(ask(f"/taxonomy/term/{TERMS[name]}?page={n}")[0])
         if pages is None:
             pages = max([0] + [int(p) for p in re.findall(rf"term/{TERMS[name]}\?page=(\d+)", path.read_text(errors="ignore"))])
@@ -76,13 +80,17 @@ def index(root, name):
     print(name, len(listed(root, name)), flush=True)
 
 
+# The archive's own list is wrong here; the number and year are those printed on the gazette page.
+PRINTED = {"63908": ("233", "1988"), "30928": ("122", "1987"), "31019": ("87", "1974"), "31781": ("6", "1969"), "32419": ("88", "1968"), "13810": ("92", "1959"), "33366": ("163", "1963"), "34168": ("180", "1961")}
+
+
 def listed(root, name="laws"):
     """Every record saved so far, newest first; also written to <name>.json."""
     folder = root / ("list" if name == "laws" else name)
     paths = sorted(folder.glob("*.html"), key=lambda p: int(p.stem))
     rows = {r[0]: r for p in paths for r in records(p.read_text(errors="ignore"))}
     (root / f"{name}.json").write_text(json.dumps(list(rows.values()), ensure_ascii=False, indent=0))
-    return list(rows.values())
+    return [(*r[:2], *PRINTED.get(r[0].rstrip("/").split("/")[-1], r[2:])) for r in rows.values()]
 
 
 def missing(root, sort):
@@ -125,7 +133,7 @@ def files(root, wanted):
 if __name__ == "__main__":
     here, task = Path(sys.argv[1]) / "manshurat", sys.argv[2]
     if task == "index":
-        index(here, sys.argv[3] if len(sys.argv) > 3 else "laws")
+        index(here, sys.argv[3] if len(sys.argv) > 3 else "laws", int(sys.argv[4]) if len(sys.argv) > 4 else None)
     elif task == "files":
         files(here, json.loads(Path(sys.argv[3]).read_text()))
     else:

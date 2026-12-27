@@ -17,6 +17,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "cassation"), str(HERE)]
+from articles import DIGITS
 from rag_vectors import Encoder
 from rag_words import STOP, normalize, stem, terms
 from retrieve import classify, guidance
@@ -28,7 +29,7 @@ HOME = {
     "جنائي": "penal crpc narcotics weapons cyber child traffic money_laundering illicit_gain",
     "أسرة": "ps1920 ps1929 ps1985 ps2000 family_courts guardianship wills inheritance child",
     "عمالي": "labour social_insurance",
-    "إداري": "council_state civil_service state_property dispute_committees public_contracts building",
+    "إداري": "council_state civil_service state_property mks-24137 public_contracts building",
     "تنفيذ": "cpc crpc",
 }
 NAMES = {
@@ -154,11 +155,25 @@ def timing(edition, as_of, item="", whole=1):
     return usable, "، ".join(dict.fromkeys(notes))
 
 
+# An article number in normalized text, with what follows it: 98, 102 (ا), 98 (ا) مكررا, 38 مكررا 2, 316 مكررا ثانيا. A lone و joins two numbers, so it counts only in brackets.
+LETTER = r"(?:\(\s*[ا-ي]\s*\)|/\s*[ا-ي](?![ء-ي])|[ابجدهزحط](?![ء-ي]))"
+AGAIN = rf"مكرر[اه]?(?![ء-ي])(?:\s*(?:{LETTER}|\(\s*[0-9]{{1,2}}\s*\)|/?\s*[0-9]{{1,2}}(?![0-9])|(?:ثاني|ثالث|رابع|خامس|اول)ا?(?![ء-ي])))?"
+NUMBER = rf"[0-9]+(?:\s*{LETTER})?(?:\s*\(?\s*{AGAIN})?"
+
+
+def same_number(item):
+    """One spelling for «78 ثالثاً» and «78 ثالثة», «6 مكررًا» and «6 مكرر», «102 (أ)» and «102 أ»."""
+    words = re.sub(r"[\u064b-\u0652]", "", item.translate(DIGITS)).translate(str.maketrans("أإآى", "اااي"))
+    words = re.sub(r"مكرر[اه]?(?![ء-ي])", "مكرر", words)  # by whole words: «6 مكرر أ» is not «6 مكررا»
+    words = re.sub(r"(اول|ثاني|ثالث|رابع|خامس)[اةه]?(?![ء-ي])", r"\1", words)
+    return re.sub(r"[^ء-ي0-9]", "", words)
+
+
 def named(db, text, as_of):
     """Articles the text asks for by number and law."""
     clean = normalize(text)
     found = []
-    for m in re.finditer(r"(?:الماده|ماده|المادتين|المادتان|المواد)\s*(?:رقم\s*)?\(?\s*([0-9]+(?:\s*مكرر[اا]?)?(?:\s*(?:و|،|,|-)\s*[0-9]+)*)\s*\)?", clean):
+    for m in re.finditer(rf"(?:الماده|ماده|المادتين|المادتان|المواد)\s*(?:رقم\s*)?\(?\s*({NUMBER}(?:\s*(?:و|،|,|-)\s*{NUMBER})*)\s*\)?", clean):
         tail = clean[m.end() : m.end() + 95]
         cut = re.search(r"الماده|المواد|المادتين|[.؛\n]", tail)
         tail = tail[: cut.start()] if cut else tail
@@ -176,14 +191,16 @@ def named(db, text, as_of):
         else:
             if rows and rows[0]["id"] == "crpc" and re.search("الجديد", tail):
                 rows = db.execute("select * from edition where id='crpc2025'").fetchall()
-        for number in re.findall(r"[0-9]+(?:\s*مكرر[اا]?)?", m[1]):
-            for e in rows:
-                hit = db.execute("select * from article where edition=? and (item=? or item=?) limit 1", (e["id"], number, number.replace("مكررا", "مكرر"))).fetchone()
-                hit = hit or db.execute("select * from article where edition=? and item=? limit 1", (e["id"], number + " من النص المعدَّل")).fetchone()
-                if hit:
-                    found.append((e, hit))
-                    break
-    return found
+        wanted = [same_number(n) for n in re.findall(NUMBER, m[1])]
+        for e in rows if wanted else []:
+            held = {}
+            for key, item in db.execute("select id,item from article where edition=? order by instr(item,'من النص المعد'), id", (e["id"],)):
+                held.setdefault(same_number(item.split(" من النص المعد")[0]), key)
+            wanted = [k for n in wanted for k in ([n] if n in held else [k for k in held if re.fullmatch(n + "[ا-ي]", k)] or [n])]  # 316 مكررا ثانيا is held as (ا) and (ب)
+            for number in wanted:
+                if number in held and not any(number == n and m.start() == at for n, at, *_ in found):
+                    found.append((number, m.start(), wanted.index(number), e, db.execute("select * from article where id=?", (held[number],)).fetchone()))
+    return [(e, hit) for _, _, _, e, hit in sorted(found, key=lambda f: f[1:3])]
 
 
 def law_source(edition, article, as_of, note):
