@@ -21,7 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cassation"))
 from rag_vectors import Encoder
-from rag_words import normalize
+from rag_words import normalize, roots
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import courts
@@ -145,7 +145,7 @@ def put(db, eid, lv, body, title, url, page, support, ok, labels):
         "insert into passage(eid,level,body,title,url,page,support,sha,readable) values(?,?,?,?,?,?,?,?,?)",
         (eid, lv, body, title, url, page, support, hashlib.sha256(body.encode()).hexdigest(), ok),
     ).lastrowid
-    db.execute("insert into words(rowid,body,labels) values(?,?,?)", (idx, normalize(body), normalize(labels or "")))
+    db.execute("insert into words(rowid,body,labels) values(?,?,?)", (idx, roots(body), roots(labels or "")))
 
 
 def more(db, src, out, stats):

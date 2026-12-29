@@ -498,6 +498,13 @@ class Reader(unittest.TestCase):
         one, found, stray = retrieval_score.score(ROOT, name="retrieval_fresh.json")
         self.assertGreaterEqual(one, 18)  # of 30; the reader before the root index and the law-coherence weight found 17
 
+    def test_most_returned_rulings_are_on_the_subject(self):
+        import rulings_score
+
+        some, on, shown = rulings_score.score(ROOT)
+        self.assertGreaterEqual(some, 63)  # of 66 questions
+        self.assertGreaterEqual(on / shown, 0.78)  # 0.77 before the root index, the cited-article weight and the date weight
+
     def test_headings_split(self):
         rows, _ = split("مادة 1\nنص المادة الأولى من القانون هنا\nمادة 2\nنص المادة الثانية من القانون هنا")
         self.assertEqual([r[0] for r in rows], ["1", "2"])

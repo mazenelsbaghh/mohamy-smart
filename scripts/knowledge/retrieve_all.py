@@ -23,6 +23,7 @@ from rag_words import STOP, normalize, root, stem, terms
 from retrieve import classify, guidance
 
 LAWS, RULINGS = 6, 6
+RULING_SEARCH, LINK, RECENT = (200, True, 0.0), 0.3, 0.3  # candidates, roots and closeness for rulings; weight of a cited article; weight of a later date
 SIGNED = 4  # most places for articles reached through the concept index
 SIGNS = json.loads((HERE / "signposts.json").read_text(encoding="utf-8"))  # [what the text says, governing articles, unless it also says]
 FLOOR = 0.5  # weaker matches than this share of the best one are left out
@@ -363,7 +364,7 @@ def words_of(body):
     return {stem(w) for w in terms(body) if w not in STOP}
 
 
-def precedents(db, text, branch, asked, vectors, warnings):
+def precedents(db, text, branch, asked, vectors, warnings, articles=()):
     chosen = {}
 
     def add(row):
@@ -395,12 +396,13 @@ def precedents(db, text, branch, asked, vectors, warnings):
             if row["eid"] not in chosen:
                 add(row)
     asked_for = set(chosen)
-    score, near = rank(db, asked, vectors)
+    score, near = rank(db, asked, vectors, *RULING_SEARCH)
+    cited = [re.compile(rf"(?:الماده|المادتين|المواد|(?<![ء-ي])م)\W{{0,3}}(?:[0-9]+\W{{1,4}})*{re.escape(n)}(?![0-9])") for n in articles]
     family = {"مدني": {"مدني", "مدني وتجاري", "إيجارات", "الهيئتان مجتمعتان"}, "جنائي": {"جنائي", "الهيئتان مجتمعتان"}}
     allowed = family.get(branch) or (family["مدني"] if branch in ("عمالي", "أسرة", "تنفيذ") else None)
     about_validity = re.search("دستوري", focus(text) and normalize(focus(text)) or clean)
     bonus = {"quote": 1.3, "reasons": 1.1, "official": 1.1, "book": 0.9}
-    ranked = []
+    ranked, fit = [], {}
     for key, value in score.items():
         row = db.execute(join + "p.id=?", (key,)).fetchone()
         court = row["court"]
@@ -411,6 +413,11 @@ def precedents(db, text, branch, asked, vectors, warnings):
         # The administrative courts follow the Supreme Administrative Court, not cassation.
         value *= (1.4 if about_validity else 0.85) if court == CONSTITUTIONAL else 0.5 if court == CASSATION and branch == "إداري" else 1
         value *= bonus[row["level"]] * (1 if near.get(key, 0) >= 0.8 else 0.5) * (1 if row["branch"] or court != CASSATION else 0.8)
+        if cited and any(c.search(normalize(row["body"])) for c in cited):
+            value *= 1 + LINK  # the ruling applies an article the question turns on
+        year = int((row["day"] or "1970")[:4])
+        fit[key] = value  # how well it answers, before its date is weighed
+        value *= 1 + RECENT * max(-1.0, min(1.0, (year - 1975) / 40))
         ranked.append((value, key, row))
     best = max((r[0] for r in ranked), default=0)
     shown = {eid: words_of(s["body"]) for eid, s in chosen.items()}
@@ -425,7 +432,8 @@ def precedents(db, text, branch, asked, vectors, warnings):
             add(row)
             shown[row["eid"]] = words
     # A quotation checked against the reasons is worth more than a stronger match that is only a summary.
-    checked = next((r for v, _, r in sorted(ranked, key=lambda r: -r[0]) if v >= best * FLOOR and r["level"] == "quote"), None)
+    fittest = max(fit.values(), default=0)
+    checked = next((r for _, k, r in sorted(ranked, key=lambda r: -fit[r[1]]) if fit[k] >= fittest * FLOOR and r["level"] == "quote"), None)
     if checked and not any(s["level"] == "quote" for s in chosen.values()):
         last = next((e for e in reversed(chosen) if e not in asked_for), None) if len(chosen) >= RULINGS else None
         if last or len(chosen) < RULINGS:
@@ -433,6 +441,8 @@ def precedents(db, text, branch, asked, vectors, warnings):
             add(checked)
     if any(s["court"] == CASSATION for s in chosen.values()) and branch == "عمالي":
         warnings.append("أغلب أحكام النقض العمالية طبقت قوانين عمل سابقة. قارن الحكم بالنص المقابل في القانون الواجب التطبيق.")
+    if any(s["court"] == CASSATION and s["branch"] != "جنائي" and (s["day"] or "9") < "1949-10-15" for s in chosen.values()):
+        warnings.append("بعض أحكام النقض المرفقة صدرت قبل العمل بالقانون المدني الحالي في 15 أكتوبر 1949 وطبقت القانون السابق. تحقق من بقاء القاعدة في النص الحالي.")
     if any(s["level"] != "quote" for s in chosen.values()):
         warnings.append("بعض الأحكام مرفقة كمفاد منشور وليست اقتباسًا مقابلًا بالأصل. راجع نص الحكم قبل نسبته للمحكمة حرفيًا.")
     return list(chosen.values())
@@ -457,7 +467,7 @@ def retrieve(root, request):
     try:
         sources = statutes(laws, text, branch, asked, vectors, as_of, warnings)
         struck_down(rulings, laws, [s for s in sources if s["level"] == "article"], warnings)
-        sources += precedents(rulings, text, branch, asked, vectors, warnings)
+        sources += precedents(rulings, text, branch, asked, vectors, warnings, [s["number"].split()[0] for s in sources if s["level"] == "article" and s["number"].split()[0].isdigit() and len(s["number"].split()[0]) > 1][:4])
     finally:
         laws.close()
         rulings.close()
