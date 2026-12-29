@@ -503,7 +503,7 @@ class Reader(unittest.TestCase):
 
         some, on, shown = rulings_score.score(ROOT)
         self.assertGreaterEqual(some, 63)  # of 66 questions
-        self.assertGreaterEqual(on / shown, 0.78)  # 0.77 before the root index, the cited-article weight and the date weight
+        self.assertGreaterEqual(on / shown, 0.83)  # 0.77 before the root index, the weights and the rulings of 1994 to 2018
 
     def test_headings_split(self):
         rows, _ = split("مادة 1\nنص المادة الأولى من القانون هنا\nمادة 2\nنص المادة الثانية من القانون هنا")

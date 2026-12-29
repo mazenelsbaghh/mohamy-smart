@@ -24,6 +24,7 @@ from retrieve import classify, guidance
 
 LAWS, RULINGS = 6, 6
 RULING_SEARCH, LINK, RECENT = (200, True, 0.0), 0.3, 0.3  # candidates, roots and closeness for rulings; weight of a cited article; weight of a later date
+TOPIC, QUOTE_FLOOR = 0.5, 0.4  # for rulings: weight of the detected topic beside the question's own words; share of the replaced ruling's fit a checked quotation needs
 SIGNED = 4  # most places for articles reached through the concept index
 SIGNS = json.loads((HERE / "signposts.json").read_text(encoding="utf-8"))  # [what the text says, governing articles, unless it also says]
 FLOOR = 0.5  # weaker matches than this share of the best one are left out
@@ -396,7 +397,8 @@ def precedents(db, text, branch, asked, vectors, warnings, articles=()):
             if row["eid"] not in chosen:
                 add(row)
     asked_for = set(chosen)
-    score, near = rank(db, asked, vectors, *RULING_SEARCH)
+    # The topic names the whole field ("قرار إداري"); rulings must answer the question, so its own words weigh more.
+    score, near = rank(db, [(q, w * TOPIC if w == 1.5 else w) for q, w in asked], vectors, *RULING_SEARCH)
     cited = [re.compile(rf"(?:الماده|المادتين|المواد|(?<![ء-ي])م)\W{{0,3}}(?:[0-9]+\W{{1,4}})*{re.escape(n)}(?![0-9])") for n in articles]
     family = {"مدني": {"مدني", "مدني وتجاري", "إيجارات", "الهيئتان مجتمعتان"}, "جنائي": {"جنائي", "الهيئتان مجتمعتان"}}
     allowed = family.get(branch) or (family["مدني"] if branch in ("عمالي", "أسرة", "تنفيذ") else None)
@@ -421,6 +423,7 @@ def precedents(db, text, branch, asked, vectors, warnings, articles=()):
         ranked.append((value, key, row))
     best = max((r[0] for r in ranked), default=0)
     shown = {eid: words_of(s["body"]) for eid, s in chosen.items()}
+    placed = {}
     for value, _, row in sorted(ranked, key=lambda r: (-r[0], r[1])):
         if len(chosen) >= RULINGS or value < best * FLOOR:
             break
@@ -430,13 +433,15 @@ def precedents(db, text, branch, asked, vectors, warnings, articles=()):
         repeated = any(len(words & w) > 0.7 * min(len(words), len(w)) for w in shown.values())
         if row["eid"] not in chosen and not full and not repeated:
             add(row)
+            placed[row["eid"]] = fit[_]
             shown[row["eid"]] = words
     # A quotation checked against the reasons is worth more than a stronger match that is only a summary.
-    fittest = max(fit.values(), default=0)
-    checked = next((r for _, k, r in sorted(ranked, key=lambda r: -fit[r[1]]) if fit[k] >= fittest * FLOOR and r["level"] == "quote"), None)
-    if checked and not any(s["level"] == "quote" for s in chosen.values()):
+    # It takes the last place when it answers nearly as well as the ruling it replaces.
+    if not any(s["level"] == "quote" for s in chosen.values()):
         last = next((e for e in reversed(chosen) if e not in asked_for), None) if len(chosen) >= RULINGS else None
-        if last or len(chosen) < RULINGS:
+        bar = QUOTE_FLOOR * (placed.get(last, 0) if last else FLOOR * max(fit.values(), default=0))
+        checked = next((r for _, k, r in sorted(ranked, key=lambda r: -fit[r[1]]) if fit[k] >= bar and r["level"] == "quote"), None)
+        if checked and (last or len(chosen) < RULINGS):
             chosen.pop(last, None)
             add(checked)
     if any(s["court"] == CASSATION for s in chosen.values()) and branch == "عمالي":
