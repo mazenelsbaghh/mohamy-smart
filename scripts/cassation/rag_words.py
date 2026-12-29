@@ -54,6 +54,25 @@ def stem(word):
     return re.sub("^(?:وال|بال|فال|كال|ال)(?=.{3})", "", word)
 
 
+ENDING = re.compile("(?:ها|هم|هما|ان|ات|ون|ين|يه|ه|ي|ا)$")
+
+
+def root(word):
+    """One form for «التقادم», «بالتقادم» and «تقادمها», so the word index matches a word however it is joined."""
+    if word.isdigit():
+        return word
+    word = re.sub("^(?:[وفبك]?ال|لل)(?=.{2})", "", word)
+    word = re.sub("^[وفبل](?=.{4})", "", word)
+    for _ in range(2):
+        cut = ENDING.sub("", word)
+        word = cut if len(cut) >= 3 else word
+    return word
+
+
+def roots(text):
+    return " ".join(root(w) for w in terms(text))
+
+
 def clean(text):
     return " ".join(terms(text))
 

@@ -19,10 +19,12 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "cassation"), str(HERE)]
 from articles import DIGITS
 from rag_vectors import Encoder
-from rag_words import STOP, normalize, stem, terms
+from rag_words import STOP, normalize, root, stem, terms
 from retrieve import classify, guidance
 
 LAWS, RULINGS = 6, 6
+SIGNED = 4  # most places for articles reached through the concept index
+SIGNS = json.loads((HERE / "signposts.json").read_text(encoding="utf-8"))  # [what the text says, governing articles, unless it also says]
 FLOOR = 0.5  # weaker matches than this share of the best one are left out
 HOME = {
     "مدني": "civil cpc evidence real_estate_registration rent1977 rent1981 rent1996 rent1996_amend2025 rent2025 rent_juristic2022 commercial companies",
@@ -32,6 +34,7 @@ HOME = {
     "إداري": "council_state civil_service state_property mks-24137 public_contracts building",
     "تنفيذ": "cpc crpc",
 }
+CORE = {i for ids in HOME.values() for i in ids.split()}  # the codes most disputes turn on
 NAMES = {
     "القانون المدني": "civil", "المدني": "civil", "قانون العقوبات": "penal", "العقوبات": "penal",
     "قانون المرافعات": "cpc", "المرافعات": "cpc", "قانون الاثبات": "evidence", "الاثبات": "evidence",
@@ -81,11 +84,29 @@ def queries(text, topics):
     return found
 
 
-def rare_words(db, text, limit=9):
-    """Rank words by rarity in the index instead of position in a long prompt."""
+# Everyday words of a client's story that say nothing about the law (normalized spelling).
+CHAT = set(
+    "عايز عايزه وعايز وعايزه عاوز عاوزه عشان علشان مش دلوقتي دلوقت كام ايه ليه ازاي بتاع بتاعه بتاعته بتاعتها اللي ده دي دول واحد واحده "
+    "يعمل اعمل نعمل اكتر اقل كده برضه لسه بقي يبقي خالص موكلي موكلتي موكل عنده عندها عندي فيه فيها لها عليه عليها عنه عنها منه منها بعد قبل".split()
+)
+# What people say for a word the statutes use (keys in normalized spelling).
+SAID = {
+    "عربيه": "سيارة", "بعربيه": "بسيارة", "فلوس": "نقود", "جوزها": "زوجها", "جوزي": "زوجي", "مراته": "زوجته", "مراتي": "زوجتي",
+    "خناقه": "مشاجرة", "اتفصل": "فصل", "اتفصلت": "فصل", "اتباعت": "بيعت", "اتباع": "بيع", "تتطلق": "التطليق", "اطلق": "التطليق",
+    "بيضربها": "يضربها", "اتخبط": "أصيب", "اتشطبت": "شطبت", "شقه": "عقار", "خمستاشر": "خمس عشرة", "فيسبوك": "بطريق النشر",
+}  # fmt: skip
+
+
+def plain(text):
+    """Search text only, never shown as a source: the client's everyday words turned to the statute's, the rest left as written."""
+    return " ".join(SAID.get(normalize(w).strip("،.؟!()«»:؛\"'"), w) for w in text.split())
+
+
+def rare_words(db, text, rooted, limit=9):
+    """Rank words by rarity in the index instead of position in a long prompt. The statute index holds word roots."""
     words = []
-    for w in dict.fromkeys(terms(text)):
-        if w in STOP or stem(w) in STOP or w.isdigit() or len(w) < 3:
+    for w in dict.fromkeys((root(t) if rooted else t) for t in terms(text) if t not in STOP and stem(t) not in STOP and t not in CHAT and not t.isdigit()):
+        if len(w) < 3 or w in STOP or w in CHAT:
             continue
         count = db.execute("select count(*) from (select 1 from words where words match ? limit 4000)", (f'"{w}"',)).fetchone()[0]
         if count:
@@ -95,7 +116,8 @@ def rare_words(db, text, limit=9):
     return [w for _, w in sorted(words)[:limit]]
 
 
-def rank(db, asked, vectors, limit=60):
+def rank(db, asked, vectors, limit=60, rooted=False, closeness=0.0):
+    """Places in the meaning search and in the word search, added up. `closeness` adds weight for how near the meaning is."""
     score, near = {}, {}
     ids = np.fromiter((r[0] for r in db.execute("select id from vector order by id")), dtype=np.int64)
     blob = b"".join(r[0] for r in db.execute("select encoded from vector order by id"))
@@ -105,9 +127,9 @@ def rank(db, asked, vectors, limit=60):
         top = np.argpartition(-sims, min(limit, len(sims) - 1))[:limit]
         for place, i in enumerate(top[np.argsort(-sims[top])]):
             key = int(ids[i])
-            score[key] = score.get(key, 0) + weight / (30 + place)
+            score[key] = score.get(key, 0) + weight / (30 + place) + closeness * weight * max(0.0, float(sims[i]) - 0.8)
             near[key] = max(near.get(key, 0), float(sims[i]))
-        words = rare_words(db, text)
+        words = rare_words(db, text, rooted)
         if words:
             match = " OR ".join(f'"{w}"' for w in words)
             for place, (key,) in enumerate(db.execute("select rowid from words where words match ? order by bm25(words) limit ?", (match, limit))):
@@ -203,6 +225,25 @@ def named(db, text, as_of):
     return [(e, hit) for _, _, _, e, hit in sorted(found, key=lambda f: f[1:3])]
 
 
+def signposted(db, text):
+    """Articles that govern a concept the text names, the defence's own title first, one article of each concept in turn."""
+    clean, title = normalize(text), normalize(focus(text))
+    found = []
+    for says, articles, *unless in SIGNS:
+        m = re.search(says, clean)
+        if m and not (unless and re.search(unless[0], clean)):
+            found.append((not (title and re.search(says, title)), m.end(), articles))
+    found.sort(key=lambda f: f[:2])
+    for turn in range(max((len(f[2]) for f in found), default=0)):
+        for _, _, articles in found:
+            if turn < len(articles):
+                edition, item = articles[turn].split(":", 1)
+                e = db.execute("select * from edition where id=?", (edition,)).fetchone()
+                a = db.execute("select * from article where edition=? and item=?", (edition, item)).fetchone()
+                if e and a:
+                    yield e, a
+
+
 def law_source(edition, article, as_of, note):
     check(article["body"], article["digest"])
     return {
@@ -267,24 +308,35 @@ def statutes(db, text, branch, asked, vectors, as_of, warnings):
     chosen = {}
     for edition, article in named(db, text, as_of)[:LAWS]:
         chosen[article["id"]] = law_source(edition, article, as_of, timing(edition, as_of, article["item"], article["whole"])[1])
+    cited = set(chosen)
+    for edition, article in signposted(db, text):
+        usable, note = timing(edition, as_of, article["item"], article["whole"])
+        if usable and article["id"] not in chosen and len(chosen) < LAWS and sum(k not in cited for k in chosen) < SIGNED:
+            chosen[article["id"]] = law_source(edition, article, as_of, note)
     asked_for = set(chosen)
-    score, near = rank(db, asked, vectors)
+    score, near = rank(db, asked, vectors, 200, True, 1.0)
     home = set(HOME.get(branch, "").split())
-    ranked = []
+    usable = []
     for key, value in score.items():
         a = db.execute("select * from article where id=?", (key,)).fetchone()
         e = db.execute("select * from edition where id=?", (a["edition"],)).fetchone()
-        usable, note = timing(e, as_of, a["item"], a["whole"])
-        if not usable or ROUTINE.search(normalize(e["title"])) or not 40 < len(a["body"]) < 6000:
-            continue
+        fit, note = timing(e, as_of, a["item"], a["whole"])
+        if fit and not ROUTINE.search(normalize(e["title"])) and 40 < len(a["body"]) < 6000:
+            usable.append((key, value, e, a, note))
+    # A law that holds several of the nearest articles is the law of the question; a lone article of another law is usually a chance likeness.
+    share = {}
+    for place, (key, _, e, _, _) in enumerate(sorted((u for u in usable if u[0] in near), key=lambda u: -near[u[0]])[:20]):
+        share[e["id"]] = share.get(e["id"], 0) + 1 / (5 + place)
+    whole = sum(share.values()) or 1
+    ranked = []
+    for key, value, e, a, note in usable:
         if not a["whole"]:
             value *= 0.8
             note = "، ".join(filter(None, [note, "مقطع لم تنفصل مواده، حدد رقم المادة من الأصل"]))
-        value *= 1.9 if e["id"] in home else 1.0 if e["origin"] == "ميزان" else 0.75
+        value *= 1.9 if e["id"] in home else 1.3 if e["id"] in CORE else 1.0 if e["origin"] == "ميزان" else 0.5
         if near.get(key, 0) < 0.8:
             value *= 0.5
-        if e["status"] == "غير محدد" and e["year"] < "2020":
-            value *= 0.6
+        value *= 1 + share.get(e["id"], 0) / whole
         ranked.append((value, e, a, note))
     ranked.sort(key=lambda r: -r[0])
     seen = {(normalize(s["body"])[:120]) for s in chosen.values()}
@@ -399,7 +451,7 @@ def retrieve(root, request):
     branch, topics, mixed = classify(text, request["step"])
     if mixed:
         warnings.append("تداخلت فروع النزاع، فشمل البحث كل الفروع. تحقق من انطباق كل سند.")
-    asked = queries(text, topics) or [(text[:400] or "قانون", 1.0)]
+    asked = [(plain(q), w) for q, w in queries(text, topics) or [(text[:400] or "قانون", 1.0)]]
     vectors = Encoder(root / "model").encode(["query: " + q for q, _ in asked])
     laws, rulings = connect(root / "statutes.db"), connect(root / "rulings.db")
     try:

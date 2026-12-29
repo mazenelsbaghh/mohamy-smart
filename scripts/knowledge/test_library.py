@@ -10,11 +10,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1] / "output" / "legal-library"
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent / "cassation")]
 from articles import DIGITS, MARK, QUOTED, REPEALED, UNFINISHED, amending, bis_name, changes_only, number_once, ordinal, report_at, split, versions, without_heading
 from build_rulings import FIRST_NEW
 from build_statutes import SYRIAN, law_pieces, scan_annex_head, scan_annexes, whole_number
-from retrieve_all import named, normalize, timing
+from retrieve_all import SIGNS, named, normalize, plain, timing
+from rag_words import root
 
 
 def db(name):
@@ -464,6 +465,38 @@ class Reader(unittest.TestCase):
         held = [r[0] for r in db("statutes.db").execute("select item from article a join edition e on e.id=a.edition where e.number='152' and e.year='2006'")]
         self.assertNotIn("53", held)
         self.assertIn("53 من النص المعدَّل", held)
+
+    def test_a_word_is_found_however_it_is_joined(self):
+        self.assertEqual({root(w) for w in ["التقادم", "بالتقادم", "وتقادم", "للتقادم"]}, {"تقادم"})
+        self.assertEqual(root("الشفعه"), root("بالشفعه"))
+        self.assertEqual(root("131"), "131")
+
+    def test_everyday_words_never_change_the_rest_of_the_question(self):
+        self.assertEqual(plain("موكلتي عايزة نفقة المتعة، جوزها رافض"), "موكلتي عايزة نفقة المتعة، زوجها رافض")
+
+    def test_every_signposted_article_is_held_and_in_force(self):
+        laws = db("statutes.db")
+        for says, articles, *unless in SIGNS:
+            re.compile(says)
+            for name in articles:
+                edition, item = name.split(":", 1)
+                row = laws.execute("select a.whole,e.status from article a join edition e on e.id=a.edition where edition=? and item=?", (edition, item)).fetchall()
+                self.assertEqual(len(row), 1, name)
+                self.assertIn(row[0]["whole"], (1, 2), name)
+                self.assertIn(row[0]["status"], ("ساري", "ساري ومعدل"), name)
+
+    def test_a_named_concept_brings_its_governing_article(self):
+        got = lambda text: {(s["title"].split(" رقم ")[0], s["number"]) for s in ask(text)["sources"] if s["kind"] == "تشريع"}
+        self.assertIn(("القانون", "20"), {(t[:7], n) for t, n in got("زوجة تطلب خلع وحضانة الأطفال ونفقة")})
+        self.assertIn(("قانون التجارة", "534"), got("شيك بدون رصيد صادر من شركة، مسئولية الموقع"))
+        self.assertIn(("قانون العقوبات", "341"), got("متهم بتبديد منقولات الزوجية بموجب قائمة منقولات"))
+        self.assertNotIn(("قانون الطفل", "94"), got("مسئولية حارس الأشياء عن الضرر الذي تحدثه الآلات الميكانيكية"))
+
+    def test_questions_outside_the_concept_index_still_find_their_article(self):
+        import retrieval_score
+
+        one, found, stray = retrieval_score.score(ROOT, name="retrieval_fresh.json")
+        self.assertGreaterEqual(one, 18)  # of 30; the reader before the root index and the law-coherence weight found 17
 
     def test_headings_split(self):
         rows, _ = split("مادة 1\nنص المادة الأولى من القانون هنا\nمادة 2\nنص المادة الثانية من القانون هنا")
