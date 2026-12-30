@@ -36,6 +36,7 @@ START = re.compile(
     r"مناط\s+|العبرة\s+(?:في|فى|ب)|من\s+المعلوم|المحكم[ةه]\s+الدستوري[ةه]\s+العليا\s+قد\s+قضت|الدستور\s+(?:قد\s+)?(?:كفل|نص|حرص|جعل|عهد))"
 )
 PORTAL, LAWEG, ALDHSHAN, BLOG = "بوابة المحكمة الدستورية العليا", "بوابة مصر للقانون والقضاء", "الدهشان للقوانين", "مدونة رواق الجمل"
+OFFICE = "المكتب الفني لمجلس الدولة"  # the collections the Council of State publishes itself
 
 
 def text_of(html, select=None):
@@ -159,6 +160,13 @@ def aldhshan(root):
             yield record(ADMINISTRATIVE, m[1], m[2], iso(m[3], m[4], m[5]), text, ALDHSHAN, r["url"], "نص الحكم المنشور")
 
 
+def office(root):
+    """Rulings read from the Council of State's own collections by esc_texts.py."""
+    path = root / "esc-rulings.json"
+    for r in json.loads(path.read_text()) if path.exists() else []:
+        yield record(ADMINISTRATIVE, r["number"], r["year"], r["day"], r["text"], OFFICE, r["url"], r["title"])
+
+
 def blog(root):
     if not (root / "blog.db").exists():
         return
@@ -170,6 +178,14 @@ def blog(root):
             continue
         court = names[r["court"]]
         text = text_of(zlib.decompress(row[0]).decode())
+        head = text[:700]
+        if re.search(r"(?:^|\n)\s*محكمة القضاء الإداري", head):
+            continue  # a court of first instance, not one of the three whose rulings are held
+        # The post's title does not always name the court; the bench does.
+        if re.search(r"(?:^|\n)\s*مجلس الدولة\s*\n|رئيس مجلس الدولة", head):
+            court = ADMINISTRATIVE
+        elif re.search(r"(?:^|\n)\s*المحكمة الدستورية العليا\s*\n", head):
+            court = CONSTITUTIONAL
         volume = VOLUME.search(r["title"])
         kind = case_kind(r["title"] + " " + text[:1500]) if court == CONSTITUTIONAL else ""
         yield record(court, r["number"], r["year"], r["day"], text, BLOG, r["url"], " ".join(volume[0].split()) if volume else "نص الحكم المنشور", (r["branch"] or chamber(text)) if court == CASSATION else None, "", kind)
@@ -185,7 +201,7 @@ def chamber(text):
 def rulings(root, held):
     """One text per ruling. `held` lists the cassation rulings the first library already covers."""
     seen = set()
-    for source in (portal(root), laweg(root, "constitutional"), laweg(root, "administrative"), aldhshan(root), blog(root), portal_verdicts(root)):
+    for source in (portal(root), laweg(root, "constitutional"), laweg(root, "administrative"), office(root), aldhshan(root), blog(root), portal_verdicts(root)):
         for r in source:
             if not r["day"] or (len(r["text"]) < 300 and "verdict_only" not in r) or (r["court"] == CASSATION and (r["number"], r["year"]) in held):
                 continue

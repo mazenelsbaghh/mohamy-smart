@@ -498,6 +498,16 @@ class Reader(unittest.TestCase):
         one, found, stray = retrieval_score.score(ROOT, name="retrieval_fresh.json")
         self.assertGreaterEqual(one, 18)  # of 30; the reader before the root index and the law-coherence weight found 17
 
+    def test_a_ruling_is_filed_under_the_court_whose_bench_gave_it(self):
+        db = sqlite3.connect((ROOT / "rulings.db").resolve().as_uri() + "?mode=ro", uri=True)
+        # Published under a title that names no court; its bench sat in the Council of State.
+        self.assertEqual([r[0] for r in db.execute("select court from hearing where appeal=1196 and year=50 and day='2016-01-02'")], ["المحكمة الإدارية العليا"])
+        office = "select count(*), sum(h.court<>'المحكمة الإدارية العليا'), sum(instr(p.body, char(65533))>0) from hearing h join passage p on p.eid=h.eid where p.support='المكتب الفني لمجلس الدولة'"
+        count, elsewhere, unread = db.execute(office).fetchone()
+        self.assertGreater(count, 1000)
+        self.assertEqual((elsewhere, unread), (0, 0))  # no passage keeps a letter the file could not give
+        db.close()
+
     def test_most_returned_rulings_are_on_the_subject(self):
         import rulings_score
 
