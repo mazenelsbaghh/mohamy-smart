@@ -42,7 +42,8 @@ namespace Lawyer.Application.Services
 
                 var result = PipelineRegistry.GetAllIncludedStages().Select(sd =>
                 {
-                    configMap.TryGetValue(sd.StepType, out var config);
+                    if (!configMap.TryGetValue(sd.StepType, out var config) && sd.StepType == AiStepType.LibraryChat)
+                        configMap.TryGetValue(AiStepType.Chat, out config); // Until the admin chooses one.
                     var modelIdentifier = config?.ModelIdentifier ?? _defaultModel;
                     return new AiStageModelConfigDto(
                         (int)sd.StepType,

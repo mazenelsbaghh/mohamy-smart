@@ -106,3 +106,5 @@
     .office-regulation-preview .office-data-pair > div { padding: 12px 14px; }
     .office-regulation-row { flex-wrap: wrap; }
 }
+.library-all { margin-block-end:20px; padding-block:8px; }
+.library-all .office-library-tool:first-child { border-top:0; }

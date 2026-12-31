@@ -48,6 +48,9 @@ const RulingAnalysisPage = React.lazy(() => import("../pages/cases/subPagesCases
 const LegalWarningPage = React.lazy(() => import("../pages/cases/subPagesCases/analysis/legalWarning/LegalWarningPage"));
 const ExecRequestPage = React.lazy(() => import("../pages/cases/subPagesCases/analysis/execRequest/ExecRequestPage"));
 const LegalLibrary = React.lazy(() => import("../pages/legalLibrary/LegalLibrary"));
+const LawPage = React.lazy(() => import("../pages/legalLibrary/LawPage"));
+const LibraryIndex = React.lazy(() => import("../pages/legalLibrary/LibraryIndex"));
+const RulingPage = React.lazy(() => import("../pages/legalLibrary/RulingPage"));
 const InheritanceCalculator = React.lazy(() => import("../pages/legalLibrary/InheritanceCalculator"));
 const CourtFeesCalculator = React.lazy(() => import("../pages/legalLibrary/CourtFeesCalculator"));
 const PowerOfAttorneysPage = React.lazy(() => import("../pages/legalLibrary/PowerOfAttorneysPage"));
@@ -127,6 +130,11 @@ const AppRoutes = () => {
  <Route path="/legal-contracts/:id" element={<Suspense fallback={<RouteLoading />}><ContractDetails /></Suspense>} />
 
  <Route path="/legal-library" element={<Suspense fallback={<RouteLoading />}><LegalLibrary /></Suspense>} />
+ <Route path="/legal-library/ask" element={<Suspense fallback={<RouteLoading />}><Chat library /></Suspense>} />
+ <Route path="/legal-library/laws" element={<Suspense fallback={<RouteLoading />}><LibraryIndex /></Suspense>} />
+ <Route path="/legal-library/rulings" element={<Suspense fallback={<RouteLoading />}><LibraryIndex rulings /></Suspense>} />
+ <Route path="/legal-library/laws/:id" element={<Suspense fallback={<RouteLoading />}><LawPage /></Suspense>} />
+ <Route path="/legal-library/rulings/:id" element={<Suspense fallback={<RouteLoading />}><RulingPage /></Suspense>} />
  <Route path="/legal-library/inheritance" element={<Suspense fallback={<RouteLoading />}><InheritanceCalculator /></Suspense>} />
  <Route path="/legal-library/court-fees" element={<Suspense fallback={<RouteLoading />}><CourtFeesCalculator /></Suspense>} />
  <Route path="/legal-library/power-of-attorneys" element={<Suspense fallback={<RouteLoading />}><PowerOfAttorneysPage /></Suspense>} />

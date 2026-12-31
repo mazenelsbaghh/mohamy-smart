@@ -13,7 +13,8 @@ namespace Lawyer.Application.Services.Workflows;
 
 public record ReviewFinding(string Quote, string Question, string Reason, bool Citation);
 public record ReviewReport(string Summary, ReviewFinding[] Findings, string[]? LegalNotes = null, ReviewSource[]? Sources = null);
-public record ReviewSource(string Label, string Link);
+// Text is what the draft relied on. Basis says how close it is to the original.
+public record ReviewSource(string Label, string Link, string? Text = null, string? Basis = null, string? Place = null);
 public record ReviewResolution(string Action, string? Value);
 public record ReviewInput(string Route, string Facts, string Draft);
 
@@ -67,7 +68,8 @@ public sealed class WorkflowReview(IAIProviderFactory providers, IAiUsageTrackin
         var sources = new List<ReviewSource>();
         foreach (var x in evidence.Sources)
         {
-            sources.Add(new(x.Reference, x.Link));
+            sources.Add(new(x.Reference, x.Link, x.Body.Length > 6000 ? x.Body[..6000] + "…" : x.Body,
+                x.IsLaw ? "نص المادة" : x.Verbatim ? "من أسباب الحكم" : "ملخص", x.Place));
             if (x.Proof != null && x.Proof != x.Link)
                 sources.Add(new(x.IsLaw ? $"نسخة المقابلة الحكومية للمادة {x.Number}" : $"مرجع مساند للطعن {x.Number} لسنة {x.Year} ق", x.Proof));
             if (x.History != null) sources.Add(new($"فهرس السريان المساند للمادة {x.Number}", x.History));

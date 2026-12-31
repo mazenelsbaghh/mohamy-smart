@@ -246,6 +246,7 @@ namespace Lawyer.Application.Services
             // Step 1: Analyze inputs → Step 2: Draft contract → Step 3: Review & polish
             // ═══════════════════════════════════════════════════════════════
 
+            var legalQuestion = $"{contractType.DisplayNameAr}\n{request.Details}\n{request.CustomClauses}";
             var provider = _aiProviderFactory.GetProvider();
 
             // ─── STEP 1: Input Analysis ───────────────────────────────────
@@ -301,7 +302,8 @@ namespace Lawyer.Application.Services
             var step2Options = AIRequestOptions.ForContractDraft with
             {
                 Model = step2Model,
-                StepType = AiStepType.LegalContractDraft
+                StepType = AiStepType.LegalContractDraft,
+                KnowledgeQuery = legalQuestion
             };
 
             while (attempt <= MaxRetryAttempts)
@@ -370,7 +372,8 @@ namespace Lawyer.Application.Services
                 var step3Options = AIRequestOptions.ForContractDraft with
                 {
                     Model = step3Model,
-                    StepType = AiStepType.LegalContractReview
+                    StepType = AiStepType.LegalContractReview,
+                    KnowledgeQuery = legalQuestion
                 };
                 var step3Result = await provider.SendChatCompletionAsync(
                     step3Prompt, step3Data + "\n\nراجع العقد الآن وأخرج النسخة النهائية المحسنة.", step3Options, cancellationToken);

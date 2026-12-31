@@ -162,8 +162,10 @@ namespace Lawyer.Controllers
 
         [Authorize]
         [HttpPost("chat")]
-        public async Task<IActionResult> Chat([FromBody] ChatRequestDto dto, CancellationToken cancellationToken)
+        public async Task<IActionResult> Chat([FromBody] ChatRequestDto dto, CancellationToken cancellationToken,
+            [FromServices] Lawyer.Application.Services.Knowledge.LegalKnowledge? library = null)
         {
+            if (dto.FromLibrary && library?.Enabled != true) return NotFound();
             _logger.LogInformation("Chat endpoint called.");
             var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrEmpty(userId))

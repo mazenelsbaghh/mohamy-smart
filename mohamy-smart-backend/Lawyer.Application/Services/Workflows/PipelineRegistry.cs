@@ -113,6 +113,7 @@ namespace Lawyer.Application.Services.Workflows
             return _pipelines.SelectMany(p => p.Steps.Where(s => s.StepType != AiStepType.Ocr)
                     .Select(s => (s.StepType, s.DisplayName, p.Name, p.CategoryOrder)))
                 .Append((AiStepType.DocumentCaseAnalysis, "تحليل المستند لإنشاء قضية", "المستندات", 3))
+                .Append((AiStepType.LibraryChat, "اسأل المكتبة", "المحادثة", 4))
                 .Append((AiStepType.WorkflowReview, "مراجعة الوقائع والطلبات قبل الصياغة", "التحقق التمهيدي", 5))
                 .OrderBy(stage => stage.Item4);
         }

@@ -22,6 +22,8 @@ namespace Lawyer.Core.Enum
         WorkflowReview = 23,
 
         Chat = 30,
+        // Only chooses the model. Replies are counted and charged as Chat.
+        LibraryChat = 31,
 
         AppealBriefJudgmentData = 40,
         AppealBriefReasoningAnalysis = 41,

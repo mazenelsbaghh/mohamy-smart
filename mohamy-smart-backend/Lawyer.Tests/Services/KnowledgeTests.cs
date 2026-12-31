@@ -229,4 +229,36 @@ public class KnowledgeTests
         answer.Data!.Usage!.TotalTokens.Should().Be(10);
         JsonDocument.Parse(answer.Data.Content).RootElement.GetProperty("text").GetString().Should().Contain(Source.Body);
     }
+
+    [Theory]
+    [InlineData(AiStepType.FinalRequirements)]
+    [InlineData(AiStepType.LawsuitParties)]
+    [InlineData(AiStepType.AppealBriefAssembly)]
+    public async Task Steps_that_do_not_state_the_law_leave_the_library_alone(AiStepType step)
+    {
+        // A strict mock fails on any retrieval.
+        var reader = new Mock<ILegalKnowledge>(MockBehavior.Strict);
+        var model = new Mock<IAIProvider>();
+        model.SetupSequence(x => x.SendChatCompletionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<AIRequestOptions>(), default))
+            .ReturnsAsync(Result<AIResponse>.Success(new AIResponse("""{"fullAppealText":"عملاً بالمادة 999 من القانون المدني."}""", null)))
+            .ReturnsAsync(Result<AIResponse>.Success(new AIResponse("""{"fullAppealText":"عملاً بالمادة 466 من القانون المدني."}""", null)));
+        var answer = await new GroundedProvider(model.Object, reader.Object).SendChatCompletionAsync(
+            "مهمة", "السند المعتمد: المادة 466 من القانون المدني", new() { StepType = step }, default);
+        // The invented article is refused. The one already in the case is kept.
+        JsonDocument.Parse(answer.Data!.Content).RootElement.GetProperty("fullAppealText").GetString().Should().Contain("466");
+        model.Verify(x => x.SendChatCompletionAsync(It.Is<string>(s => !s.Contains("sources")), It.IsAny<string>(),
+            It.IsAny<AIRequestOptions>(), default), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void Every_route_consults_the_library_before_its_document_is_assembled()
+    {
+        foreach (var route in new[] { "smart-analysis", "statement-of-claims", "appeal-brief", "admin-complaint", "ruling-analysis", "legal-warning", "exec-request" })
+        {
+            var steps = PipelineRegistry.Get(route)!.Steps.Select(s => s.StepType).ToArray();
+            steps.Should().Contain(s => GroundedProvider.NeedsLibrary(s), route);
+            steps.Should().Contain(s => !GroundedProvider.NeedsLibrary(s), route);
+        }
+        GroundedProvider.NeedsLibrary(AiStepType.WorkflowReview).Should().BeTrue();
+    }
 }

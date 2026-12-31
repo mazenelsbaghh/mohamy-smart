@@ -57,6 +57,21 @@ public sealed class OpenAiStageTests : IDisposable
             call.Path == "https://api.openai.com/v1/models" && call.Token == Key && call.Body == null);
     }
 
+    [Fact]
+    public async Task Library_questions_follow_the_chat_model_until_the_admin_chooses_one()
+    {
+        db.AiStageModelConfigs.Add(new() { StepType = AiStepType.Chat, ModelIdentifier = "gemini-3.1-pro-preview" });
+        await db.SaveChangesAsync();
+        async Task<string> Shown() => (await Settings.GetAllConfigsAsync(default)).Data!.Single(c => c.StepType == (int)AiStepType.LibraryChat).ModelIdentifier;
+        (await Shown()).Should().Be("gemini-3.1-pro-preview");
+        (await Factory.GetModelForStepAsync(AiStepType.LibraryChat)).Should().Be("gemini-3.1-pro-preview");
+        (await Settings.UpdateConfigsAsync(new() { Configs = [new() { StepType = (int)AiStepType.LibraryChat, ModelIdentifier = "gemini-3.5-flash" }] }, "admin", default))
+            .Succeeded.Should().BeTrue();
+        (await Shown()).Should().Be("gemini-3.5-flash");
+        (await Factory.GetModelForStepAsync(AiStepType.LibraryChat)).Should().Be("gemini-3.5-flash");
+        (await Factory.GetModelForStepAsync(AiStepType.Chat)).Should().Be("gemini-3.1-pro-preview");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "sk-proj-invalid-key")]
     [InlineData(HttpStatusCode.Forbidden, "denied")]

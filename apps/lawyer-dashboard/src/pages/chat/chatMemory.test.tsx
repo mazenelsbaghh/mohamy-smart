@@ -48,11 +48,28 @@ it('sends the earlier messages and keeps the conversation after a refresh until 
   });
 
   fireEvent.click(screen.getByRole('button', { name: 'محادثة جديدة' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'بدء محادثة جديدة' }));
   await waitFor(() => expect(screen.queryByText('الرد الأول')).toBeNull());
   cleanup();
   openChat();
   expect(screen.queryByText('الرد الأول')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'ما مدة الاستئناف؟' }));
+  expect(await screen.findByText('الرد الثاني')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'محادثات سابقة' })).toBeNull();
+});
+
+it('files a late answer under the earlier conversation that asked for it', async () => {
+  let finish!: (value: unknown) => void;
+  vi.mocked(api.post).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const page = openChat();
+  await ask('سؤال مؤجل');
+  page.unmount();
+  openChat();
+  fireEvent.click(screen.getByRole('button', { name: 'محادثة جديدة' }));
+  await act(async () => { finish(answer('رد وصل لاحقًا')); });
+  expect(screen.queryByText('رد وصل لاحقًا')).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'سؤال مؤجل' }));
+  expect(await screen.findByText('رد وصل لاحقًا')).toBeInTheDocument();
 });
 
 it('keeps an answer that arrives after the page was closed', async () => {

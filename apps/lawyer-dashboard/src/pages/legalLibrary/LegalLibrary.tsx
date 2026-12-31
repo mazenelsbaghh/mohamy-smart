@@ -1,10 +1,19 @@
-import { ArrowLeft, BadgeCheck, BookOpen, Calculator, Files, Landmark, ScrollText } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, BookOpen, Calculator, Files, Gavel, Landmark, LibraryBig, ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { OfficeHeader, OfficeSearch } from '../../components/office/OfficeUI';
+import { useOfficeData } from '../../hooks/useOfficeData';
 import usePageTitle from '../../hooks/usePageTitle';
 import { normalizeCaseSearchText } from '../cases/caseSearch';
+import AskLibrary from './AskLibrary';
+import BookShelf from './BookShelf';
+import type { Book, LibraryList } from './lawLibrary';
 import './LegalLibrary.css';
+
+const everything = [
+  { title: 'كل القوانين', icon: LibraryBig, description: 'القوانين والقرارات واللوائح السارية، كل قانون بمواده', route: '/legal-library/laws' },
+  { title: 'كل الأحكام', icon: Gavel, description: 'أحكام النقض والدستورية العليا والإدارية العليا', route: '/legal-library/rulings' },
+];
 
 const officeTools = [
   {
@@ -43,6 +52,8 @@ const searchableTools = [...officeTools, courtFees].map(tool => ({
 export default function LegalLibrary() {
   usePageTitle('المكتبة القانونية');
   const navigate = useNavigate();
+  // Empty where the library is not installed.
+  const books = useOfficeData<LibraryList<Book>>('library/shelf', 0)?.data?.items ?? [];
   const [query, setQuery] = useState('');
 
   const search = normalizeCaseSearchText(query);
@@ -54,6 +65,15 @@ export default function LegalLibrary() {
   return (
     <section className="legal-library office-reference-frame">
       <OfficeHeader title="المكتبة القانونية" trail="أدوات المكتب" />
+      {books.length > 0 && <><AskLibrary />
+        <section className="office-library-section library-all"><div className="office-library-grid">
+          {everything.map(item => <Link to={item.route} key={item.route} className="office-library-tool">
+            <item.icon size={27} strokeWidth={1.6} aria-hidden/>
+            <div><h3>{item.title}</h3><p>{item.description}</p></div>
+            <ArrowLeft size={18} aria-hidden/>
+          </Link>)}
+        </div></section>
+        <BookShelf books={books} /></>}
       <form role="search" onSubmit={event => {
         event.preventDefault();
         if (search && tools.length === 1) void navigate(tools[0].route);

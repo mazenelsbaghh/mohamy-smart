@@ -1,0 +1,8 @@
+.ask-library { margin-block-end: 20px; padding: clamp(16px,2vw,28px); border: 1px solid var(--office-line); border-radius: 16px; background: var(--office-surface); }
+.ask-library label { display: block; font-size: 25px; font-weight: 800; }
+.ask-library textarea { inline-size: 100%; margin-block: 10px 14px; padding: 12px 14px; border: 1px solid var(--office-control-line, #8a8f86); border-radius: 12px;
+  background: var(--office-field); color: var(--office-text); font-size: 19px; line-height: 1.7; resize: vertical; }
+.ask-library textarea::placeholder { color: var(--office-muted); opacity: 1; }
+.ask-library > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.ask-library p { flex: 1 1 280px; color: var(--office-muted); font-size: 16px; }
+.dark .ask-library { --office-control-line: #8f8f8f; }

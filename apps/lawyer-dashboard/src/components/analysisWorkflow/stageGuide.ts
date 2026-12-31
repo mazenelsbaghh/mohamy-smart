@@ -8,6 +8,7 @@ export type StageProgress = {
   lastCompletedStep?: number;
   stageConflicts?: { stepNumber: number; message: string }[];
   activeRequests?: { stepNumber: number; status: string }[];
+  outputs?: unknown;
 };
 
 const guidance: Record<string,string> = {

@@ -499,17 +499,7 @@ app.UseAuthorization();
 // UseAntiforgery() is NOT used — it targets Minimal APIs / Razor Pages and would double-validate,
 // returning an empty-body 400 that the frontend cannot detect as a CSRF error.
 
-// Uploaded client files are never public. FilesController serves them after an ownership check.
-app.Use(async (context, next) =>
-{
-    if (context.Request.Path.StartsWithSegments("/uploads"))
-    {
-        context.Response.StatusCode = StatusCodes.Status404NotFound;
-        return;
-    }
-    await next();
-});
-app.UseStaticFiles();
+app.UsePublicFiles();
 
 app.MapControllers();
 app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });

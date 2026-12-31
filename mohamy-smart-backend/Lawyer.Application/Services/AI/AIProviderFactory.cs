@@ -78,7 +78,8 @@ namespace Lawyer.Application.Services.AI
             await _db.AiStageModelConfigs.AsNoTracking()
                 .Where(c => c.StepType == stepType)
                 .Select(c => c.ModelIdentifier)
-                .SingleOrDefaultAsync() ?? _defaultModel;
+                .SingleOrDefaultAsync()
+            ?? (stepType == AiStepType.LibraryChat ? await GetModelForStepAsync(AiStepType.Chat) : _defaultModel);
 
         private sealed class StageAIProvider : IAIProvider
         {

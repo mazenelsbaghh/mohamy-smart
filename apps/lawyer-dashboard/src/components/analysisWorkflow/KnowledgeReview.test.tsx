@@ -23,6 +23,16 @@ describe('knowledge review', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('opens the wording of a source and says what kind of text it is', () => {
+    render(<KnowledgeReview run={{ ...run, knowledge: { notes: ['راجع'], sources: [
+      { label: 'القانون المدني، المادة 431', link: 'https://example.org/431', text: 'يلتزم البائع بتسليم المبيع', basis: 'نص المادة' },
+      { label: 'حكم', link: '', text: 'مفاد منشور', basis: 'ملخص' },
+    ] } } as WorkflowExecution} />);
+    expect(screen.getByText('يلتزم البائع بتسليم المبيع')).toBeInTheDocument();
+    expect(screen.getByText('ملخص')).toHaveAttribute('data-summary');
+    expect(screen.getByText('فتح المصدر')).toHaveAttribute('href', 'https://example.org/431');
+  });
+
   it('does not show previous research during regeneration', () => {
     const page = render(<KnowledgeReview run={{ ...run, state: 'Running' }} />);
     expect(page.container).toBeEmptyDOMElement();

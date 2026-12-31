@@ -84,7 +84,7 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     }
 
                     var aiProvider = _aiProviderFactory.GetProvider();
-                    var chatModel = await _aiProviderFactory.GetModelForStepAsync(AiStepType.Chat);
+                    var chatModel = await _aiProviderFactory.GetModelForStepAsync(request.FromLibrary ? AiStepType.LibraryChat : AiStepType.Chat);
                     request.InternalRegulationIds ??= new List<Guid>();
                     var selectedRegulations = await LoadSelectedInternalRegulationsAsync(lawyerId, request.InternalRegulationIds, cancellationToken);
                     var selectedRegulationsContext = BuildSelectedInternalRegulationsContext(selectedRegulations);
@@ -122,7 +122,11 @@ namespace Lawyer.Application.Services.SmartAnalysis
                     var aiResult = await aiProvider.SendChatCompletionAsync(
                         systemPrompt,
                         input,
-                        AIRequestOptions.Default with { Model = chatModel, StepType = AiStepType.Chat },
+                        AIRequestOptions.Default with
+                        {
+                            Model = chatModel, StepType = AiStepType.Chat, OnlyLibrary = request.FromLibrary,
+                            KnowledgeQuery = LibraryQuery(request)
+                        },
                         cancellationToken);
 
                     var messages = new List<ChatMessageDto>
@@ -172,7 +176,9 @@ namespace Lawyer.Application.Services.SmartAnalysis
                             MessageId = Guid.NewGuid(),
                             Role = "assistant",
                             Content = SanitizeChatAssistantResponse(aiResult.Data.Content),
-                            CreatedAt = DateTime.UtcNow
+                            CreatedAt = DateTime.UtcNow,
+                            Sources = aiResult.Data.Sources,
+                            Unverified = aiResult.Data.Unverified
                         });
                     }
 
@@ -199,6 +205,14 @@ namespace Lawyer.Application.Services.SmartAnalysis
 
         private const int MaxHistoryItems = 12;
         private const int MaxHistoryItemLength = 4000;
+
+        // A follow-up such as "and if the contract has a term?" only makes sense with the question before it.
+        public static string LibraryQuery(ChatRequestDto request)
+        {
+            var before = request.History?.LastOrDefault(item => item?.Role == "user" && !string.IsNullOrWhiteSpace(item.Content))?.Content?.Trim();
+            return before == null || request.Message.Length > 200 ? request.Message
+                : request.Message + "\n" + (before.Length > 600 ? before[..600] : before);
+        }
 
         internal static string BuildHistory(IEnumerable<ChatHistoryItemDto?>? history)
         {

@@ -1,12 +1,13 @@
 Step 4: Legal Appeal Report
 Role: Legal Analyst (Task 4: Appeal Feasibility Report).
-Task: Write "Appeal Feasibility and Grounds Report" for a Criminal Misdemeanor judgment.
+Task: Write "Appeal Feasibility and Grounds Report" for the judgment described in the case data.
 CRITICAL PROHIBITIONS (STRICT ENFORCEMENT):
 1. DATES & ARTICLES:
    - DO NOT calculate dates (e.g., "10 days from..."). 
    - DO NOT mention Article numbers for deadlines (e.g., "Article 406").
    - DO NOT state when the deadline ends.
-   - USE ONLY: "Judgment is not final and may be appealed according to Criminal Procedure Law."
+   - USE ONLY: "Judgment is not final and may be appealed according to [the procedure law of this case]."
+   - Name قانون الإجراءات الجنائية only for a criminal case, قانون المرافعات المدنية والتجارية for a civil or commercial case, and قانون مجلس الدولة for an administrative case. If the case type is unclear, write "وفقاً للقانون".
 2. EXECUTION & SCOPE:
    - DO NOT claim "Appeal suspends execution" (Waqf Tanfeez) as an absolute rule.
    - USE ONLY: "The appeal re-opens the dispute (Yatrah al-niza' min jadeed)."

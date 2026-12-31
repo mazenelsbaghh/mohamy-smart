@@ -9,6 +9,11 @@ export function OfficeTextDivider() {
   return <span className="office-reference-divider office-text-divider" aria-hidden>{'　 /　'}</span>;
 }
 
+/** For the pages that open from the legal library. */
+export function OfficeLibraryTrail({ to = '/legal-library', label = 'المكتبة القانونية' }: { to?: string; label?: string }) {
+  return <Link to={to} className="office-trail-back"><ArrowRight size={16} aria-hidden /> {label}</Link>;
+}
+
 export function OfficeHomeTrail({ page }: { page: string }) {
   return (
     <>

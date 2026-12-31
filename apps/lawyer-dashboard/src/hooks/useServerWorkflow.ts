@@ -7,7 +7,7 @@ import { registerUnsavedWork } from '../utils/unsavedWork';
 
 export type ReviewDecision = { action: 'confirm' | 'replace' | 'omit'; value?: string };
 export type WorkflowExecution = {
-  knowledge?: { notes: string[]; sources: { label: string; link: string }[] } | null;
+  knowledge?: { notes: string[]; sources: { label: string; link: string; text?: string | null; basis?: string | null; place?: string | null }[] } | null;
   report?: {findings: { quote: string; question: string; reason: string }[]};
   decisions?: ReviewDecision[];
   updatedAt?: string;

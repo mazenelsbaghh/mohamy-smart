@@ -228,3 +228,7 @@
  .office-workflow-stage-content:has(.reading-next) {padding-bottom:calc(88px + env(safe-area-inset-bottom))}
  .office-workflow-stage-content :focus {scroll-margin-block:90px}
 }
+
+.cited-sources { margin-block-start: 20px; }
+section.cited-sources { padding: 16px 20px 8px; }
+.cited-sources h3 { font-weight: 800; }

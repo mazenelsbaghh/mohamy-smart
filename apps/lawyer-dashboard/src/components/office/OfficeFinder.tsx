@@ -6,6 +6,7 @@ import type { TCase } from '../../redux/cases/casesSlice';
 import type { TClient, TLegalContract } from '../../types/types';
 
 import { useOfficeData } from '../../hooks/useOfficeData';
+import { LibraryHits } from './LibraryHits';
 import { quickActions } from './quickActions';
 
 function FinderResults({ query, close }: { query: string; close: () => void }) {
@@ -32,7 +33,7 @@ function FinderResults({ query, close }: { query: string; close: () => void }) {
   return <div aria-live="polite" data-complete={complete}>
     {searching && <OfficePlaceholder variant="list" label="جارٍ البحث…" />}
     {complete && !visible.length && !extra?.length && <div className="finder-message">
-      <strong>لا توجد نتائج</strong>
+      <strong>لا توجد نتائج في ملفات المكتب</strong>
       <p>جرّب جزءًا من اسم الموكل أو رقم القضية أو نوع العقد.</p>
     </div>}
     {!!extra?.length && <section><h2>ملفات المكتب</h2>
@@ -47,7 +48,8 @@ function FinderResults({ query, close }: { query: string; close: () => void }) {
             <strong>{row.name}</strong><bdi>{row.detail}</bdi>
           </Link>)}
       {records.pages > 1 && <Link to={base + '?q=' + encodeURIComponent(query.trim())} onClick={close}>عرض كل النتائج ←</Link>}
-    </section>)}</div>;
+    </section>)}
+    <LibraryHits query={query} close={close} /></div>;
 }
 
 export default function OfficeFinder({ compact = false }: { compact?: boolean }) {

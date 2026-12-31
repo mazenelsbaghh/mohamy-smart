@@ -1,0 +1,24 @@
+.index-switch { display: flex; gap: 6px; margin-block-end: 16px; border-block-end: 1px solid var(--office-line); }
+.index-switch a { padding: 10px 16px; border-block-end: 3px solid transparent; color: var(--office-muted); font-weight: 700; }
+.index-switch [aria-current] { border-color: var(--office-orange, #f5a62a); color: var(--office-text); }
+.index-search { display: flex; gap: 10px; }
+.index-search .office-search { flex: 1; min-inline-size: 0; }
+.index-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 24px; margin-block: 14px; }
+.index-filters .office-field { inline-size: 160px; margin-inline-start: auto; }
+.index-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.index-choices button { min-block-size: 44px; padding: 6px 14px; border: 1px solid var(--office-line); border-radius: 10px; background: var(--office-surface); color: var(--office-text); font-size: 17px; cursor: pointer; }
+.index-choices [aria-pressed=true] { border-color: var(--office-text); background: var(--office-soft); font-weight: 700; }
+.index-choices span { margin-inline-start: 8px; color: var(--office-muted); font-weight: 400; }
+.index-list { padding-block: 4px; list-style: none; }
+.index-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 16px 6px; }
+.index-list li + li { border-block-start: 1px solid var(--office-line); }
+.index-list a { font-weight: 700; overflow-wrap: anywhere; }
+.index-list a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 5px; }
+.index-list p { grid-column: 1 / -1; max-inline-size: 90ch; color: var(--office-muted); font-size: 17px; overflow-wrap: anywhere; }
+.index-list mark { border-radius: 3px; background: var(--office-soft); color: var(--office-text); font-weight: 700; }
+.index-size { color: var(--office-muted); font-size: 16px; white-space: nowrap; }
+@media (max-width: 600px) {
+  .index-filters .office-field { inline-size: 100%; margin: 0; }
+  .index-list li:has(p) { grid-template-columns: minmax(0, 1fr); }
+  .index-list .office-chip { justify-self: start; }
+}

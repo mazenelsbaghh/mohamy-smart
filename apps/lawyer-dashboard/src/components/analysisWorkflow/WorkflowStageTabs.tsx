@@ -1,4 +1,5 @@
 import type { useServerWorkflow } from '../../hooks/useServerWorkflow';
+import { CitedSources } from './CitedSources';
 import { ReviewContext } from './reviewState';
 import { OfficeButton } from '../office/OfficeUI';
 import ReadingTools from '../office/ReadingTools';
@@ -27,6 +28,12 @@ type WorkflowStageTabsProps = {
   contentRef: Ref<HTMLDivElement>;
   canSelect: (index: number) => boolean;
   onSelect: (index: number) => void;
+};
+
+// The defence memo keeps the analysis of its defences apart from their list, so its stages read other steps.
+const citing = (flow: StageProgress, index: number, defense: boolean) => {
+  const outputs = (flow.outputs ?? {}) as Record<number, unknown>;
+  return (defense ? [[], [1], [2, 3], [4], [5]][index] ?? [] : index ? [index] : []).map(step => outputs[step] ?? null);
 };
 
 export default function WorkflowStageTabs({ server, flow, label, steps, active, content, contentRef, canSelect, onSelect }: WorkflowStageTabsProps) {
@@ -82,6 +89,7 @@ export default function WorkflowStageTabs({ server, flow, label, steps, active, 
                 )}
                 <div className="stage-body">{content[index]}</div>
               </ReviewContext.Provider>
+              {content[index] && <CitedSources output={citing(flow, index, defense)} name={'cited-' + index} />}
             </div>
           </Tab>
         );

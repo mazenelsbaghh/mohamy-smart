@@ -28,6 +28,7 @@ namespace Lawyer.Application
 			services.AddScoped<OfficeOperationsService>();
             services.AddScoped<OfficeRegisterService>();
             services.AddScoped<OfficeDigest>();
+            services.AddSingleton<Services.Knowledge.LegalKnowledge>();
             services.AddScoped<OfficePractice>();
             services.AddScoped<OfficeAccess>();
             services.AddScoped<OfficeReports>();

@@ -30,7 +30,13 @@ namespace Lawyer.Application.IServices.AI
 
     public record AIUsageMetadata(int InputTokens, int OutputTokens, int TotalTokens);
 
-    public record AIResponse(string Content, AIUsageMetadata? Usage);
+    public record AIResponse(string Content, AIUsageMetadata? Usage)
+    {
+        /// <summary>Library sources the answer cites, numbered from 1 in its text.</summary>
+        public Services.Knowledge.AnswerSource[] Sources { get; init; } = [];
+        /// <summary>References in the answer that the library did not supply.</summary>
+        public string[] Unverified { get; init; } = [];
+    }
 
     /// <summary>
     /// Options for AI chat completion requests
@@ -41,6 +47,8 @@ namespace Lawyer.Application.IServices.AI
 
         public bool Grounded { get; init; }
         public string? KnowledgeQuery { get; init; }
+        /// <summary>The question was asked inside the law library, so nothing outside it may answer.</summary>
+        public bool OnlyLibrary { get; init; }
         public float Temperature { get; init; } = 0.1f;
         public int MaxTokens { get; init; } = GeminiMaxOutputTokens;
         public string? Model { get; init; } // Optional: override default model
