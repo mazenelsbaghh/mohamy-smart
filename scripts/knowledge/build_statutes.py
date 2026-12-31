@@ -26,7 +26,7 @@ from drive_text import garbled
 from full_articles import page_path
 from manshurat import SITE, listed, name_of
 from manshurat_text import text_of
-from retrieve_all import NAMES, same_number
+from references import NAMES, same_number
 from web_pages import page as saved
 
 SCHEMA = """

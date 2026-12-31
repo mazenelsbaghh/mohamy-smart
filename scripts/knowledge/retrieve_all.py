@@ -12,21 +12,23 @@ import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "cassation"), str(HERE)]
-from articles import DIGITS
 from rag_vectors import Encoder
 from rag_words import STOP, normalize, root, stem, terms
+from references import named
 from retrieve import classify, guidance
 
 LAWS, RULINGS = 6, 6
 RULING_SEARCH, LINK, RECENT = (200, True, 0.0), 0.3, 0.3  # candidates, roots and closeness for rulings; weight of a cited article; weight of a later date
 TOPIC, QUOTE_FLOOR = 0.5, 0.4  # for rulings: weight of the detected topic beside the question's own words; share of the replaced ruling's fit a checked quotation needs
+SUBJECTS, SUBJECT = 2, 2.0  # most concepts whose own wording is searched, and its weight beside the facts
 SIGNED = 4  # most places for articles reached through the concept index
-SIGNS = json.loads((HERE / "signposts.json").read_text(encoding="utf-8"))  # [what the text says, governing articles, unless it also says]
+SIGNS = json.loads((HERE / "signposts.json").read_text(encoding="utf-8"))  # [what the text says, governing articles, unless it also says, only in this field, words that find the rulings on it]
 FLOOR = 0.5  # weaker matches than this share of the best one are left out
 HOME = {
     "مدني": "civil cpc evidence real_estate_registration rent1977 rent1981 rent1996 rent1996_amend2025 rent2025 rent_juristic2022 commercial companies",
@@ -37,18 +39,8 @@ HOME = {
     "تنفيذ": "cpc crpc",
 }
 CORE = {i for ids in HOME.values() for i in ids.split()}  # the codes most disputes turn on
-NAMES = {
-    "القانون المدني": "civil", "المدني": "civil", "قانون العقوبات": "penal", "العقوبات": "penal",
-    "قانون المرافعات": "cpc", "المرافعات": "cpc", "قانون الاثبات": "evidence", "الاثبات": "evidence",
-    "قانون الاجراءات الجناييه": "crpc", "الاجراءات الجناييه": "crpc", "اجراءات جناييه": "crpc",
-    "قانون العمل": "labour", "قانون التجاره": "commercial", "قانون الشركات": "companies", "الدستور": "constitution",
-    "قانون الطفل": "child", "قانون المرور": "traffic", "قانون البناء": "building", "قانون التحكيم": "arbitration",
-    "قانون مكافحه المخدرات": "narcotics", "قانون المخدرات": "narcotics", "قانون مجلس الدوله": "council_state",
-    "قانون الخدمه المدنيه": "civil_service", "قانون المحاماه": "lawyers", "قانون المواريث": "inheritance",
-    "قانون الوصيه": "wills", "قانون السلطه القضاييه": "judiciary", "قانون حمايه المستهلك": "consumer",
-    "قانون محاكم الاسره": "family_courts", "قانون التامينات": "social_insurance", "قانون الاستثمار": "investment",
-    "قانون الاسلحه": "weapons", "قانون البنك المركزي": "banking", "قانون الشهر العقاري": "real_estate_registration",
-}  # fmt: skip
+# Regulations and special laws that govern a dispute with the administration and would only crowd the other fields.
+ADMINISTRATION = set("firm-decree-1216-2017 firm-decree-144-2009 building_reconciliation social_insurance firm-law-154-2019 firm-law-10-1990 firm-law-43-1979 firm-law-49-1972 lw-2ba380709a837ca8".split())
 SUPPORT = {
     "quote": "اقتباس قوبل بأسباب الحكم المنشورة",
     "reasons": "مقتطف من أسباب الحكم المنشورة لم تكتمل مراجعته",
@@ -73,7 +65,17 @@ def focus(text):
     return next(v for v in m.groups() if v).strip() if m else ""
 
 
-def queries(text, topics):
+def signs(text, branch):
+    """The entries of the concept index that the text names. Some hold in one field only: a transfer in the civil service is not a transfer in a company."""
+    clean = normalize(text)
+    for says, articles, *rest in SIGNS:
+        unless, field, wording = (rest + ["", "", ""])[:3]
+        m = re.search(says, clean) if not field or field == branch else None
+        if m and not (unless and re.search(unless, clean)):
+            yield m, says, articles, wording
+
+
+def queries(text, topics, branch=""):
     """The defence itself, the detected topics, then evenly spread parts of the facts."""
     title = focus(text)
     body = " ".join(re.sub(r"Defense Title:.*", " ", text).split())
@@ -81,7 +83,9 @@ def queries(text, topics):
     if len(parts) > 5:
         parts = [parts[round(i * (len(parts) - 1) / 4)] for i in range(5)]
     found = [(title, 3.0)] if title else []
-    found += [(t[1], 1.5) for t in topics]
+    worded = [w for *_, w in sorted(signs(text, branch), key=lambda s: s[0].end()) if w][:SUBJECTS]
+    # A named concept says more than the field it belongs to.
+    found += [(w, SUBJECT) for w in worded] or [(t[1], 1.5) for t in topics]
     found += [(p, 0.7 if title else 1.0) for p in parts if len(p) > 12]
     return found
 
@@ -89,7 +93,7 @@ def queries(text, topics):
 # Everyday words of a client's story that say nothing about the law (normalized spelling).
 CHAT = set(
     "عايز عايزه وعايز وعايزه عاوز عاوزه عشان علشان مش دلوقتي دلوقت كام ايه ليه ازاي بتاع بتاعه بتاعته بتاعتها اللي ده دي دول واحد واحده "
-    "يعمل اعمل نعمل اكتر اقل كده برضه لسه بقي يبقي خالص موكلي موكلتي موكل عنده عندها عندي فيه فيها لها عليه عليها عنه عنها منه منها بعد قبل".split()
+    "يعمل اعمل نعمل اكتر اقل كده برضه لسه بقي يبقي خالص موكلي موكلتي موكل الموكل للموكل عنده عندها عندي فيه فيها لها عليه عليها عنه عنها منه منها بعد قبل".split()
 )
 # What people say for a word the statutes use (keys in normalized spelling).
 SAID = {
@@ -118,14 +122,22 @@ def rare_words(db, text, rooted, limit=9):
     return [w for _, w in sorted(words)[:limit]]
 
 
+def closeness_of(db, vectors, part=8192):
+    """How near every stored text is to each question. Read in parts: the whole index at once takes about 1 GB."""
+    ids, sims, wanted = [], [], np.asarray(vectors, dtype=np.float32).T
+    rows = db.execute("select id,encoded from vector order by id")
+    while batch := rows.fetchmany(part):
+        ids += [r[0] for r in batch]
+        stored = np.frombuffer(b"".join(r[1] for r in batch), dtype=np.float16).reshape(len(batch), -1)
+        sims.append(stored.astype(np.float32) @ wanted)
+    return np.array(ids, dtype=np.int64), np.concatenate(sims).T
+
+
 def rank(db, asked, vectors, limit=60, rooted=False, closeness=0.0):
     """Places in the meaning search and in the word search, added up. `closeness` adds weight for how near the meaning is."""
     score, near = {}, {}
-    ids = np.fromiter((r[0] for r in db.execute("select id from vector order by id")), dtype=np.int64)
-    blob = b"".join(r[0] for r in db.execute("select encoded from vector order by id"))
-    matrix = np.frombuffer(blob, dtype=np.float16).reshape(len(ids), -1).astype(np.float32)
-    for (text, weight), vec in zip(asked, vectors, strict=True):
-        sims = matrix @ vec
+    ids, near_all = closeness_of(db, vectors)
+    for (text, weight), sims in zip(asked, near_all, strict=True):
         top = np.argpartition(-sims, min(limit, len(sims) - 1))[:limit]
         for place, i in enumerate(top[np.argsort(-sims[top])]):
             key = int(ids[i])
@@ -179,62 +191,10 @@ def timing(edition, as_of, item="", whole=1):
     return usable, "، ".join(dict.fromkeys(notes))
 
 
-# An article number in normalized text, with what follows it: 98, 102 (ا), 98 (ا) مكررا, 38 مكررا 2, 316 مكررا ثانيا. A lone و joins two numbers, so it counts only in brackets.
-LETTER = r"(?:\(\s*[ا-ي]\s*\)|/\s*[ا-ي](?![ء-ي])|[ابجدهزحط](?![ء-ي]))"
-AGAIN = rf"مكرر[اه]?(?![ء-ي])(?:\s*(?:{LETTER}|\(\s*[0-9]{{1,2}}\s*\)|/?\s*[0-9]{{1,2}}(?![0-9])|(?:ثاني|ثالث|رابع|خامس|اول)ا?(?![ء-ي])))?"
-NUMBER = rf"[0-9]+(?:\s*{LETTER})?(?:\s*\(?\s*{AGAIN})?"
-
-
-def same_number(item):
-    """One spelling for «78 ثالثاً» and «78 ثالثة», «6 مكررًا» and «6 مكرر», «102 (أ)» and «102 أ»."""
-    words = re.sub(r"[\u064b-\u0652]", "", item.translate(DIGITS)).translate(str.maketrans("أإآى", "اااي"))
-    words = re.sub(r"مكرر[اه]?(?![ء-ي])", "مكرر", words)  # by whole words: «6 مكرر أ» is not «6 مكررا»
-    words = re.sub(r"(اول|ثاني|ثالث|رابع|خامس)[اةه]?(?![ء-ي])", r"\1", words)
-    return re.sub(r"[^ء-ي0-9]", "", words)
-
-
-def named(db, text, as_of):
-    """Articles the text asks for by number and law."""
-    clean = normalize(text)
-    found = []
-    for m in re.finditer(rf"(?:الماده|ماده|المادتين|المادتان|المواد)\s*(?:رقم\s*)?\(?\s*({NUMBER}(?:\s*(?:و|،|,|-)\s*{NUMBER})*)\s*\)?", clean):
-        tail = clean[m.end() : m.end() + 95]
-        cut = re.search(r"الماده|المواد|المادتين|[.؛\n]", tail)
-        tail = tail[: cut.start()] if cut else tail
-        pair = re.search(r"([0-9]{1,4})\s*(?:لسنه|/)\s*((?:18|19|20)[0-9]{2})", tail)
-        if pair:
-            law, before = pair.groups(), tail[: pair.start()]
-            rows = db.execute("select * from edition where number=? and year=? order by kind<>'قانون', origin<>'ميزان'", law).fetchall()
-        else:
-            hits = [(tail.find(n), -len(n), i) for n, i in NAMES.items() if n in tail]
-            rows = db.execute("select * from edition where id=?", (min(hits)[2],)).fetchall() if hits else []
-            law, before = (rows[0]["number"], rows[0]["year"]) if rows else None, tail[: min(hits)[0] + 1] if hits else ""
-        if law and "لايح" in before:
-            # «المادة 5 من اللائحة التنفيذية للقانون 151 لسنة 2020» is an article of the regulation, never of the law.
-            rows = [e for e in rows if e["kind"] == "لائحة"] + db.execute("select * from edition where kind='لائحة' and parent=? and not (number=? and year=?)", ("/".join(law), *law)).fetchall()
-        else:
-            if rows and rows[0]["id"] == "crpc" and re.search("الجديد", tail):
-                rows = db.execute("select * from edition where id='crpc2025'").fetchall()
-        wanted = [same_number(n) for n in re.findall(NUMBER, m[1])]
-        for e in rows if wanted else []:
-            held = {}
-            for key, item in db.execute("select id,item from article where edition=? order by instr(item,'من النص المعد'), id", (e["id"],)):
-                held.setdefault(same_number(item.split(" من النص المعد")[0]), key)
-            wanted = [k for n in wanted for k in ([n] if n in held else [k for k in held if re.fullmatch(n + "[ا-ي]", k)] or [n])]  # 316 مكررا ثانيا is held as (ا) and (ب)
-            for number in wanted:
-                if number in held and not any(number == n and m.start() == at for n, at, *_ in found):
-                    found.append((number, m.start(), wanted.index(number), e, db.execute("select * from article where id=?", (held[number],)).fetchone()))
-    return [(e, hit) for _, _, _, e, hit in sorted(found, key=lambda f: f[1:3])]
-
-
-def signposted(db, text):
+def signposted(db, text, branch=""):
     """Articles that govern a concept the text names, the defence's own title first, one article of each concept in turn."""
-    clean, title = normalize(text), normalize(focus(text))
-    found = []
-    for says, articles, *unless in SIGNS:
-        m = re.search(says, clean)
-        if m and not (unless and re.search(unless[0], clean)):
-            found.append((not (title and re.search(says, title)), m.end(), articles))
+    title = normalize(focus(text))
+    found = [(not (title and re.search(says, title)), m.end(), articles) for m, says, articles, _ in signs(text, branch)]
     found.sort(key=lambda f: f[:2])
     for turn in range(max((len(f[2]) for f in found), default=0)):
         for _, _, articles in found:
@@ -257,6 +217,7 @@ def law_source(edition, article, as_of, note):
         "number": article["item"],
         "level": "article" if article["whole"] in (1, 2) else "fragment",
         "note": note,
+        "place": f"laws/{quote(edition['id'])}?item={quote(article['item'])}" if article["whole"] in (1, 2) else f"laws/{quote(edition['id'])}",
     }
 
 
@@ -311,13 +272,13 @@ def statutes(db, text, branch, asked, vectors, as_of, warnings):
     for edition, article in named(db, text, as_of)[:LAWS]:
         chosen[article["id"]] = law_source(edition, article, as_of, timing(edition, as_of, article["item"], article["whole"])[1])
     cited = set(chosen)
-    for edition, article in signposted(db, text):
+    for edition, article in signposted(db, text, branch):
         usable, note = timing(edition, as_of, article["item"], article["whole"])
         if usable and article["id"] not in chosen and len(chosen) < LAWS and sum(k not in cited for k in chosen) < SIGNED:
             chosen[article["id"]] = law_source(edition, article, as_of, note)
     asked_for = set(chosen)
     score, near = rank(db, asked, vectors, 200, True, 1.0)
-    home = set(HOME.get(branch, "").split())
+    home = set(HOME.get(branch, "").split()) | (ADMINISTRATION if branch == "إداري" else set())
     usable = []
     for key, value in score.items():
         a = db.execute("select * from article where id=?", (key,)).fetchone()
@@ -335,7 +296,8 @@ def statutes(db, text, branch, asked, vectors, as_of, warnings):
         if not a["whole"]:
             value *= 0.8
             note = "، ".join(filter(None, [note, "مقطع لم تنفصل مواده، حدد رقم المادة من الأصل"]))
-        value *= 1.9 if e["id"] in home else 1.3 if e["id"] in CORE else 1.0 if e["origin"] == "ميزان" else 0.5
+        # The civil, family and labour codes do not govern a dispute with the administration.
+        value *= 1.9 if e["id"] in home else 0.6 if branch == "إداري" else 1.3 if e["id"] in CORE else 1.0 if e["origin"] == "ميزان" else 0.5
         if near.get(key, 0) < 0.8:
             value *= 0.5
         value *= 1 + share.get(e["id"], 0) / whole
@@ -384,6 +346,7 @@ def precedents(db, text, branch, asked, vectors, warnings, articles=()):
             "branch": row["kind"] if row["court"] == CONSTITUTIONAL else row["branch"] or "",
             "level": row["level"],
             "note": SUPPORT[row["level"]],
+            "place": f"rulings/{row['eid']}",
         }
 
     join = "select p.*,h.appeal,h.year,h.day,h.branch,h.court,h.kind from passage p join hearing h on h.eid=p.eid where "
@@ -454,6 +417,8 @@ def precedents(db, text, branch, asked, vectors, warnings, articles=()):
 
 
 def retrieve(root, request):
+    global LAWS
+    LAWS = min(12, int(request.get("laws") or 6))  # a question asked in the chat leaves room for the articles its wording was turned into
     text, warnings = request["text"], []
     as_of = request.get("asOf")
     if as_of:
@@ -466,8 +431,8 @@ def retrieve(root, request):
     branch, topics, mixed = classify(text, request["step"])
     if mixed:
         warnings.append("تداخلت فروع النزاع، فشمل البحث كل الفروع. تحقق من انطباق كل سند.")
-    asked = [(plain(q), w) for q, w in queries(text, topics) or [(text[:400] or "قانون", 1.0)]]
-    vectors = Encoder(root / "model").encode(["query: " + q for q, _ in asked])
+    asked = [(plain(q), w) for q, w in queries(text, topics, branch) or [(text[:400] or "قانون", 1.0)]]
+    vectors = Encoder(root / "model", once=True).encode(["query: " + q for q, _ in asked])
     laws, rulings = connect(root / "statutes.db"), connect(root / "rulings.db")
     try:
         sources = statutes(laws, text, branch, asked, vectors, as_of, warnings)

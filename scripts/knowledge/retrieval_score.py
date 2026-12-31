@@ -3,7 +3,8 @@
     python retrieval_score.py <library folder> [retrieval_heldout.json] [-v]
 
 retrieval_gold.json is the set the ranking and the concept index were tuned on; retrieval_heldout.json was
-written afterwards and tunes nothing, so it is the honest measure. For every question: `want` are articles that must come back, `laws` are the
+written afterwards and tunes nothing, so it is the honest measure.
+retrieval_admin.json holds disputes with the administration, asked as the administrative complaint asks. For every question: `want` are articles that must come back, `laws` are the
 editions a correct answer may draw on. Prints how many questions got one wanted article, the share of
 wanted articles returned, and the share of returned articles that came from another law.
 """
@@ -19,11 +20,12 @@ import retrieve_all
 
 
 def score(root, verbose=False, name="retrieval_gold.json"):
+    step = "AdminComplaintViolation" if "admin" in name else "AnalysisDefense"
     gold = json.loads((HERE / name).read_text(encoding="utf-8"))
     db = sqlite3.connect((root / "statutes.db").resolve().as_uri() + "?mode=ro", uri=True)
     one = found = wanted = stray = returned = 0
     for case in gold:
-        packet = retrieve_all.retrieve(root, {"step": "AnalysisDefense", "text": case["q"], "asOf": None})
+        packet = retrieve_all.retrieve(root, {"step": step, "text": case["q"], "asOf": None})
         got = []
         for s in packet["sources"]:
             if s["kind"] == "تشريع":

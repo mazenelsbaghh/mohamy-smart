@@ -15,7 +15,8 @@ DIM = 384
 
 
 class Encoder:
-    def __init__(self, folder):
+    def __init__(self, folder, once=False):
+        """`once` drops the word list before the model loads, so a single search needs about half the memory."""
         for name, expected in DIGEST.items():
             with (folder / name).open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
@@ -25,16 +26,23 @@ class Encoder:
         self.tokenizer.enable_padding(
             pad_id=self.tokenizer.token_to_id("<pad>"), pad_token="<pad>"
         )
+        self.weights, self.once = str(folder / WEIGHTS), once
+        self.session = None if once else self.load()
+
+    def load(self):
         settings = ort.SessionOptions()
         settings.intra_op_num_threads = 5
-        self.session = ort.InferenceSession(
-            str(folder / WEIGHTS), settings, providers=["CPUExecutionProvider"]
+        return ort.InferenceSession(
+            self.weights, settings, providers=["CPUExecutionProvider"]
         )
 
     def encode(self, phrases):
         tokens = self.tokenizer.encode_batch(phrases)
         ids = np.array([t.ids for t in tokens], dtype=np.int64)
         mask = np.array([t.attention_mask for t in tokens], dtype=np.int64)
+        if self.once:
+            del tokens, self.tokenizer
+        self.session = self.session or self.load()
         hidden = self.session.run(
             None,
             {

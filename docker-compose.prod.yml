@@ -53,6 +53,11 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       CLAMAV_HOST: clamav
+      # The law library, built with scripts/knowledge/bundle.sh. Set LEGAL_LIBRARY to its folder and LEGAL_LIBRARY_ENABLED=true.
+      LegalKnowledge__Enabled: ${LEGAL_LIBRARY_ENABLED:-false}
+      LegalKnowledge__Python: /usr/local/bin/python3
+      LegalKnowledge__Reader: /library/reader/knowledge/retrieve_all.py
+      LegalKnowledge__Data: /library
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8976}:8080"
     restart: unless-stopped
@@ -61,6 +66,7 @@ services:
       - mohamy-dp-keys:/app/DataProtectionKeys
       # Client files. Without this volume every release would delete them.
       - mohamy-uploads:/app/App_Data/uploads
+      - ${LEGAL_LIBRARY:-mohamy-no-library}:/library:ro
     dns:
       - 8.8.8.8
       - 8.8.4.4
@@ -165,6 +171,7 @@ volumes:
   mohamy-uploads:
   mohamy-backups:
   mohamy-clamav-db:
+  mohamy-no-library:
 
 networks:
   mohamy-prod:

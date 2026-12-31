@@ -476,7 +476,7 @@ class Reader(unittest.TestCase):
 
     def test_every_signposted_article_is_held_and_in_force(self):
         laws = db("statutes.db")
-        for says, articles, *unless in SIGNS:
+        for says, articles, *_ in SIGNS:
             re.compile(says)
             for name in articles:
                 edition, item = name.split(":", 1)
@@ -497,6 +497,17 @@ class Reader(unittest.TestCase):
 
         one, found, stray = retrieval_score.score(ROOT, name="retrieval_fresh.json")
         self.assertGreaterEqual(one, 18)  # of 30; the reader before the root index and the law-coherence weight found 17
+
+    def test_disputes_with_the_administration_find_their_own_law(self):
+        import retrieval_score
+        import rulings_score
+
+        one, _, stray = retrieval_score.score(ROOT, name="retrieval_admin.json")
+        self.assertEqual(one, 12)
+        self.assertLessEqual(stray, 6)
+        some, on, shown = rulings_score.score(ROOT, name="retrieval_admin.json")
+        self.assertGreaterEqual(some, 11)
+        self.assertGreaterEqual(on / shown, 0.85)
 
     def test_a_ruling_is_filed_under_the_court_whose_bench_gave_it(self):
         db = sqlite3.connect((ROOT / "rulings.db").resolve().as_uri() + "?mode=ro", uri=True)
