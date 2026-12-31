@@ -263,5 +263,5 @@ describe('ثوابت التوزيع على مسائل عشوائية', () => {
  }
  expect(shared).toBeGreaterThan(15000);
  expect(reviewed).toBeGreaterThan(0);
- });
+ }, 60_000); // 20,000 estates take longer than the default five seconds on a slow machine.
 });

@@ -38,6 +38,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // Tests must not depend on a local .env file, which CI does not have.
+    env: { VITE_API_BASE_URL: 'http://localhost/api/v1' },
     setupFiles: ['./src/test/setup.ts'],
     css: false,
   },
